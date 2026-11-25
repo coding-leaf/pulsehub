@@ -1,0 +1,17 @@
+{
+  "event_id": "evt_msg_radar_match_001",
+  "event_type": "radar.matched",
+  "schema_version": "0.3",
+  "occurred_at": "2026-11-25T14:00:05Z",
+  "trace_id": "tr_radar_match_001",
+  "producer": "worker-py",
+  "payload": {
+    "radar_id": "rad_01j9xradar01",
+    "user_id": "usr_01j9xuser01",
+    "event_id": "evt_01j9xcluster01",
+    "channel_key": "business_industry",
+    "match_score": 0.86,
+    "matched_terms": ["核电", "中广核"],
+    "idempotency_key": "rm:usr_01j9xuser01:rad_01j9xradar01:evt_01j9xcluster01"
+  }
+}

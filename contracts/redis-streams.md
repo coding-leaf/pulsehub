@@ -1,6 +1,6 @@
-# Redis 7 Keyspace & Streams Contract (`v0.2`)
+# Redis 7 Keyspace & Streams Contract (`v0.3`)
 
-> **版本**：`v0.2`（Slice 1 双向 Streams 闭环冻结；补充 `pulse:radar_sync` 与 `pulse:ops_commands`）  
+> **版本**：`v0.3`（Slice 1 综述双向闭环 + Slice 2 `pulse:radar_sync` / `pulse:radar_matches` 与滑窗限流契约冻结）  
 > **角色**：高速缓冲 / 分布式锁 / 限流 / 跨语言异步事件总线（Java 控制面 <-> Python 计算面）  
 > **命名风格**：所有消息封套与载荷 JSON 字段统一使用 **`snake_case`**。
 
@@ -26,7 +26,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | :--- | :--- | :--- | :--- |
 | `event_id` | string | 是 | 全局唯一消息 ID（用于消费端幂等去重） |
 | `event_type` | string | 是 | 事件类型枚举（见第 2 节） |
-| `schema_version` | string | 是 | 契约版本，当前固定 `"0.2"` |
+| `schema_version` | string | 是 | 契约版本，兼容 `"0.2"` / `"0.3"`（Slice 2 生产者默认 `"0.3"`） |
 | `occurred_at` | string | 是 | UTC ISO-8601 时间戳 |
 | `trace_id` | string | 是 | 全链路追踪 ID（透传自 REST 请求或 Worker 任务） |
 | `producer` | string | 是 | 生产者标识：`api-java` 或 `worker-py` |
@@ -41,8 +41,8 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | **`pulse:summary_requests`** | Java -> Python | `summary.requested` | `cg-worker-synthesis` | `{ "cluster_id": "...", "channel_key": "...", "priority": "normal\|high", "trigger": "manual_request\|manual_retry" }` | **Slice 1** |
 | **`pulse:summary_completed`** | Python -> Java | `summary.completed` \| `summary.failed` \| `summary.blocked` | `cg-api-events` | `{ "cluster_id": "...", "event_id": "...", "channel_key": "...", "status": "ready\|failed\|blocked", "safety_status": "passed\|blocked", "reason": "" }` | **Slice 1** |
 | **`pulse:dlq`** | 双向 | `dlq.dead_letter` | `cg-admin-ops` | `{ "origin_stream": "...", "origin_entry_id": "...", "error": "...", "attempts": 3, "raw_envelope": { ... } }` | **Slice 1** |
-| **`pulse:radar_sync`** | Java -> Python | `radar.upserted` \| `radar.deleted` | `cg-worker-radars` | `{ "radar_id": "...", "user_id": "...", "semantic_query": "...", "channel_keys": ["..."], "enabled": true }` | Slice 2 |
-| **`pulse:radar_matches`** | Python -> Java | `radar.matched` | `cg-api-notifications` | `{ "radar_id": "...", "user_id": "...", "event_id": "...", "match_score": 0.87, "matched_terms": ["..."], "idempotency_key": "..." }` | Slice 2 |
+| **`pulse:radar_sync`** | Java -> Python | `radar.upserted` \| `radar.deleted` | `cg-worker-radars` | `{ "radar_id": "...", "user_id": "...", "name": "...", "semantic_query": "...", "keywords": ["..."], "entities": ["..."], "channel_keys": ["..."], "min_match_score": 0.62, "enabled": true }` | **Slice 2** |
+| **`pulse:radar_matches`** | Python -> Java | `radar.matched` | `cg-api-notifications` | `{ "radar_id": "...", "user_id": "...", "event_id": "...", "channel_key": "...", "match_score": 0.87, "matched_terms": ["..."], "idempotency_key": "rm:{user_id}:{radar_id}:{event_id}" }` | **Slice 2** |
 | **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `cluster.recheck` | `cg-worker-ops` | `{ "command_id": "...", "source_id": "...", "operator_id": "..." }` | Slice 4 |
 
 ---
@@ -54,7 +54,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 3. **消费端幂等与分布式锁**：
    - `pulse:summary_requests` 执行前由 Python Worker 抢占分布式锁 `pulse:lock:summary:{cluster_id}`（`SET NX PX 120000`）并复核 `event_clusters.safety_status == "passed"` 与 `summary_status`，避免并发重复调用 LLM。
    - `pulse:summary_completed` 被 Java 端 `cg-api-events` 消费后，定向失效对应 `channel_key` 的广场列表缓存（严禁使用阻塞命令 `KEYS *`）。
-   - `pulse:radar_matches` 投递前结合 MongoDB `delivery_logs.idempotency_key` 唯一索引去重（Slice 2）。
+   - `pulse:radar_matches` 投递前由 Java 端二次核验 `events.safety_status == "passed"`，并以 `"{payload.idempotency_key}:{channel_type}:{channel_config_id}"` 写入 `delivery_logs.idempotency_key`（唯一索引 `uk_idempotency_key` 严格防重）。
 4. **流长度裁剪**：所有业务 Stream 写入时使用 `MAXLEN ~ 10000` 近似裁剪，防止内存无限增长。
 
 ---
@@ -65,7 +65,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | :--- | :--- | :--- | :--- |
 | `pulse:dedup:fp:{YYYYMMDD}` | `SET` | 14 天 | 按天分桶的采集文章指纹（MongoDB Upsert 成功后写入） |
 | `pulse:lock:summary:{cluster_id}` | `STRING` | `120s` | Stage-2 单事件聚簇综述并发分布式锁 |
-| `pulse:ratelimit:{user_id}:{window}` | `STRING` / `ZSET` | 窗口期 | API 控制面与推送触发滑动窗口限流（Slice 2） |
+| `pulse:ratelimit:{scope}:{subject}` | `ZSET` | 窗口期 | API 控制面、登录/注册与测试推送原子 Lua 滑动窗口限流（Slice 2） |
 | `pulse:cache:events:ver:{channel_key}` | `STRING` (版本号) | 24h | 广场列表缓存版本戳（替代 `KEYS *` 精准失效） |
 | `pulse:cache:hot:{channel_key}` | `STRING` (JSON) | `300s` | 零 LLM 热词榜/突发词预计算缓存（Slice 3） |
 | `pulse:heat:zset:{channel_key}` | `ZSET` | 7 天 | 频道实时热度排行辅助索引 |

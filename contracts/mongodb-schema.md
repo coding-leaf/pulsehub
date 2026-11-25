@@ -1,6 +1,6 @@
-# MongoDB 7.0 Schema Contract (`v0.2`)
+# MongoDB 7.0 Schema Contract (`v0.3`)
 
-> **版本**：`v0.2`（Slice 1 核心脉络闭环契约冻结）  
+> **版本**：`v0.3`（Slice 1 核心脉络 + Slice 2 账号/RBAC/配额/个人雷达/多渠道投递契约冻结）  
 > **数据库**：`pulsehub`（MongoDB 7.0）  
 > **字段命名**：全部 BSON 字段名强制使用 **`snake_case`**，Java 端须通过 `@Field("...")` 显式映射。
 
@@ -37,20 +37,20 @@
 
 ---
 
-### 2.2 SaaS 控制面与配额域（6 个集合，Slice 2–3 启用）
+### 2.2 SaaS 控制面与配额域（6 个集合，Slice 2 启用前 5 个；`ai_budget_daily` 于 Slice 3 启用）
 
-| 集合名 | 用途 | 核心字段草案（`snake_case`） | 关键索引（唯一 / 查询） |
+| 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
-| **`users`** | 个人账号、邮箱+密码登录、默认频道偏好与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `password_hash`, `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status`, `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
-| **`radar_rules`** | 个人主题雷达规则（关键词/实体 + 语义向量检索条件） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `qdrant_point_id`, `min_match_score`, `enabled`, `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }` |
-| **`notification_channels`** | 用户通知渠道配置（站内 / 飞书 / 钉钉 / 企微 Webhook / 可选邮件 / 个人 RSS） | `channel_config_id`, `user_id`, `workspace_id`, `channel_type` (`in_app`\|`feishu`\|`dingtalk`\|`wecom`\|`email`\|`rss`), `target_masked`, `target_encrypted`, `enabled`, `verified`, `created_at`, `schema_version` | `uk_channel_config_id`: `{ channel_config_id: 1 }` (unique)<br>`idx_user_type`: `{ user_id: 1, channel_type: 1 }` |
-| **`delivery_logs`** | 通知与雷达投递幂等日志（防重复告警与排障审计） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `event_id`, `channel_type`, `status` (`queued`\|`sent`\|`failed`\|`skipped`), `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }` |
-| **`quota_usage`** | 用户级按日配额使用统计（支持免费公测期真实限流与后续套餐切换） | `user_id`, `day` (`YYYY-MM-DD`), `metric` (`radar_matches`\|`webhook_pushes`\|`exports`\|`api_requests`), `used`, `limit`, `updated_at`, `schema_version` | `uk_user_day_metric`: `{ user_id: 1, day: 1, metric: 1 }` (unique) |
-| **`ai_budget_daily`** | 全局每日 AI Token 与预算熔断账本（Stage-1/Stage-2 共享上限保护） | `day` (`YYYY-MM-DD`), `prompt_tokens`, `completion_tokens`, `total_cost_usd`, `budget_limit_usd`, `circuit_open`, `blocked_count`, `updated_at`, `schema_version` | `uk_day`: `{ day: 1 }` (unique) |
+| **`users`** | 个人账号、邮箱+密码登录、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `display_name`, `password_hash`, `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
+| **`radar_rules`** | 个人主题雷达规则（关键词/实体 + 语义向量检索条件） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `qdrant_point_id`, `min_match_score`, `enabled`, `last_matched_at`, `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }` |
+| **`notification_channels`** | 用户通知渠道配置（站内 / 飞书 / 钉钉 / 企微 Webhook / 可选邮件 / 个人 RSS） | `channel_config_id`, `user_id`, `workspace_id`, `channel_type` (`in_app`\|`feishu`\|`dingtalk`\|`wecom`\|`email`\|`rss`), `label`, `target_masked`, `target_encrypted`, `enabled`, `verified`, `created_at`, `updated_at`, `schema_version` | `uk_channel_config_id`: `{ channel_config_id: 1 }` (unique)<br>`idx_user_type`: `{ user_id: 1, channel_type: 1 }` |
+| **`delivery_logs`** | 站内雷达命中消息与多渠道投递幂等审计日志（防重复告警与已读状态管理） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `radar_name`, `event_id`, `event_title`, `event_summary_lead`, `channel_key`, `channel_type`, `match_score`, `matched_terms`, `status` (`queued`\|`sent`\|`failed`\|`skipped`), `read_at`, `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_user_inapp_read`: `{ user_id: 1, channel_type: 1, read_at: 1, created_at: -1 }` |
+| **`quota_usage`** | 用户级按日配额使用统计（支持免费公测期原子防超发限流与后续套餐切换） | `user_id`, `day` (`YYYY-MM-DD`), `metric` (`radar_matches`\|`webhook_pushes`\|`exports`\|`api_requests`), `used`, `limit`, `updated_at`, `schema_version` | `uk_user_day_metric`: `{ user_id: 1, day: 1, metric: 1 }` (unique) |
+| **`ai_budget_daily`** | 全局每日 AI Token 与预算熔断账本（Stage-1/Stage-2 共享上限保护，Slice 3 启用） | `day` (`YYYY-MM-DD`), `prompt_tokens`, `completion_tokens`, `total_cost_usd`, `budget_limit_usd`, `circuit_open`, `blocked_count`, `updated_at`, `schema_version` | `uk_day`: `{ day: 1 }` (unique) |
 
 ---
 
 ## 3. Qdrant 向量集合补充（写入统一归口 `worker-py`）
 
 - **`articles_vec`**：1024 维 Cosine 向量（`BAAI/bge-m3`），确定性 Point ID 为 `int(md5(fingerprint)[:15], 16)`；Payload 包含 `article_id`、`source_id`、`cluster_id`、`channel_key`、`published_at_ts`、`safety_status`；启动时为 `safety_status`、`channel_key`、`published_at_ts` 建立 Payload Index 以支持过滤下推。
-- **`radars_vec`**（Slice 2 经 `pulse:radar_sync` 启用）：1024 维 Cosine 向量，Payload 包含 `radar_id`、`user_id`、`channel_keys`、`enabled`。
+- **`radars_vec`**（Slice 2 经 `pulse:radar_sync` 正式启用）：1024 维 Cosine 向量（`BAAI/bge-m3`），确定性 Point ID 为 `int(md5("radar:" + radar_id)[:15], 16)`；Payload 包含 `radar_id`、`user_id`、`channel_keys`、`enabled`、`min_match_score`；启动时为 `enabled`、`user_id` 建立 Payload Index。

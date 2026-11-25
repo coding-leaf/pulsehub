@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    PulseHub V1 REST API 契约（v0.2 — Slice 1 公共事件广场与脉络详情闭环冻结）。
+    PulseHub V1 REST API 契约（v0.3 — Slice 1 公共事件广场 + Slice 2 账号/RBAC/配额、个人主题雷达与多渠道投递冻结）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
-    合规红线：仅提供客观多源事件脉络与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
-    公开接口仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
+    合规红线：仅提供客观多源事件综述与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
+    公开接口与个人 RSS 仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java Control Plane
@@ -173,61 +173,140 @@ paths:
         "404":
           description: 事件不存在或未放行
 
-  /api/v1/auth/login:
+  /api/v1/auth/register:
     post:
       tags: [Auth]
-      summary: 邮箱+密码登录（Slice 2 细化）
-      operationId: login
+      summary: 邮箱+密码注册（自动生成高熵 rss_token 与默认站内信渠道）
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
       responses:
-        "200":
-          description: 登录响应占位
+        "201":
+          description: 注册成功
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericApiResponse"
+                $ref: "#/components/schemas/AuthTokenApiResponse"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 邮箱+密码登录
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenApiResponse"
 
   /api/v1/auth/me:
     get:
       tags: [Auth]
-      summary: 当前用户资料、默认频道与公测配额概览（Slice 2 细化）
+      summary: 当前用户资料、当日公测配额概览、未读数与个人 RSS 订阅链接
       operationId: getCurrentUser
+      security:
+        - BearerAuth: []
       responses:
         "200":
-          description: 用户信息占位
+          description: 当前用户上下文
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericApiResponse"
+                $ref: "#/components/schemas/AuthMeApiResponse"
+
+  /api/v1/auth/rss-token/rotate:
+    post:
+      tags: [Auth]
+      summary: 重置个人 RSS 订阅 Token
+      operationId: rotateRssToken
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 新的 RSS Token 与订阅链接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RssTokenApiResponse"
 
   /api/v1/radars:
     get:
       tags: [Radars]
-      summary: 获取个人主题雷达列表（Slice 2 细化）
+      summary: 获取当前用户的个人主题雷达列表
       operationId: listRadars
+      security:
+        - BearerAuth: []
       responses:
         "200":
-          description: 雷达列表占位
+          description: 雷达列表
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericApiResponse"
+                $ref: "#/components/schemas/RadarListApiResponse"
     post:
       tags: [Radars]
-      summary: 创建个人主题雷达规则（经 pulse:radar_sync 写入 radars_vec，Slice 2 细化）
+      summary: 创建个人主题雷达规则（写库并经 pulse:radar_sync 同步至 Qdrant radars_vec）
       operationId: createRadar
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RadarUpsertRequest"
       responses:
         "201":
-          description: 创建成功占位
+          description: 创建成功
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericApiResponse"
+                $ref: "#/components/schemas/RadarApiResponse"
 
   /api/v1/radars/{radar_id}:
+    patch:
+      tags: [Radars]
+      summary: 更新个人主题雷达规则或启停状态
+      operationId: updateRadar
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RadarPatchRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarApiResponse"
     delete:
       tags: [Radars]
-      summary: 删除个人主题雷达（Slice 2 细化）
+      summary: 删除个人主题雷达（并发布 radar.deleted）
       operationId: deleteRadar
+      security:
+        - BearerAuth: []
       parameters:
         - name: radar_id
           in: path
@@ -236,7 +315,7 @@ paths:
             type: string
       responses:
         "200":
-          description: 删除成功占位
+          description: 删除成功
           content:
             application/json:
               schema:
@@ -245,33 +324,186 @@ paths:
   /api/v1/notifications:
     get:
       tags: [Notifications]
-      summary: 获取站内通知与投递记录（Slice 2 细化）
+      summary: 获取当前用户站内雷达命中消息分页列表与未读计数
       operationId: listNotifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: unread_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: radar_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
       responses:
         "200":
-          description: 通知列表占位
+          description: 站内命中消息分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPageApiResponse"
+
+  /api/v1/notifications/{delivery_id}/read:
+    post:
+      tags: [Notifications]
+      summary: 将单条站内消息标记为已读
+      operationId: markNotificationRead
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 标记已读成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: 将当前用户所有未读站内消息标记为已读
+      operationId: markAllNotificationsRead
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 全部标记已读成功
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
 
   /api/v1/notification-channels:
-    post:
+    get:
       tags: [Notifications]
-      summary: 绑定推送渠道（Slice 2 细化）
-      operationId: upsertNotificationChannel
+      summary: 获取当前用户的推送渠道配置列表（仅返回脱敏 target_masked）
+      operationId: listNotificationChannels
+      security:
+        - BearerAuth: []
       responses:
         "200":
-          description: 渠道配置响应占位
+          description: 渠道配置列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannelListApiResponse"
+    post:
+      tags: [Notifications]
+      summary: 新增推送渠道（SSRF 校验 + AES-256-GCM 加密存储）
+      operationId: createNotificationChannel
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationChannelCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannelApiResponse"
+
+  /api/v1/notification-channels/{channel_config_id}:
+    patch:
+      tags: [Notifications]
+      summary: 更新推送渠道标签、目标或启停状态
+      operationId: updateNotificationChannel
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel_config_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationChannelPatchRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationChannelApiResponse"
+    delete:
+      tags: [Notifications]
+      summary: 删除推送渠道（内置 in_app 不可删除）
+      operationId: deleteNotificationChannel
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel_config_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除成功
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
 
+  /api/v1/notification-channels/{channel_config_id}/test:
+    post:
+      tags: [Notifications]
+      summary: 向指定推送渠道发送安全测试消息（受配额与滑窗限流保护）
+      operationId: testNotificationChannel
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel_config_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 测试投递结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelTestApiResponse"
+
   /api/v1/rss/{rss_token}.xml:
     get:
       tags: [Notifications]
-      summary: 个人专属雷达 RSS 订阅输出（Slice 2 细化）
+      summary: 个人专属安全 RSS 2.0 XML（凭高熵 rss_token 访问，仅输出 safety_status=passed 事件）
       operationId: getPersonalRss
       parameters:
         - name: rss_token
@@ -286,21 +518,33 @@ paths:
             application/rss+xml:
               schema:
                 type: string
+        "404":
+          description: 订阅链接无效
 
   /api/v1/admin/overview:
     get:
       tags: [Admin]
-      summary: 管理后台总览（Slice 4 细化）
+      summary: 管理后台总览（Slice 2 RBAC 守卫探针，仅 admin 可访问；Slice 4 扩展）
       operationId: getAdminOverview
+      security:
+        - BearerAuth: []
       responses:
         "200":
-          description: 管理概览占位
+          description: 管理员概览统计
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericApiResponse"
+                $ref: "#/components/schemas/AdminOverviewApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
 
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
   schemas:
     ApiResponseEnvelope:
       type: object
@@ -522,3 +766,280 @@ components:
             data:
               type: object
               nullable: true
+
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, maxLength: 72 }
+        display_name: { type: string, maxLength: 40, nullable: true }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1, maxLength: 72 }
+
+    UserProfile:
+      type: object
+      required: [user_id, email, display_name, role, plan_tier, preferred_channels, created_at]
+      properties:
+        user_id: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        role: { type: string, enum: [user, admin] }
+        plan_tier: { type: string, enum: [beta_free, pro] }
+        preferred_channels:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+
+    QuotaItem:
+      type: object
+      required: [metric, used, limit, day]
+      properties:
+        metric: { type: string, enum: [radar_matches, webhook_pushes, exports, api_requests] }
+        used: { type: integer }
+        limit: { type: integer }
+        day: { type: string, example: "2026-11-25" }
+
+    AuthTokenPayload:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 86400 }
+        user: { $ref: "#/components/schemas/UserProfile" }
+
+    AuthMePayload:
+      type: object
+      required: [user, quotas, unread_count, radar_count, radar_limit, rss_url]
+      properties:
+        user: { $ref: "#/components/schemas/UserProfile" }
+        quotas:
+          type: array
+          items: { $ref: "#/components/schemas/QuotaItem" }
+        unread_count: { type: integer }
+        radar_count: { type: integer }
+        radar_limit: { type: integer }
+        rss_url: { type: string }
+
+    RssTokenPayload:
+      type: object
+      required: [rss_token, rss_url]
+      properties:
+        rss_token: { type: string }
+        rss_url: { type: string }
+
+    RadarUpsertRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        semantic_query: { type: string, maxLength: 300, nullable: true }
+        keywords:
+          type: array
+          items: { type: string, maxLength: 32 }
+        entities:
+          type: array
+          items: { type: string, maxLength: 32 }
+        channel_keys:
+          type: array
+          items: { type: string }
+        min_match_score: { type: number, minimum: 0.4, maximum: 0.95, default: 0.62 }
+        enabled: { type: boolean, default: true }
+
+    RadarPatchRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        semantic_query: { type: string, maxLength: 300 }
+        keywords:
+          type: array
+          items: { type: string, maxLength: 32 }
+        entities:
+          type: array
+          items: { type: string, maxLength: 32 }
+        channel_keys:
+          type: array
+          items: { type: string }
+        min_match_score: { type: number, minimum: 0.4, maximum: 0.95 }
+        enabled: { type: boolean }
+
+    RadarItem:
+      type: object
+      required: [radar_id, name, keywords, entities, semantic_query, channel_keys, min_match_score, enabled, created_at, updated_at]
+      properties:
+        radar_id: { type: string }
+        name: { type: string }
+        semantic_query: { type: string }
+        keywords:
+          type: array
+          items: { type: string }
+        entities:
+          type: array
+          items: { type: string }
+        channel_keys:
+          type: array
+          items: { type: string }
+        min_match_score: { type: number }
+        enabled: { type: boolean }
+        last_matched_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    NotificationChannelCreateRequest:
+      type: object
+      required: [channel_type, target]
+      properties:
+        channel_type: { type: string, enum: [feishu, dingtalk, wecom, email] }
+        label: { type: string, maxLength: 50, nullable: true }
+        target: { type: string, minLength: 3, maxLength: 512 }
+        enabled: { type: boolean, default: true }
+
+    NotificationChannelPatchRequest:
+      type: object
+      properties:
+        label: { type: string, maxLength: 50 }
+        target: { type: string, minLength: 3, maxLength: 512 }
+        enabled: { type: boolean }
+
+    NotificationChannelItem:
+      type: object
+      required: [channel_config_id, channel_type, label, target_masked, enabled, verified, created_at]
+      properties:
+        channel_config_id: { type: string }
+        channel_type: { type: string, enum: [in_app, feishu, dingtalk, wecom, email, rss] }
+        label: { type: string }
+        target_masked: { type: string }
+        enabled: { type: boolean }
+        verified: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    ChannelTestPayload:
+      type: object
+      required: [channel_config_id, delivered, channel_type, message]
+      properties:
+        channel_config_id: { type: string }
+        channel_type: { type: string }
+        delivered: { type: boolean }
+        message: { type: string }
+
+    NotificationItem:
+      type: object
+      required: [delivery_id, radar_id, radar_name, event_id, event_title, channel_key, match_score, matched_terms, status, is_read, created_at]
+      properties:
+        delivery_id: { type: string }
+        radar_id: { type: string }
+        radar_name: { type: string }
+        event_id: { type: string }
+        event_title: { type: string }
+        event_summary_lead: { type: string, nullable: true }
+        channel_key: { type: string }
+        match_score: { type: number }
+        matched_terms:
+          type: array
+          items: { type: string }
+        status: { type: string, enum: [queued, sent, failed, skipped] }
+        is_read: { type: boolean }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    NotificationPagePayload:
+      type: object
+      required: [page, page_size, total, unread_count, items]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        unread_count: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/NotificationItem" }
+
+    AdminOverviewPayload:
+      type: object
+      required: [users_total, active_radars_total, deliveries_24h, passed_events_total, blocked_clusters_total]
+      properties:
+        users_total: { type: integer }
+        active_radars_total: { type: integer }
+        deliveries_24h: { type: integer }
+        passed_events_total: { type: integer }
+        blocked_clusters_total: { type: integer }
+
+    AuthTokenApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AuthTokenPayload" }
+
+    AuthMeApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AuthMePayload" }
+
+    RssTokenApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RssTokenPayload" }
+
+    RadarApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarItem" }
+
+    RadarListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/RadarItem" }
+
+    NotificationChannelApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotificationChannelItem" }
+
+    NotificationChannelListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/NotificationChannelItem" }
+
+    ChannelTestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ChannelTestPayload" }
+
+    NotificationPageApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotificationPagePayload" }
+
+    AdminOverviewApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminOverviewPayload" }

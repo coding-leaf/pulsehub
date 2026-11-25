@@ -1,0 +1,19 @@
+{
+  "event_id": "evt_msg_radar_sync_001",
+  "event_type": "radar.upserted",
+  "schema_version": "0.3",
+  "occurred_at": "2026-11-25T14:00:00Z",
+  "trace_id": "tr_radar_sync_001",
+  "producer": "api-java",
+  "payload": {
+    "radar_id": "rad_01j9xradar01",
+    "user_id": "usr_01j9xuser01",
+    "name": "国产核电与商业航空进展",
+    "semantic_query": "关注核电机组开工建设与国产商业客机交付航线动态",
+    "keywords": ["核电", "C919"],
+    "entities": ["中广核", "中国商飞"],
+    "channel_keys": ["business_industry", "ai_tech"],
+    "min_match_score": 0.62,
+    "enabled": true
+  }
+}

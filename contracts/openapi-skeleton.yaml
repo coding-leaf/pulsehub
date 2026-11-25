@@ -1,11 +1,12 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 0.1.0-draft
+  version: 0.2.0
   description: |
-    PulseHub V1 REST API 骨架契约（v0.1-draft，Phase 0 基线）。
-    具体请求/响应 DTO 字段将在 M2-M7 逐模块评审定稿。
-    合规红线：仅提供客观多源事件脉络与主题雷达能力，禁止任何证券投顾与个股推荐。
+    PulseHub V1 REST API 契约（v0.2 — Slice 1 公共事件广场与脉络详情闭环冻结）。
+    所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
+    合规红线：仅提供客观多源事件脉络与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
+    公开接口仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java Control Plane
@@ -13,24 +14,24 @@ servers:
 tags:
   - name: Health
     description: 服务健康检查与就绪探针
-  - name: Auth
-    description: 邮箱登录、会话与公测配额上下文（M2）
   - name: Channels
-    description: 可配置合规频道目录（M2/M5）
+    description: 可配置合规频道目录（Slice 1 已冻结）
   - name: Events
-    description: 公共广场事件、多源脉络时间线与 Markdown 简报导出（M5）
+    description: 公共广场事件、脉络详情、按需综述派发与 Markdown 导出（Slice 1 已冻结）
+  - name: Auth
+    description: 邮箱登录、会话与公测配额上下文（Slice 2）
   - name: Radars
-    description: 个人主题雷达 CRUD（M6）
+    description: 个人主题雷达 CRUD（Slice 2）
   - name: Notifications
-    description: 站内消息、推送渠道配置与个人专属 RSS（M6）
+    description: 站内消息、推送渠道配置与个人专属 RSS（Slice 2）
   - name: Admin
-    description: 安全拦截统计、采集健康度与 AI 预算熔断监控（M7）
+    description: 安全拦截统计、采集健康度与 AI 预算熔断监控（Slice 4）
 
 paths:
   /api/v1/health:
     get:
       tags: [Health]
-      summary: 服务健康检查（Phase 0 已实现）
+      summary: 服务健康检查
       operationId: getHealth
       responses:
         "200":
@@ -40,10 +41,142 @@ paths:
               schema:
                 $ref: "#/components/schemas/HealthApiResponse"
 
+  /api/v1/channels:
+    get:
+      tags: [Channels]
+      summary: 获取已启用的合规频道列表（按 sort_order 升序）
+      operationId: listChannels
+      responses:
+        "200":
+          description: 频道列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelListApiResponse"
+
+  /api/v1/events:
+    get:
+      tags: [Events]
+      summary: 获取公共广场事件分页列表（仅返回 safety_status=passed）
+      operationId: listEvents
+      parameters:
+        - name: channel_key
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          description: 标题或导语关键词检索
+          schema:
+            type: string
+            maxLength: 80
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [heat, latest]
+            default: heat
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: 事件分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPageApiResponse"
+
+  /api/v1/events/{event_id}:
+    get:
+      tags: [Events]
+      summary: 获取事件脉络详情（仅返回 safety_status=passed；被拦截或不存在返回 404）
+      operationId: getEventDetail
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 事件脉络详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventDetailApiResponse"
+        "404":
+          description: 事件不存在或未放行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events/{cluster_id}/summarize:
+    post:
+      tags: [Events]
+      summary: 按需触发或重试 Stage-2 多源客观综述（经 Redis Stream pulse:summary_requests 异步派发）
+      operationId: requestEventSummary
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: 已受理或已在生成/就绪状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryRequestApiResponse"
+        "404":
+          description: 事件簇不存在或未放行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events/{event_id}/export.md:
+    get:
+      tags: [Events]
+      summary: 导出带 cite_id 溯源引用与原站外链的 Markdown 简报
+      operationId: exportEventMarkdown
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Markdown 简报正文
+          content:
+            text/markdown:
+              schema:
+                type: string
+        "404":
+          description: 事件不存在或未放行
+
   /api/v1/auth/login:
     post:
       tags: [Auth]
-      summary: 邮箱登录（M2 细化）
+      summary: 邮箱+密码登录（Slice 2 细化）
       operationId: login
       responses:
         "200":
@@ -56,7 +189,7 @@ paths:
   /api/v1/auth/me:
     get:
       tags: [Auth]
-      summary: 当前用户资料、默认频道与免费公测配额概览（M2 细化）
+      summary: 当前用户资料、默认频道与公测配额概览（Slice 2 细化）
       operationId: getCurrentUser
       responses:
         "200":
@@ -66,84 +199,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
 
-  /api/v1/channels:
-    get:
-      tags: [Channels]
-      summary: 获取可配置合规频道列表（首批 5 个频道，M2/M5 细化）
-      operationId: listChannels
-      responses:
-        "200":
-          description: 频道列表占位
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenericApiResponse"
-
-  /api/v1/events:
-    get:
-      tags: [Events]
-      summary: 获取广场事件列表（按频道/热度/时间筛选，M5 细化）
-      operationId: listEvents
-      parameters:
-        - name: channel_key
-          in: query
-          schema:
-            type: string
-        - name: page
-          in: query
-          schema:
-            type: integer
-            default: 1
-      responses:
-        "200":
-          description: 事件列表占位
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenericApiResponse"
-
-  /api/v1/events/{event_id}:
-    get:
-      tags: [Events]
-      summary: 获取事件详情（多源拼图、关键数据卡、cite_id 溯源时间线、30天趋势，M5 细化）
-      operationId: getEventDetail
-      parameters:
-        - name: event_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: 事件详情占位
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenericApiResponse"
-
-  /api/v1/events/{event_id}/export.md:
-    get:
-      tags: [Events]
-      summary: 导出带 cite_id 溯源引用的 Markdown 简报（M5 细化）
-      operationId: exportEventMarkdown
-      parameters:
-        - name: event_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Markdown 简报占位
-          content:
-            text/markdown:
-              schema:
-                type: string
-
   /api/v1/radars:
     get:
       tags: [Radars]
-      summary: 获取个人主题雷达列表（M6 细化）
+      summary: 获取个人主题雷达列表（Slice 2 细化）
       operationId: listRadars
       responses:
         "200":
@@ -154,7 +213,7 @@ paths:
                 $ref: "#/components/schemas/GenericApiResponse"
     post:
       tags: [Radars]
-      summary: 创建个人主题雷达规则（受用户配额保护，M6 细化）
+      summary: 创建个人主题雷达规则（经 pulse:radar_sync 写入 radars_vec，Slice 2 细化）
       operationId: createRadar
       responses:
         "201":
@@ -167,7 +226,7 @@ paths:
   /api/v1/radars/{radar_id}:
     delete:
       tags: [Radars]
-      summary: 删除个人主题雷达（M6 细化）
+      summary: 删除个人主题雷达（Slice 2 细化）
       operationId: deleteRadar
       parameters:
         - name: radar_id
@@ -186,7 +245,7 @@ paths:
   /api/v1/notifications:
     get:
       tags: [Notifications]
-      summary: 获取站内通知与投递记录（M6 细化）
+      summary: 获取站内通知与投递记录（Slice 2 细化）
       operationId: listNotifications
       responses:
         "200":
@@ -199,7 +258,7 @@ paths:
   /api/v1/notification-channels:
     post:
       tags: [Notifications]
-      summary: 绑定推送渠道（飞书/钉钉/企微 Webhook/邮件/个人 RSS，M6 细化）
+      summary: 绑定推送渠道（Slice 2 细化）
       operationId: upsertNotificationChannel
       responses:
         "200":
@@ -212,7 +271,7 @@ paths:
   /api/v1/rss/{rss_token}.xml:
     get:
       tags: [Notifications]
-      summary: 个人专属雷达 RSS 订阅输出（M6 细化）
+      summary: 个人专属雷达 RSS 订阅输出（Slice 2 细化）
       operationId: getPersonalRss
       parameters:
         - name: rss_token
@@ -231,7 +290,7 @@ paths:
   /api/v1/admin/overview:
     get:
       tags: [Admin]
-      summary: 管理后台总览：安全门控拦截统计、信源采集健康度与 AI 预算状态（M7 细化）
+      summary: 管理后台总览（Slice 4 细化）
       operationId: getAdminOverview
       responses:
         "200":
@@ -255,7 +314,7 @@ components:
             - 4000x: 参数校验失败
             - 4010x: 未认证或令牌失效
             - 4030x: 权限不足 / 配额耗尽 / 安全合规拦截
-            - 4040x: 资源不存在
+            - 4040x: 资源不存在（或安全门未放行统一返回 40401）
             - 4290x: 请求限流
             - 5000x: 内部未预期异常
             - 5030x: 外部依赖不可用或全局 AI 预算熔断
@@ -275,23 +334,143 @@ components:
 
     HealthPayload:
       type: object
-      required: [service, status, version, env]
+      required: [service, status, version, env, nosql_mode]
       properties:
-        service:
+        service: { type: string }
+        status: { type: string }
+        version: { type: string }
+        env: { type: string }
+        nosql_mode: { type: string }
+
+    ChannelItem:
+      type: object
+      required: [channel_key, display_name, description, sort_order, enabled]
+      properties:
+        channel_key: { type: string, example: ai_tech }
+        display_name: { type: string, example: AI 与科技 }
+        description: { type: string }
+        sort_order: { type: integer }
+        enabled: { type: boolean }
+
+    EventListItem:
+      type: object
+      required: [event_id, cluster_id, channel_key, title, summary_status, article_count, distinct_sources, source_names, heat_score, updated_at]
+      properties:
+        event_id: { type: string, example: evt_01j9xabc }
+        cluster_id: { type: string, example: evt_01j9xabc }
+        channel_key: { type: string, example: ai_tech }
+        title: { type: string }
+        summary_lead: { type: string, nullable: true }
+        summary_status:
           type: string
-          example: pulsehub-api
-        status:
+          enum: [pending, generating, ready, failed]
+        article_count: { type: integer }
+        distinct_sources: { type: integer }
+        source_names:
+          type: array
+          items: { type: string }
+        heat_score: { type: number }
+        published_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time }
+
+    EventPagePayload:
+      type: object
+      required: [page, page_size, total, items]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventListItem"
+
+    KeyMetricItem:
+      type: object
+      required: [label, value, cite_id]
+      properties:
+        label: { type: string }
+        value: { type: string }
+        context: { type: string, nullable: true }
+        cite_id: { type: string, example: A1-S1 }
+
+    SourceMosaicItem:
+      type: object
+      required: [source_id, source_name, angle, cite_id]
+      properties:
+        source_id: { type: string }
+        source_name: { type: string }
+        angle: { type: string }
+        cite_id: { type: string, example: A2-S3 }
+
+    TimelineNodeItem:
+      type: object
+      required: [ts, node_type, fact, cite_id]
+      properties:
+        ts: { type: string, format: date-time }
+        node_type:
           type: string
-          example: UP
-        version:
+          enum: [首发, 权威发布, 跟进, 补充细节]
+        fact: { type: string }
+        cite_id: { type: string, example: A1-S2 }
+
+    CitationItem:
+      type: object
+      required: [cite_id, article_id, url, source_name, title, verbatim_quote]
+      properties:
+        cite_id: { type: string, example: A1-S1 }
+        article_id: { type: string }
+        url: { type: string }
+        source_name: { type: string }
+        title: { type: string }
+        verbatim_quote: { type: string }
+
+    EventDetail:
+      type: object
+      required: [event_id, cluster_id, channel_key, title, summary_status, article_count, distinct_sources, source_names, heat_score, key_metrics, source_mosaic, timeline, citations, updated_at]
+      properties:
+        event_id: { type: string }
+        cluster_id: { type: string }
+        channel_key: { type: string }
+        title: { type: string }
+        summary_lead: { type: string, nullable: true }
+        summary_status:
           type: string
-          example: 0.1.0-SNAPSHOT
-        env:
+          enum: [pending, generating, ready, failed]
+        article_count: { type: integer }
+        distinct_sources: { type: integer }
+        source_names:
+          type: array
+          items: { type: string }
+        heat_score: { type: number }
+        key_metrics:
+          type: array
+          items:
+            $ref: "#/components/schemas/KeyMetricItem"
+        source_mosaic:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceMosaicItem"
+        timeline:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimelineNodeItem"
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/CitationItem"
+        published_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time }
+
+    SummaryRequestPayload:
+      type: object
+      required: [cluster_id, summary_status, accepted]
+      properties:
+        cluster_id: { type: string }
+        summary_status:
           type: string
-          example: dev
-        nosql_mode:
-          type: string
-          example: mongodb+redis+qdrant
+          enum: [pending, generating, ready, failed]
+        accepted: { type: boolean }
 
     HealthApiResponse:
       allOf:
@@ -300,6 +479,40 @@ components:
           properties:
             data:
               $ref: "#/components/schemas/HealthPayload"
+
+    ChannelListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: "#/components/schemas/ChannelItem"
+
+    EventPageApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/EventPagePayload"
+
+    EventDetailApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/EventDetail"
+
+    SummaryRequestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/SummaryRequestPayload"
 
     GenericApiResponse:
       allOf:

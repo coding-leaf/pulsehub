@@ -1,0 +1,94 @@
+{
+  "event_id": "evt_01j9xsample01",
+  "cluster_id": "evt_01j9xsample01",
+  "channel_key": "ai_tech",
+  "title": "多家开源社区发布新一代多语言嵌入模型，聚焦长上下文检索效率",
+  "summary_lead": "多家海内外科技媒体报道新一代开源多语言向量模型发布进展，重点围绕 8K 上下文支持与跨语言检索精度提升展开客观披露。",
+  "summary_status": "ready",
+  "article_count": 3,
+  "distinct_sources": 3,
+  "source_names": ["IT之家", "量子位", "Hacker News"],
+  "heat_score": 86.5,
+  "key_metrics": [
+    {
+      "label": "向量维度",
+      "value": "1024 维",
+      "context": "默认稠密输出规格",
+      "cite_id": "A1-S1"
+    },
+    {
+      "label": "最大上下文窗口",
+      "value": "8192 tokens",
+      "context": "长文档单次编码上限",
+      "cite_id": "A2-S1"
+    }
+  ],
+  "source_mosaic": [
+    {
+      "source_id": "ithome",
+      "source_name": "IT之家",
+      "angle": "披露模型开源协议与本地部署硬件门槛",
+      "cite_id": "A1-S1"
+    },
+    {
+      "source_id": "qbitai",
+      "source_name": "量子位",
+      "angle": "补充公开多语言检索评测榜单对比数据",
+      "cite_id": "A2-S1"
+    },
+    {
+      "source_id": "hackernews",
+      "source_name": "Hacker News",
+      "angle": "汇总海外开发者社区对跨语言召回延迟的实测反馈",
+      "cite_id": "A3-S1"
+    }
+  ],
+  "timeline": [
+    {
+      "ts": "2026-11-25T08:00:00Z",
+      "node_type": "首发",
+      "fact": "开源仓库公布 1024 维多语言嵌入模型权重与推理脚本。",
+      "cite_id": "A1-S1"
+    },
+    {
+      "ts": "2026-11-25T09:15:00Z",
+      "node_type": "补充细节",
+      "fact": "技术媒体披露 8192 tokens 长上下文评测指标与中英双语召回结果。",
+      "cite_id": "A2-S1"
+    },
+    {
+      "ts": "2026-11-25T10:20:00Z",
+      "node_type": "跟进",
+      "fact": "海外开发者社区分享 Qdrant 向量库实测吞吐与量化配置经验。",
+      "cite_id": "A3-S1"
+    }
+  ],
+  "citations": [
+    {
+      "cite_id": "A1-S1",
+      "article_id": "art_ithome_001",
+      "url": "https://www.ithome.com/0/800/001.htm",
+      "source_name": "IT之家",
+      "title": "新一代开源多语言嵌入模型发布，默认支持 1024 维向量输出",
+      "verbatim_quote": "该开源模型默认输出 1024 维稠密向量，采用宽松开源协议并支持消费级显卡部署。"
+    },
+    {
+      "cite_id": "A2-S1",
+      "article_id": "art_qbitai_002",
+      "url": "https://www.qbitai.com/2026/11/002.html",
+      "source_name": "量子位",
+      "title": "8192 上下文多语言检索基准公布，跨语种召回显著提升",
+      "verbatim_quote": "在公开评测中，模型将单次编码上限扩展至 8192 tokens，中英跨语言检索表现稳定。"
+    },
+    {
+      "cite_id": "A3-S1",
+      "article_id": "art_hn_003",
+      "url": "https://news.ycombinator.com/item?id=42000001",
+      "source_name": "Hacker News",
+      "title": "Benchmarks of open multilingual embeddings on Qdrant",
+      "verbatim_quote": "Community benchmarks report consistent cosine recall across English and Chinese queries in Qdrant."
+    }
+  ],
+  "published_at": "2026-11-25T08:00:00Z",
+  "updated_at": "2026-11-25T10:30:00Z"
+}

@@ -1,0 +1,9 @@
+{
+  "event_id": "evt_msg_01j9xdone01",
+  "event_type": "summary.completed",
+  "schema_version": "0.2",
+  "occurred_at": "2026-11-25T10:31:00Z",
+  "trace_id": "tr_slice1_001",
+  "producer": "worker-py",
+  "payload": "{\"cluster_id\":\"evt_01j9xsample01\",\"event_id\":\"evt_01j9xsample01\",\"channel_key\":\"ai_tech\",\"status\":\"ready\",\"safety_status\":\"passed\",\"reason\":\"\"}"
+}

@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend specification index and architectural boundaries"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Mandatory KISS, Deep Modules, Fail-Closed, snake_case, and Java/Python quality contracts"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend specification index"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend Vue 3 / TS / Pinia quality and anti-pattern guidelines"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Mandatory Perplexity-style light-first clean design system, 64px icon rail, and natural Chinese copy rules"}
+{"file": "contracts/mongodb-schema.md", "reason": "Single Source of Truth for MongoDB collections, snake_case fields, indexes, and Qdrant radars_vec"}
+{"file": "contracts/redis-streams.md", "reason": "Single Source of Truth for Redis Streams envelopes, pulse:radar_sync, pulse:radar_matches, and rate-limit keys"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "Single Source of Truth for REST endpoints, DTO schemas, and error codes"}

@@ -23,6 +23,7 @@
 
 | Guide | Description | Status |
 |-------|-------------|--------|
+| [Design System](./design-system.md) | Quiet Editorial UI tokens, Perplexity-style layout, dual-theme & a11y rules | Active |
 | [Directory Structure](./directory-structure.md) | `apps/web` layout, 6 core routes, Vite proxy, API envelope | Active |
 | [Component Guidelines](./component-guidelines.md) | Reusable components, a11y navigation, ECharts lifecycle | Baseline |
 | [Hook Guidelines](./hook-guidelines.md) | Vue composables and async data fetching | Baseline |

@@ -261,6 +261,8 @@ def cluster_new_articles(
                         "distinct_sources": len(source_ids),
                         "centroid_vector": updated_centroid,
                         "heat_score": heat,
+                        "cover_image_url": article.get("cover_image_url")
+                        or best_cluster.get("cover_image_url"),
                         "last_active_at": last_active,
                         "updated_at": ref_now,
                     },
@@ -282,6 +284,9 @@ def cluster_new_articles(
             best_cluster["source_ids"] = source_ids
             best_cluster["source_names"] = source_names
             best_cluster["centroid_vector"] = updated_centroid
+            best_cluster["cover_image_url"] = (
+                article.get("cover_image_url") or best_cluster.get("cover_image_url")
+            )
             best_cluster["last_active_at"] = last_active
             stats.clusters_updated += 1
             cluster_safety = best_cluster.get("safety_status", "pending")
@@ -296,6 +301,7 @@ def cluster_new_articles(
                 "cluster_id": target_cluster_id,
                 "channel_key": channel_key,
                 "representative_title": article.get("title", ""),
+                "cover_image_url": article.get("cover_image_url"),
                 "article_count": 1,
                 "distinct_sources": len(source_ids),
                 "source_ids": source_ids,

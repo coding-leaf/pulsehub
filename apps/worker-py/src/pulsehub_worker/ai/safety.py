@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from pydantic import BaseModel
 
+from pulsehub_worker.ai.budget import (
+    check_budget_allowed,
+    estimate_usage_tokens,
+    record_ai_usage,
+    record_budget_blocked,
+)
 from pulsehub_worker.config import WorkerSettings
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CHANNEL_POLICIES: dict[str, dict[str, bool]] = {
     "ai_tech": {"forbid_investment_advice": False, "forbid_stock_recommendation": False},
@@ -59,6 +68,7 @@ class DeepSeekLlmClient:
     def __init__(self, settings: WorkerSettings) -> None:
         self.settings = settings
         self._client: Any | None = None
+        self.last_usage: dict[str, int] | None = None
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -78,6 +88,7 @@ class DeepSeekLlmClient:
         model: str,
         temperature: float = 0.0,
     ) -> str | dict[str, Any]:
+        self.last_usage = None
         client = self._get_client()
         is_stage2 = model == self.settings.stage2_model and "Stage-2" in system_prompt
         max_tokens = (
@@ -95,6 +106,13 @@ class DeepSeekLlmClient:
             kwargs["temperature"] = temperature
             kwargs["response_format"] = {"type": "json_object"}
         response = client.chat.completions.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self.last_usage = {
+                "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
+            }
         return response.choices[0].message.content or "{}"
 
 
@@ -222,6 +240,14 @@ def screen_clusters(
     allowed_channels = sorted(channel_policies.keys())
     settings = getattr(stores, "settings", None) or WorkerSettings()
 
+    if not check_budget_allowed(stores, settings, now=ref_now):
+        record_budget_blocked(stores, settings, now=ref_now)
+        logger.warning(
+            "Stage-1 AI budget circuit open; leaving %d clusters in pending (Fail-Closed)",
+            len(pending),
+        )
+        return ScreenStats(total=len(pending), passed=0, blocked=0)
+
     lines = []
     cluster_map: dict[str, dict[str, Any]] = {}
     cluster_samples: dict[str, str] = {}
@@ -242,12 +268,23 @@ def screen_clusters(
 
     results_by_id: dict[str, dict[str, Any]] = {}
     batch_error_reason: str | None = None
+    raw_resp: str | dict[str, Any] | None = None
     try:
         raw_resp = llm.complete_json(
             _STAGE1_SYSTEM_PROMPT,
             user_prompt,
             model=settings.stage1_model,
             temperature=0.0,
+        )
+        p_tok, c_tok = estimate_usage_tokens(
+            llm, f"{_STAGE1_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
+        )
+        record_ai_usage(
+            stores,
+            settings,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            now=ref_now,
         )
         parsed = parse_json_object(raw_resp)
         items = parsed.get("results")

@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CitationTimeline from '@/components/event/CitationTimeline.vue';
 import KeyMetricsGrid from '@/components/event/KeyMetricsGrid.vue';
 import SourceMosaicList from '@/components/event/SourceMosaicList.vue';
+import SafeCoverImage from '@/components/common/SafeCoverImage.vue';
+import type { SparklinePoint } from '@/components/trends/TrendSparklineChart.vue';
+
+const TrendSparklineChart = defineAsyncComponent(
+  () => import('@/components/trends/TrendSparklineChart.vue'),
+);
 import { ApiError } from '@/services/api';
 import {
   downloadEventMarkdown,
@@ -12,7 +18,13 @@ import {
   fetchEventDetail,
   requestEventSummary,
 } from '@/services/events';
-import type { ChannelItem, EventDetail, SummaryStatus } from '@/types/events';
+import { fetchEventTrend } from '@/services/trends';
+import type {
+  ChannelItem,
+  EventDetail,
+  EventTrendPoint,
+  SummaryStatus,
+} from '@/types/events';
 import { formatDateTime, resolveChannelLabel, SUMMARY_STATUS_META } from '@/utils/format';
 
 const POLL_INTERVAL_MS = 3000;
@@ -32,6 +44,29 @@ const actionError = ref<string | null>(null);
 const isRequestingSummary = ref<boolean>(false);
 const isExporting = ref<boolean>(false);
 const activeCiteId = ref<string | null>(null);
+const coverFailed = ref<boolean>(false);
+const trendPoints = ref<EventTrendPoint[]>([]);
+
+const hasValidCover = computed<boolean>(() => {
+  const raw = detail.value?.cover_image_url?.trim();
+  return Boolean(raw && /^https?:\/\//i.test(raw) && !coverFailed.value);
+});
+
+const trendSparklinePoints = computed<SparklinePoint[]>(() =>
+  trendPoints.value.map((pt) => {
+    const label = formatDateTime(pt.ts);
+    return {
+      label,
+      value: Number(pt.heat_score.toFixed(1)),
+      tooltipTitle: label,
+      tooltipLines: [
+        `热度指数：${pt.heat_score.toFixed(1)}`,
+        `报道速率：${pt.article_velocity} 篇/时`,
+        `媒体覆盖：${pt.source_diversity} 家`,
+      ],
+    };
+  }),
+);
 
 let pollTimer: number | null = null;
 let highlightTimer: number | null = null;
@@ -153,12 +188,25 @@ function startPolling(targetEventId: string): void {
   }, POLL_INTERVAL_MS);
 }
 
+async function loadEventTrend(targetId: string): Promise<void> {
+  try {
+    const trend = await fetchEventTrend(targetId, 7);
+    if (eventId.value !== targetId) return;
+    trendPoints.value = trend.points;
+  } catch {
+    if (eventId.value === targetId) {
+      trendPoints.value = [];
+    }
+  }
+}
+
 async function loadDetail(): Promise<void> {
   const targetId = eventId.value;
   if (!targetId) {
     loading.value = false;
     notFound.value = true;
     detail.value = null;
+    trendPoints.value = [];
     return;
   }
 
@@ -166,11 +214,14 @@ async function loadDetail(): Promise<void> {
   notFound.value = false;
   errorMessage.value = null;
   actionError.value = null;
+  coverFailed.value = false;
+  trendPoints.value = [];
 
   try {
     const data = await fetchEventDetail(targetId);
     if (eventId.value !== targetId) return;
     detail.value = data;
+    void loadEventTrend(targetId);
     if (data.summary_status === 'generating') {
       startPolling(targetId);
     } else {
@@ -459,6 +510,19 @@ onUnmounted(() => {
           </p>
         </header>
 
+        <!-- Safe Cover Hero Image (Auto-hides cleanly if missing or failed) -->
+        <div
+          v-if="hasValidCover"
+          class="overflow-hidden rounded-xl border border-[var(--ph-border)]"
+        >
+          <SafeCoverImage
+            :src="detail.cover_image_url"
+            :alt="detail.title"
+            aspect-class="aspect-[16/9] max-h-[320px] w-full"
+            @failed="coverFailed = true"
+          />
+        </div>
+
         <!-- Borderless Objective Summary Lead -->
         <section aria-labelledby="summary-lead-heading" class="space-y-3">
           <h2 id="summary-lead-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
@@ -510,6 +574,30 @@ onUnmounted(() => {
             :citations="detail.citations"
             :active-cite-id="activeCiteId"
           />
+
+          <section
+            v-if="trendSparklinePoints.length >= 2"
+            aria-labelledby="event-trend-heading"
+            class="mt-6 border-t border-[var(--ph-border)] pt-6"
+          >
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <h2
+                id="event-trend-heading"
+                class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+              >
+                热度演变
+              </h2>
+              <span class="ph-tabular font-mono text-[11px] text-[var(--ph-text-muted)]">
+                近 7 天
+              </span>
+            </div>
+            <TrendSparklineChart
+              :points="trendSparklinePoints"
+              :height="148"
+              value-label="热度指数"
+              aria-label="事件热度演变曲线"
+            />
+          </section>
         </div>
       </aside>
     </div>

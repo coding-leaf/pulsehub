@@ -66,6 +66,7 @@ class WorkerSettings(BaseSettings):
         default=2_000_000,
         alias="AI_DAILY_TOKEN_LIMIT",
     )
+    og_fallback_enabled: bool = Field(default=True, alias="OG_FALLBACK_ENABLED")
 
     def resolved_proxy_for_source(self, use_proxy: bool) -> str | None:
         """Return the outbound proxy URL only when a source explicitly opts in."""

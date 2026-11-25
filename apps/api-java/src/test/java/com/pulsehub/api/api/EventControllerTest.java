@@ -59,6 +59,7 @@ class EventControllerTest {
                 "ai_tech",
                 "开源多语言嵌入模型发布",
                 "重点聚焦 8K 上下文支持与检索效率。",
+                "https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg",
                 "ready",
                 3,
                 3,
@@ -82,6 +83,7 @@ class EventControllerTest {
                 .andExpect(jsonPath("$.data.page_size").value(10))
                 .andExpect(jsonPath("$.data.total").value(12))
                 .andExpect(jsonPath("$.data.items[0].event_id").value("evt_001"))
+                .andExpect(jsonPath("$.data.items[0].cover_image_url").value("https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg"))
                 .andExpect(jsonPath("$.data.items[0].summary_status").value("ready"))
                 .andExpect(jsonPath("$.data.items[0].distinct_sources").value(3));
 
@@ -104,6 +106,7 @@ class EventControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.event_id").value("evt_001"))
+                .andExpect(jsonPath("$.data.cover_image_url").value("https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg"))
                 .andExpect(jsonPath("$.data.key_metrics[0].cite_id").value("A1-S1"))
                 .andExpect(jsonPath("$.data.source_mosaic[0].source_id").value("ithome"))
                 .andExpect(jsonPath("$.data.timeline[0].node_type").value("首发"))
@@ -166,6 +169,7 @@ class EventControllerTest {
                 "ai_tech",
                 "开源多语言嵌入模型发布",
                 "客观导语文本。",
+                "https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg",
                 "ready",
                 2,
                 2,

@@ -59,4 +59,9 @@ export interface AdminOverviewPayload {
   deliveries_24h: number;
   passed_events_total: number;
   blocked_clusters_total: number;
+  ai_budget_used_usd?: number;
+  ai_budget_limit_usd?: number;
+  ai_circuit_open?: boolean;
+  sources_enabled_total?: number;
+  sources_open_circuit_total?: number;
 }

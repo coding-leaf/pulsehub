@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel
 
 from pulsehub_worker.connectors.fetcher import RawCandidate
+from pulsehub_worker.pipeline.cover_image import extract_rss_cover_image, sanitize_image_url
 
 CST = timezone(timedelta(hours=8))
 
@@ -72,6 +73,7 @@ class CleanArticle(BaseModel):
     summary: str
     content_clean: str
     content_len: int
+    cover_image_url: str | None = None
     language: str
     published_at: datetime
     fetched_at: datetime
@@ -287,18 +289,23 @@ def clean_article(raw: RawCandidate, *, now: datetime | None = None) -> CleanArt
     clean_title, clean_body = _denoise_text(raw.title, body, raw.source_id)
     clean_summary = summary_text or clean_body[:240]
     published_at = normalize_utc_timestamp(raw.published_at_raw, now=ref_now)
+    article_url = raw.url.strip()
+    cover_image_url = sanitize_image_url(
+        raw.cover_image_url, base_url=article_url
+    ) or extract_rss_cover_image(None, raw.content_html or raw.summary, base_url=article_url)
 
     return CleanArticle(
         article_id=f"art_{fingerprint[:16]}",
         source_id=raw.source_id,
         source_name=raw.source_name,
-        url=raw.url.strip(),
+        url=article_url,
         canonical_url=canonical_url,
         fingerprint=fingerprint,
         title=clean_title,
         summary=clean_summary[:500],
         content_clean=clean_body,
         content_len=len(clean_body),
+        cover_image_url=cover_image_url,
         language=raw.language,
         published_at=published_at,
         fetched_at=ref_now,

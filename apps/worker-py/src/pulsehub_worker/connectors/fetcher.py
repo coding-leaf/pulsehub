@@ -14,6 +14,11 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from pulsehub_worker.pipeline.cover_image import (
+    extract_eastmoney_cover_image,
+    extract_rss_cover_image,
+)
+
 DEFAULT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -37,9 +42,19 @@ class SourceConfig(BaseModel):
     default_channel_key: str = "general_hot"
     enabled: bool = True
     timeout_seconds: float = 15.0
-    max_items: int = 30
+    max_items: int | None = None
+    max_items_per_run: int = 15
+    circuit_state: str = "closed"
+    failure_count: int = 0
+    circuit_open_until: datetime | None = None
     retry_attempts: int = 3
     retry_wait_seconds: float = 0.3
+
+    def effective_max_items(self) -> int:
+        limit = max(1, self.max_items_per_run)
+        if self.max_items is not None:
+            return max(1, min(self.max_items, limit))
+        return limit
 
 
 class RawCandidate(BaseModel):
@@ -51,6 +66,7 @@ class RawCandidate(BaseModel):
     title: str
     summary: str = ""
     content_html: str = ""
+    cover_image_url: str | None = None
     published_at_raw: str | int | float | datetime | None = None
     channel_key: str = "general_hot"
     language: str = "zh"
@@ -98,7 +114,7 @@ def _parse_rss_xml(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]
 
     if root_name == "feed":
         entries = [el for el in root if _local_name(el.tag) == "entry"]
-        for entry in entries[: source.max_items]:
+        for entry in entries[: source.effective_max_items()]:
             title = _child_text(entry, "title")
             link = ""
             for child in entry:
@@ -112,6 +128,7 @@ def _parse_rss_xml(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]
             summary = _child_text(entry, "summary")
             content_html = _child_text(entry, "content") or summary
             published = _child_text(entry, "published", "updated")
+            cover_url = extract_rss_cover_image(entry, content_html or summary, base_url=link)
             if title and link:
                 items.append(
                     RawCandidate(
@@ -121,6 +138,7 @@ def _parse_rss_xml(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]
                         title=title,
                         summary=summary,
                         content_html=content_html,
+                        cover_image_url=cover_url,
                         published_at_raw=published or None,
                         channel_key=source.default_channel_key,
                         language=language,
@@ -133,12 +151,13 @@ def _parse_rss_xml(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]
         if _local_name(elem.tag) == "item":
             channel_items.append(elem)
 
-    for item in channel_items[: source.max_items]:
+    for item in channel_items[: source.effective_max_items()]:
         title = _child_text(item, "title")
         link = _child_text(item, "link") or _child_text(item, "guid")
         summary = _child_text(item, "description")
         content_html = _child_text(item, "encoded", "content") or summary
         published = _child_text(item, "pubdate", "published", "updated", "date")
+        cover_url = extract_rss_cover_image(item, content_html or summary, base_url=link)
         if title and link:
             items.append(
                 RawCandidate(
@@ -148,6 +167,7 @@ def _parse_rss_xml(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]
                     title=title,
                     summary=summary,
                     content_html=content_html,
+                    cover_image_url=cover_url,
                     published_at_raw=published or None,
                     channel_key=source.default_channel_key,
                     language=language,
@@ -170,7 +190,7 @@ def _parse_rss(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]:
 
     language = "en" if source.region == "overseas" else "zh"
     items: list[RawCandidate] = []
-    for entry in entries[: source.max_items]:
+    for entry in entries[: source.effective_max_items()]:
         title = unescape(str(entry.get("title") or "").strip())
         link = str(entry.get("link") or entry.get("id") or "").strip()
         summary = str(entry.get("summary") or entry.get("description") or "").strip()
@@ -181,6 +201,7 @@ def _parse_rss(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]:
             else summary
         )
         published = entry.get("published") or entry.get("updated") or None
+        cover_url = extract_rss_cover_image(entry, content_html or summary, base_url=link)
         if title and link:
             items.append(
                 RawCandidate(
@@ -190,6 +211,7 @@ def _parse_rss(raw_bytes: bytes, source: SourceConfig) -> list[RawCandidate]:
                     title=title,
                     summary=summary,
                     content_html=content_html,
+                    cover_image_url=cover_url,
                     published_at_raw=published,
                     channel_key=source.default_channel_key,
                     language=language,
@@ -207,13 +229,14 @@ def _parse_eastmoney_json(raw_bytes: bytes, source: SourceConfig) -> list[RawCan
         raise ValueError("eastmoney response missing data.list")
 
     items: list[RawCandidate] = []
-    for row in rows[: source.max_items]:
+    for row in rows[: source.effective_max_items()]:
         if not isinstance(row, Mapping):
             continue
         title = str(row.get("title") or row.get("Art_Title") or "").strip()
         url = str(row.get("url") or row.get("Art_Url") or "").strip()
         summary = str(row.get("summary") or row.get("digest") or "").strip()
         published = row.get("showTime") or row.get("displayTime") or row.get("Art_CreateTime")
+        cover_url = extract_eastmoney_cover_image(row, base_url=url)
         if title and url:
             items.append(
                 RawCandidate(
@@ -223,6 +246,7 @@ def _parse_eastmoney_json(raw_bytes: bytes, source: SourceConfig) -> list[RawCan
                     title=title,
                     summary=summary,
                     content_html=summary,
+                    cover_image_url=cover_url,
                     published_at_raw=published,
                     channel_key=source.default_channel_key,
                     language="zh",
@@ -302,24 +326,21 @@ def fetch_source(
         )
 
     effective_proxy: str | None = None
+    effective_timeout = cfg.timeout_seconds
     if cfg.use_proxy:
         cleaned = proxy_url.strip() if proxy_url else ""
-        if not cleaned:
-            return FetchResult(
-                source_id=cfg.source_id,
-                ok=False,
-                items=[],
-                error="overseas source requires OUTBOUND_PROXY_URL",
-                skipped_reason="proxy_missing",
-            )
-        effective_proxy = cleaned
+        if cleaned:
+            effective_proxy = cleaned
+        else:
+            # Slice 3 policy: allow direct attempt with strict 10s timeout when proxy is unconfigured
+            effective_timeout = min(cfg.timeout_seconds, 10.0)
 
     started = time.perf_counter()
     try:
         response = _http_get_with_retry(
             cfg.base_url,
             proxy_url=effective_proxy,
-            timeout_seconds=cfg.timeout_seconds,
+            timeout_seconds=effective_timeout,
             max_attempts=cfg.retry_attempts,
             retry_wait_seconds=cfg.retry_wait_seconds,
             client=client,

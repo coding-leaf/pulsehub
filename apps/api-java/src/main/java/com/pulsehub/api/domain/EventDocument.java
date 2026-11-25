@@ -18,6 +18,7 @@ public record EventDocument(
         @Field("channel_key") String channelKey,
         @Field("title") String title,
         @Field("summary_lead") String summaryLead,
+        @Field("cover_image_url") String coverImageUrl,
         @Field("key_metrics") List<KeyMetric> keyMetrics,
         @Field("source_mosaic") List<SourceMosaic> sourceMosaic,
         @Field("timeline") List<TimelineNode> timeline,

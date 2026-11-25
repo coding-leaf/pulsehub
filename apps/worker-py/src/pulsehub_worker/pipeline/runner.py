@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
+from pulsehub_worker.ai.budget import check_budget_allowed
 from pulsehub_worker.ai.safety import LlmClient, screen_clusters
 from pulsehub_worker.ai.summarizer import summarize_cluster
 from pulsehub_worker.config import WorkerSettings
@@ -16,8 +17,20 @@ from pulsehub_worker.connectors.fetcher import FetchResult, SourceConfig, fetch_
 from pulsehub_worker.pipeline.cleaner import clean_article, upsert_article_mongo_first
 from pulsehub_worker.pipeline.clustering import Embedder, cluster_new_articles
 from pulsehub_worker.pipeline.radar_matcher import match_event_against_radars
+from pulsehub_worker.pipeline.trends import compute_and_cache_trends, record_heat_snapshots
 
 logger = logging.getLogger(__name__)
+
+SOURCE_CIRCUIT_FAILURE_THRESHOLD = 3
+SOURCE_CIRCUIT_COOLDOWN = timedelta(minutes=30)
+
+
+def _ensure_utc_dt(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class SourceRunStat(BaseModel):
@@ -73,13 +86,34 @@ def run_once(
 
     for src_doc in sources_docs:
         cfg = SourceConfig.model_validate(src_doc)
+        now = datetime.now(timezone.utc)
+        open_until = _ensure_utc_dt(src_doc.get("circuit_open_until"))
+        if (
+            src_doc.get("circuit_state") == "open"
+            and open_until is not None
+            and open_until > now
+        ):
+            errors.append(f"{cfg.source_id}: circuit_open")
+            source_stats.append(
+                SourceRunStat(
+                    source_id=cfg.source_id,
+                    fetched=0,
+                    inserted=0,
+                    status="circuit_open",
+                    error="circuit_open",
+                    duration_ms=0,
+                )
+            )
+            continue
+
         proxy_url = settings.resolved_proxy_for_source(cfg.use_proxy)
         result = fetcher(cfg, proxy_url=proxy_url)
-        fetched_count = len(result.items)
+        capped_items = result.items[: cfg.effective_max_items()] if result.ok else []
+        fetched_count = len(capped_items)
         inserted_count = 0
 
         if result.ok:
-            for raw_item in result.items:
+            for raw_item in capped_items:
                 cleaned = clean_article(raw_item)
                 outcome = upsert_article_mongo_first(stores, cleaned)
                 if outcome.inserted:
@@ -92,6 +126,7 @@ def run_once(
                         "last_error": None,
                         "failure_count": 0,
                         "circuit_state": "closed",
+                        "circuit_open_until": None,
                     }
                 },
             )
@@ -105,16 +140,22 @@ def run_once(
                 )
             )
         else:
-            errors.append(f"{cfg.source_id}: {result.error or result.skipped_reason}")
+            err_msg = result.error or result.skipped_reason or "fetch_failed"
+            errors.append(f"{cfg.source_id}: {err_msg}")
+            prev_failures = int(src_doc.get("failure_count") or 0)
+            new_failures = prev_failures + 1
+            fail_now = datetime.now(timezone.utc)
+            fail_set: dict[str, Any] = {
+                "last_fetched_at": fail_now,
+                "last_error": err_msg,
+                "failure_count": new_failures,
+            }
+            if new_failures >= SOURCE_CIRCUIT_FAILURE_THRESHOLD:
+                fail_set["circuit_state"] = "open"
+                fail_set["circuit_open_until"] = fail_now + SOURCE_CIRCUIT_COOLDOWN
             stores.sources.update_one(
                 {"source_id": cfg.source_id},
-                {
-                    "$set": {
-                        "last_fetched_at": datetime.now(timezone.utc),
-                        "last_error": result.error or result.skipped_reason,
-                    },
-                    "$inc": {"failure_count": 1},
-                },
+                {"$set": fail_set},
             )
             source_stats.append(
                 SourceRunStat(
@@ -122,7 +163,7 @@ def run_once(
                     fetched=0,
                     inserted=0,
                     status="failed",
-                    error=result.error or result.skipped_reason,
+                    error=err_msg,
                     duration_ms=result.duration_ms,
                 )
             )
@@ -143,7 +184,7 @@ def run_once(
         stage1_passed = s1_stats.passed
         stage1_blocked = s1_stats.blocked
 
-        if settings.auto_summarize_top_n > 0:
+        if settings.auto_summarize_top_n > 0 and check_budget_allowed(stores, settings):
             passed_clusters = list(
                 stores.event_clusters.find(
                     {"safety_status": "passed", "summary_status": "pending"}
@@ -186,6 +227,11 @@ def run_once(
         run_status = "failed"
 
     finished_at = datetime.now(timezone.utc)
+    try:
+        record_heat_snapshots(stores, now=finished_at)
+        compute_and_cache_trends(stores, days=7, now=finished_at)
+    except Exception as exc:
+        logger.warning("zero-LLM trends refresh failed during run_once: %s", exc)
     report = PipelineRunReport(
         run_id=run_id,
         trigger=trigger,

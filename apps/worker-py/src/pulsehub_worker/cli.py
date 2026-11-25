@@ -34,6 +34,11 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("health", help="Print worker health status as JSON")
     subparsers.add_parser("init-db", help="Idempotently initialize Mongo/Qdrant indexes and seeds")
     subparsers.add_parser("run-once", help="Run one full ingestion, clustering, and AI cycle")
+    trends_parser = subparsers.add_parser(
+        "refresh-trends",
+        help="Record heat snapshots and recompute zero-LLM hot trends Redis cache",
+    )
+    trends_parser.add_argument("--days", type=int, default=7, help="Lookback window in days (1-30)")
     consume_parser = subparsers.add_parser(
         "consume",
         help="Consume pulse:summary_requests and pulse:radar_sync streams",
@@ -68,6 +73,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "init-db":
         summary = stores.ensure_indexes_and_seeds()
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    if args.command == "refresh-trends":
+        from pulsehub_worker.pipeline.trends import (
+            compute_and_cache_trends,
+            record_heat_snapshots,
+        )
+
+        recorded = record_heat_snapshots(stores)
+        cached = compute_and_cache_trends(stores, days=args.days)
+        summary = {
+            "snapshots_recorded": recorded,
+            "channels_cached": sorted(cached.keys()),
+            "days": max(1, min(int(args.days), 30)),
+        }
         print(json.dumps(summary, ensure_ascii=False))
         return 0
 

@@ -19,6 +19,7 @@ export interface EventListItem {
   title: string;
   summary_lead: string | null;
   summary_status: SummaryStatus;
+  cover_image_url?: string | null;
   article_count: number;
   distinct_sources: number;
   source_names: string[];
@@ -79,6 +80,7 @@ export interface EventDetail {
   title: string;
   summary_lead: string | null;
   summary_status: SummaryStatus;
+  cover_image_url?: string | null;
   article_count: number;
   distinct_sources: number;
   source_names: string[];
@@ -95,4 +97,43 @@ export interface SummaryRequestPayload {
   cluster_id: string;
   summary_status: SummaryStatus;
   accepted: boolean;
+}
+
+export interface TrendSeriesPoint {
+  bucket: string;
+  event_count: number;
+  article_count: number;
+  avg_heat: number;
+  max_heat: number;
+}
+
+export interface HotKeywordItem {
+  keyword: string;
+  count: number;
+  burst_ratio: number;
+  channel_key?: string | null;
+  sample_event_id?: string | null;
+}
+
+export interface TrendOverview {
+  channel_key: string;
+  days: number;
+  series: TrendSeriesPoint[];
+  hot_keywords: HotKeywordItem[];
+  active_sources_count: number;
+  total_passed_events: number;
+  updated_at: string;
+}
+
+export interface EventTrendPoint {
+  ts: string;
+  heat_score: number;
+  article_velocity: number;
+  source_diversity: number;
+}
+
+export interface EventTrend {
+  event_id: string;
+  channel_key: string;
+  points: EventTrendPoint[];
 }

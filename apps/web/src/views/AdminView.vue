@@ -44,6 +44,26 @@ const metricCards = computed(() => {
   ];
 });
 
+const sourcesEnabledTotal = computed(() => overview.value?.sources_enabled_total ?? null);
+const sourcesOpenCircuitTotal = computed(() => overview.value?.sources_open_circuit_total ?? 0);
+
+const aiBudgetUsed = computed(() => overview.value?.ai_budget_used_usd ?? null);
+const aiBudgetLimit = computed(() => overview.value?.ai_budget_limit_usd ?? null);
+const aiCircuitOpen = computed(() => Boolean(overview.value?.ai_circuit_open));
+
+const aiBudgetPercent = computed(() => {
+  if (aiBudgetUsed.value === null || aiBudgetLimit.value === null || aiBudgetLimit.value <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((aiBudgetUsed.value / aiBudgetLimit.value) * 100));
+});
+
+function formatUsd(amount: number | null): string {
+  if (amount === null) return '—';
+  if (amount > 0 && amount < 0.01) return `$${amount.toFixed(4)}`;
+  return `$${amount.toFixed(2)}`;
+}
+
 async function loadOverview(): Promise<void> {
   loading.value = true;
   errorMessage.value = null;
@@ -69,7 +89,7 @@ onMounted(() => {
           管理概览
         </h1>
         <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
-          仅管理员可见的平台运行与安全放行基础统计
+          仅管理员可见的平台运行、信源健康与 AI 预算统计
         </p>
       </div>
 
@@ -84,7 +104,7 @@ onMounted(() => {
     </header>
 
     <div v-if="loading" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
-      <div v-for="idx in 5" :key="idx" class="ph-card h-28 animate-pulse rounded-xl p-5">
+      <div v-for="idx in 7" :key="idx" class="ph-card h-28 animate-pulse rounded-xl p-5">
         <div class="h-3.5 w-20 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="mt-4 h-7 w-16 rounded bg-[var(--ph-surface-subtle)]" />
       </div>
@@ -115,6 +135,74 @@ onMounted(() => {
         </p>
         <p class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]">
           {{ card.hint }}
+        </p>
+      </article>
+
+      <!-- Sources Circuit Breaker Card -->
+      <article class="ph-card rounded-xl p-5">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-medium text-[var(--ph-text-secondary)]">
+            启用信源 / 熔断
+          </p>
+          <span
+            :class="[
+              'rounded-md px-2 py-0.5 text-[11px] font-medium',
+              sourcesOpenCircuitTotal > 0
+                ? 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]'
+                : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+            ]"
+          >
+            {{ sourcesOpenCircuitTotal > 0 ? `${sourcesOpenCircuitTotal} 源熔断` : '全部正常' }}
+          </span>
+        </div>
+        <p class="ph-tabular mt-2 text-3xl font-semibold tracking-tight text-[var(--ph-text)]">
+          {{ sourcesEnabledTotal !== null ? sourcesEnabledTotal : '—' }}
+          <span class="text-base font-normal text-[var(--ph-text-muted)]">
+            / {{ sourcesOpenCircuitTotal }} 熔断
+          </span>
+        </p>
+        <p class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]">
+          白名单采集信源与单源故障冷却计数
+        </p>
+      </article>
+
+      <!-- AI Daily Budget & Circuit Status Card -->
+      <article class="ph-card rounded-xl p-5">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-medium text-[var(--ph-text-secondary)]">
+            今日 AI 预算
+          </p>
+          <span
+            :class="[
+              'rounded-md px-2 py-0.5 text-[11px] font-medium',
+              aiCircuitOpen
+                ? 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]'
+                : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+            ]"
+          >
+            {{ aiCircuitOpen ? '已触发熔断' : '额度正常' }}
+          </span>
+        </div>
+        <p class="ph-tabular mt-2 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
+          {{ formatUsd(aiBudgetUsed) }}
+          <span class="text-sm font-normal text-[var(--ph-text-muted)]">
+            / {{ formatUsd(aiBudgetLimit) }}
+          </span>
+        </p>
+        <div
+          v-if="aiBudgetLimit !== null && aiBudgetLimit > 0"
+          class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]"
+        >
+          <div
+            :class="[
+              'h-full rounded-full transition-all',
+              aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
+            ]"
+            :style="{ width: `${aiBudgetPercent}%` }"
+          />
+        </div>
+        <p class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]">
+          当日模型调用累计消耗与自动熔断开关
         </p>
       </article>
     </section>

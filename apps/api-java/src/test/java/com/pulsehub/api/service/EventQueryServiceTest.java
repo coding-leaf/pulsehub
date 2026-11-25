@@ -48,7 +48,8 @@ class EventQueryServiceTest {
         EventClusterDocument readyCluster = cluster("evt_1", "passed", "ready", "簇代表标题1");
         EventClusterDocument pendingCluster = cluster("evt_2", "passed", "pending", "簇代表标题2");
 
-        when(mongoTemplate.find(any(Query.class), eq(EventDocument.class))).thenReturn(List.of());
+        when(mongoTemplate.find(any(Query.class), eq(org.bson.Document.class), eq("events")))
+                .thenReturn(List.of(new org.bson.Document("cluster_id", "evt_ready")));
         when(mongoTemplate.count(any(Query.class), eq(EventClusterDocument.class))).thenReturn(2L);
         when(mongoTemplate.find(any(Query.class), eq(EventClusterDocument.class)))
                 .thenReturn(List.of(readyCluster, pendingCluster));
@@ -56,6 +57,7 @@ class EventQueryServiceTest {
         EventDocument readyEvent = new EventDocument(
                 "mongo_1", "evt_1", "evt_1", "ai_tech",
                 "结构化综述标题1", "客观导语1",
+                "https://img.example.com/event-cover.jpg",
                 List.of(), List.of(), List.of(), List.of(),
                 List.of("IT之家", "量子位"), 4, 2,
                 "passed", true, 92.0,
@@ -72,8 +74,10 @@ class EventQueryServiceTest {
         assertThat(page.items()).hasSize(2);
         assertThat(page.items().get(0).title()).isEqualTo("结构化综述标题1");
         assertThat(page.items().get(0).summaryLead()).isEqualTo("客观导语1");
+        assertThat(page.items().get(0).coverImageUrl()).isEqualTo("https://img.example.com/event-cover.jpg");
         assertThat(page.items().get(1).title()).isEqualTo("簇代表标题2");
         assertThat(page.items().get(1).summaryLead()).isNull();
+        assertThat(page.items().get(1).coverImageUrl()).isEqualTo("https://img.example.com/cluster-evt_2.jpg");
         assertThat(page.items().get(1).summaryStatus()).isEqualTo("pending");
 
         ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
@@ -121,8 +125,31 @@ class EventQueryServiceTest {
 
         assertThat(detail.eventId()).isEqualTo("evt_3");
         assertThat(detail.title()).isEqualTo("待综述事件标题");
+        assertThat(detail.coverImageUrl()).isEqualTo("https://img.example.com/cluster-evt_3.jpg");
         assertThat(detail.summaryStatus()).isEqualTo("pending");
         assertThat(detail.citations()).isEmpty();
+    }
+
+    @Test
+    void getEventDetailFallsBackToClusterCoverImageWhenEventCoverMissing() {
+        EventClusterDocument passedCluster = cluster("evt_4", "passed", "ready", "集群标题");
+        EventDocument eventWithoutCover = new EventDocument(
+                "mongo_4", "evt_4", "evt_4", "ai_tech",
+                "事件标题", "客观导语",
+                null,
+                List.of(), List.of(), List.of(), List.of(),
+                List.of("IT之家"), 2, 1,
+                "passed", true, 85.0,
+                Instant.parse("2026-11-25T08:00:00Z"),
+                Instant.parse("2026-11-25T10:00:00Z"),
+                "0.4"
+        );
+        when(eventClusterRepository.findByClusterId("evt_4")).thenReturn(Optional.of(passedCluster));
+        when(eventRepository.findByEventIdAndSafetyStatus("evt_4", "passed")).thenReturn(Optional.of(eventWithoutCover));
+
+        EventDetailResponse detail = service.getEventDetail("evt_4");
+
+        assertThat(detail.coverImageUrl()).isEqualTo("https://img.example.com/cluster-evt_4.jpg");
     }
 
     private static EventClusterDocument cluster(
@@ -137,6 +164,7 @@ class EventQueryServiceTest {
                 clusterId,
                 "ai_tech",
                 title,
+                "https://img.example.com/cluster-" + clusterId + ".jpg",
                 2,
                 2,
                 List.of("ithome", "qbitai"),

@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.bson.Document;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -109,7 +110,7 @@ public class EventQueryService {
             String summaryStatus = clusterOpt
                     .map(c -> SummaryStatus.normalize(c.summaryStatus()))
                     .orElse(SummaryStatus.READY.getValue());
-            return toDetailFromEvent(event, summaryStatus);
+            return toDetailFromEvent(event, summaryStatus, clusterOpt.orElse(null));
         }
 
         if (clusterOpt.isPresent()) {
@@ -155,8 +156,8 @@ public class EventQueryService {
                 )
         ));
         eventSearch.fields().include("cluster_id");
-        return mongoTemplate.find(eventSearch, EventDocument.class).stream()
-                .map(EventDocument::clusterId)
+        return mongoTemplate.find(eventSearch, Document.class, "events").stream()
+                .map(doc -> doc.getString("cluster_id"))
                 .filter(id -> id != null && !id.isBlank())
                 .collect(Collectors.toSet());
     }
@@ -164,6 +165,7 @@ public class EventQueryService {
     private static EventListItemResponse toListItem(EventClusterDocument cluster, EventDocument event) {
         String title = (event != null && hasText(event.title())) ? event.title() : cluster.representativeTitle();
         String summaryLead = (event != null) ? event.summaryLead() : null;
+        String coverImageUrl = firstNonBlank(event != null ? event.coverImageUrl() : null, cluster.coverImageUrl());
         String summaryStatus = SummaryStatus.normalize(cluster.summaryStatus());
         List<String> sourceNames = (event != null && event.sourceNames() != null && !event.sourceNames().isEmpty())
                 ? event.sourceNames()
@@ -186,6 +188,7 @@ public class EventQueryService {
                 cluster.channelKey(),
                 title,
                 summaryLead,
+                coverImageUrl,
                 summaryStatus,
                 articleCount,
                 distinctSources,
@@ -196,7 +199,15 @@ public class EventQueryService {
         );
     }
 
-    private static EventDetailResponse toDetailFromEvent(EventDocument event, String summaryStatus) {
+    private static EventDetailResponse toDetailFromEvent(
+            EventDocument event,
+            String summaryStatus,
+            EventClusterDocument fallbackCluster
+    ) {
+        String coverImageUrl = firstNonBlank(
+                event.coverImageUrl(),
+                fallbackCluster != null ? fallbackCluster.coverImageUrl() : null
+        );
         List<KeyMetricDto> metrics = safeList(event.keyMetrics()).stream()
                 .map(m -> new KeyMetricDto(m.label(), m.value(), m.context(), m.citeId()))
                 .toList();
@@ -223,6 +234,7 @@ public class EventQueryService {
                 event.channelKey(),
                 event.title(),
                 event.summaryLead(),
+                coverImageUrl,
                 summaryStatus,
                 event.articleCount(),
                 event.distinctSources(),
@@ -239,12 +251,14 @@ public class EventQueryService {
 
     private static EventDetailResponse toDetailFromCluster(EventClusterDocument cluster) {
         Instant updatedAt = firstNonNull(cluster.updatedAt(), cluster.lastActiveAt(), cluster.firstSeenAt());
+        String coverImageUrl = hasText(cluster.coverImageUrl()) ? cluster.coverImageUrl() : null;
         return new EventDetailResponse(
                 cluster.clusterId(),
                 cluster.clusterId(),
                 cluster.channelKey(),
                 cluster.representativeTitle(),
                 null,
+                coverImageUrl,
                 SummaryStatus.normalize(cluster.summaryStatus()),
                 cluster.articleCount(),
                 cluster.distinctSources(),
@@ -265,6 +279,13 @@ public class EventQueryService {
 
     private static boolean hasText(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        if (hasText(primary)) {
+            return primary;
+        }
+        return hasText(fallback) ? fallback : null;
     }
 
     private static Instant firstNonNull(Instant a, Instant b, Instant c) {

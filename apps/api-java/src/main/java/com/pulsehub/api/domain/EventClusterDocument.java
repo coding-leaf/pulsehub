@@ -16,6 +16,7 @@ public record EventClusterDocument(
         @Indexed(unique = true) @Field("cluster_id") String clusterId,
         @Field("channel_key") String channelKey,
         @Field("representative_title") String representativeTitle,
+        @Field("cover_image_url") String coverImageUrl,
         @Field("article_count") int articleCount,
         @Field("distinct_sources") int distinctSources,
         @Field("source_ids") List<String> sourceIds,

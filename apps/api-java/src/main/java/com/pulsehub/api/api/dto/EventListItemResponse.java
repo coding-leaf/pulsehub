@@ -16,6 +16,7 @@ public record EventListItemResponse(
         @JsonProperty("channel_key") String channelKey,
         @JsonProperty("title") String title,
         @JsonProperty("summary_lead") String summaryLead,
+        @JsonProperty("cover_image_url") String coverImageUrl,
         @JsonProperty("summary_status") String summaryStatus,
         @JsonProperty("article_count") int articleCount,
         @JsonProperty("distinct_sources") int distinctSources,

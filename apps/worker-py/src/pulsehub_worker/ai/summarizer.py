@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import BaseModel
 
+from pulsehub_worker.ai.budget import (
+    check_budget_allowed,
+    estimate_usage_tokens,
+    record_ai_usage,
+    record_budget_blocked,
+)
 from pulsehub_worker.ai.safety import (
     LlmClient,
     apply_blocked_sink,
@@ -18,6 +25,9 @@ from pulsehub_worker.ai.safety import (
 from pulsehub_worker.bus.streams import STREAM_SUMMARY_COMPLETED, StreamEnvelope, publish_event
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.pipeline.cleaner import normalize_utc_timestamp
+from pulsehub_worker.pipeline.cover_image import fetch_og_image_safe, sanitize_image_url
+
+logger = logging.getLogger(__name__)
 
 LOCK_TTL_MS = 120_000
 MAX_ARTICLES_FOR_SUMMARY = 8
@@ -243,6 +253,7 @@ def summarize_cluster(
     cluster_id: str,
     *,
     trace_id: str | None = None,
+    og_fetcher: Callable[[str], str | None] | None = None,
 ) -> SummaryOutcome:
     """Acquire distributed lock, run Stage-2 safety + summary + cite_id audit, and persist."""
     ref_now = datetime.now(timezone.utc)
@@ -336,6 +347,32 @@ def summarize_cluster(
             )
 
         settings = getattr(stores, "settings", None) or WorkerSettings()
+        if not check_budget_allowed(stores, settings, now=ref_now):
+            record_budget_blocked(stores, settings, now=ref_now)
+            logger.warning(
+                "Stage-2 skipped for %s due to ai_budget_circuit_open",
+                cluster_id,
+            )
+            stores.event_clusters.update_one(
+                {"cluster_id": cluster_id, "safety_status": "passed"},
+                {"$set": {"summary_status": "failed", "updated_at": ref_now}},
+            )
+            _publish_completion(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                status="failed",
+                safety_status="passed",
+                reason="ai_budget_circuit_open",
+                trace_id=eff_trace,
+            )
+            return SummaryOutcome(
+                cluster_id=cluster_id,
+                status="failed",
+                safety_status="passed",
+                reason="ai_budget_circuit_open",
+            )
+
         user_prompt = (
             f"cluster_id={cluster_id} | channel_key={channel_key} | "
             f"representative_title={cluster.get('representative_title', '')}\n\n"
@@ -348,6 +385,16 @@ def summarize_cluster(
                 user_prompt,
                 model=settings.stage2_model,
                 temperature=0.1,
+            )
+            p_tok, c_tok = estimate_usage_tokens(
+                llm, f"{_STAGE2_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
+            )
+            record_ai_usage(
+                stores,
+                settings,
+                prompt_tokens=p_tok,
+                completion_tokens=c_tok,
+                now=ref_now,
             )
             parsed = parse_json_object(raw_resp)
         except Exception as exc:
@@ -437,12 +484,31 @@ def summarize_cluster(
             ref_now,
         )
 
+        cover_image_url = sanitize_image_url(cluster.get("cover_image_url"))
+        if not cover_image_url:
+            for art in selected:
+                cover_image_url = sanitize_image_url(
+                    art.get("cover_image_url"),
+                    base_url=str(art.get("canonical_url") or art.get("url") or ""),
+                )
+                if cover_image_url:
+                    break
+        if not cover_image_url and (og_fetcher is not None or settings.og_fallback_enabled):
+            first_url = str(selected[0].get("canonical_url") or selected[0].get("url") or "").strip()
+            if first_url:
+                try:
+                    fetched_og = (og_fetcher or fetch_og_image_safe)(first_url)
+                    cover_image_url = sanitize_image_url(fetched_og, base_url=first_url)
+                except Exception:
+                    cover_image_url = None
+
         event_doc = {
             "event_id": cluster_id,
             "cluster_id": cluster_id,
             "channel_key": channel_key,
             "title": title,
             "summary_lead": summary_lead,
+            "cover_image_url": cover_image_url,
             "summary_status": "ready",
             "key_metrics": metrics,
             "source_mosaic": mosaic,
@@ -466,9 +532,15 @@ def summarize_cluster(
             {"$set": event_doc},
             upsert=True,
         )
+        cluster_update: dict[str, Any] = {
+            "summary_status": "ready",
+            "updated_at": ref_now,
+        }
+        if cover_image_url:
+            cluster_update["cover_image_url"] = cover_image_url
         stores.event_clusters.update_one(
             {"cluster_id": cluster_id, "safety_status": "passed"},
-            {"$set": {"summary_status": "ready", "updated_at": ref_now}},
+            {"$set": cluster_update},
         )
         _publish_completion(
             stores,

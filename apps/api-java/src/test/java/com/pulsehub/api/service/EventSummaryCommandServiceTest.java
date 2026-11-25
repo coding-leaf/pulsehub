@@ -141,7 +141,7 @@ class EventSummaryCommandServiceTest {
     private static EventClusterDocument cluster(String id, String safety, String summary) {
         Instant now = Instant.parse("2026-11-25T10:00:00Z");
         return new EventClusterDocument(
-                "mongo_" + id, id, "ai_tech", "Title",
+                "mongo_" + id, id, "ai_tech", "Title", null,
                 2, 2, List.of("ithome", "qbitai"), List.of("IT之家", "量子位"),
                 List.of("a1", "a2"), List.of(), 75.0,
                 safety, "", summary, now, now, now, "0.2"

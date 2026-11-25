@@ -9,33 +9,48 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+def _get_nested(doc: dict[str, Any], key: str) -> Any:
+    if "." not in key:
+        return doc.get(key)
+    cur: Any = doc
+    for part in key.split("."):
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(part)
+    return cur
+
+
+def _cmp_dt(val: Any) -> Any:
+    if isinstance(val, datetime) and val.tzinfo is None:
+        return val.replace(tzinfo=timezone.utc)
+    return val
+
+
 def _match_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
     for key, expected in query.items():
         if key == "$or":
             if not any(_match_filter(doc, sub) for sub in expected):
                 return False
             continue
-        actual = doc.get(key)
+        actual = _get_nested(doc, key)
         if isinstance(expected, dict):
             for op, val in expected.items():
                 if op == "$ne" and actual == val:
                     return False
                 if op == "$in" and actual not in val:
                     return False
-                if op == "$gte":
+                if op in ("$gte", "$gt", "$lte", "$lt"):
                     if actual is None:
                         return False
-                    a_cmp = (
-                        actual.replace(tzinfo=timezone.utc)
-                        if isinstance(actual, datetime) and actual.tzinfo is None
-                        else actual
-                    )
-                    v_cmp = (
-                        val.replace(tzinfo=timezone.utc)
-                        if isinstance(val, datetime) and val.tzinfo is None
-                        else val
-                    )
-                    if a_cmp < v_cmp:
+                    a_cmp = _cmp_dt(actual)
+                    v_cmp = _cmp_dt(val)
+                    if op == "$gte" and a_cmp < v_cmp:
+                        return False
+                    if op == "$gt" and a_cmp <= v_cmp:
+                        return False
+                    if op == "$lte" and a_cmp > v_cmp:
+                        return False
+                    if op == "$lt" and a_cmp >= v_cmp:
                         return False
         elif actual != expected:
             return False
@@ -114,10 +129,28 @@ class FakeCollection:
         self.docs.append(new_doc)
         return FakeUpdateResult(upserted_id=f"fake_{len(self.docs)}", modified_count=0)
 
+    def insert_one(self, doc: dict[str, Any]) -> Any:
+        self.docs.append(copy.deepcopy(doc))
+        return f"fake_{len(self.docs)}"
+
+    def insert_many(self, docs: list[dict[str, Any]]) -> list[Any]:
+        return [self.insert_one(d) for d in docs]
+
 
 class FakeMongoDb:
     def __init__(self) -> None:
         self.collections: dict[str, FakeCollection] = {}
+        self.collection_options: dict[str, dict[str, Any]] = {}
+
+    def list_collection_names(self) -> list[str]:
+        return list(set(self.collections.keys()) | set(self.collection_options.keys()))
+
+    def create_collection(self, name: str, **kwargs: Any) -> FakeCollection:
+        if name in self.collection_options or name in self.collections:
+            raise RuntimeError(f"NamespaceExists: collection {name} already exists")
+        self.collection_options[name] = copy.deepcopy(kwargs)
+        self.collections[name] = FakeCollection(name)
+        return self.collections[name]
 
     def __getitem__(self, name: str) -> FakeCollection:
         if name not in self.collections:
@@ -159,13 +192,19 @@ class FakeRedis:
         *,
         nx: bool = False,
         px: int | None = None,
+        ex: int | None = None,
     ) -> bool:
         if nx and key in self.kv:
             return False
         self.kv[key] = value
         if px is not None:
             self.ttls[key] = px // 1000
+        elif ex is not None:
+            self.ttls[key] = ex
         return True
+
+    def setex(self, key: str, time: int, value: Any) -> bool:
+        return self.set(key, value, ex=time)
 
     def get(self, key: str) -> Any:
         return self.kv.get(key)
@@ -427,5 +466,5 @@ def make_fake_stores() -> Any:
         mongo_db=FakeMongoDb(),
         redis=FakeRedis(),
         qdrant=FakeQdrant(),
-        settings=WorkerSettings(_env_file=None),
+        settings=WorkerSettings(_env_file=None, OG_FALLBACK_ENABLED=False),
     )

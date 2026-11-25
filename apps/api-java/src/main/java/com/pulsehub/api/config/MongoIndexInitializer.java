@@ -38,6 +38,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
     public void ensureIndexes() {
         ensureSlice1Indexes();
         ensureSlice2Indexes();
+        ensureSlice3Indexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -113,5 +114,10 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("metric", Sort.Direction.ASC)
                 .named("uk_user_day_metric")
                 .unique());
+    }
+
+    private void ensureSlice3Indexes() {
+        IndexOperations aiBudgetDaily = mongoTemplate.indexOps("ai_budget_daily");
+        aiBudgetDaily.ensureIndex(new Index().on("day", Sort.Direction.ASC).named("uk_day").unique());
     }
 }

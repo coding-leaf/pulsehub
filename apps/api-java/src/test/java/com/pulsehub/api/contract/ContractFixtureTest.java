@@ -29,6 +29,7 @@ class ContractFixtureTest {
         assertThat(detail.eventId()).isEqualTo("evt_01j9xsample01");
         assertThat(detail.clusterId()).isEqualTo("evt_01j9xsample01");
         assertThat(detail.channelKey()).isEqualTo("ai_tech");
+        assertThat(detail.coverImageUrl()).isEqualTo("https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg");
         assertThat(detail.summaryStatus()).isEqualTo("ready");
         assertThat(detail.keyMetrics()).hasSize(2);
         assertThat(detail.sourceMosaic()).hasSize(3);
@@ -39,6 +40,8 @@ class ContractFixtureTest {
         JsonNode reserialized = objectMapper.readTree(objectMapper.writeValueAsString(detail));
         assertThat(reserialized.has("event_id")).isTrue();
         assertThat(reserialized.has("summary_lead")).isTrue();
+        assertThat(reserialized.get("cover_image_url").asText())
+                .isEqualTo("https://img.ithome.com/newsuploadfiles/2026/11/sample-cover.jpg");
         assertThat(reserialized.get("citations").get(0).has("verbatim_quote")).isTrue();
         assertThat(reserialized.get("citations").get(0).has("cite_id")).isTrue();
     }

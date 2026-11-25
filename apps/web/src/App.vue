@@ -462,7 +462,7 @@ onUnmounted(() => {
 
     <!-- Right Main Content Canvas -->
     <div class="flex min-h-dvh flex-1 flex-col sm:pl-16">
-      <main class="mx-auto w-full max-w-[1140px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
+      <main class="mx-auto w-full min-w-0 max-w-[1140px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
         <RouterView />
       </main>
 

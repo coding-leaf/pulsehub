@@ -141,7 +141,7 @@ class NotificationAndDeliveryTest {
         );
 
         EventDocument passedEvent = new EventDocument(
-                "e1", "evt_1", "evt_1", "business_industry", "国产核电新项目开工", "客观导语",
+                "e1", "evt_1", "evt_1", "business_industry", "国产核电新项目开工", "客观导语", null,
                 List.of(), List.of(), List.of(), List.of(), List.of("新华社"), 2, 2,
                 "passed", true, 88.0, Instant.now(), Instant.now(), "0.2"
         );
@@ -232,12 +232,12 @@ class NotificationAndDeliveryTest {
                 ));
 
         EventDocument passed = new EventDocument(
-                "e1", "evt_passed", "evt_passed", "ai_tech", "安全事件 <Test> & \"Quotes\"", "客观导语",
+                "e1", "evt_passed", "evt_passed", "ai_tech", "安全事件 <Test> & \"Quotes\"", "客观导语", null,
                 List.of(), List.of(), List.of(), List.of(), List.of("IT之家"), 1, 1,
                 "passed", true, 80.0, Instant.now(), Instant.now(), "0.2"
         );
         EventDocument blocked = new EventDocument(
-                "e2", "evt_blocked", "evt_blocked", "ai_tech", "SHOULD_NOT_APPEAR", "secret",
+                "e2", "evt_blocked", "evt_blocked", "ai_tech", "SHOULD_NOT_APPEAR", "secret", null,
                 List.of(), List.of(), List.of(), List.of(), List.of(), 1, 1,
                 "blocked", false, 80.0, Instant.now(), Instant.now(), "0.2"
         );

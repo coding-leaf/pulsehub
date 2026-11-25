@@ -130,13 +130,20 @@ class AuthAndAdminControllerTest {
         String adminToken = jwtTokenProvider.issueToken(
                 new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
         );
-        when(adminOverviewService.getOverview()).thenReturn(new AdminOverviewResponse(12, 8, 45, 20, 3));
+        when(adminOverviewService.getOverview()).thenReturn(
+                new AdminOverviewResponse(12, 8, 45, 20, 3, 1.25, 5.0, false, 26, 1)
+        );
         mockMvc.perform(get("/api/v1/admin/overview")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.users_total").value(12))
-                .andExpect(jsonPath("$.data.blocked_clusters_total").value(3));
+                .andExpect(jsonPath("$.data.blocked_clusters_total").value(3))
+                .andExpect(jsonPath("$.data.ai_budget_used_usd").value(1.25))
+                .andExpect(jsonPath("$.data.ai_budget_limit_usd").value(5.0))
+                .andExpect(jsonPath("$.data.ai_circuit_open").value(false))
+                .andExpect(jsonPath("$.data.sources_enabled_total").value(26))
+                .andExpect(jsonPath("$.data.sources_open_circuit_total").value(1));
     }
 
     @Test
@@ -175,7 +182,7 @@ class AuthAndAdminControllerTest {
     @Test
     void exportMarkdownUsesQuotaWhenAuthenticatedAndRateLimitWhenAnonymous() throws Exception {
         EventDetailResponse detail = new EventDetailResponse(
-                "evt_001", "evt_001", "ai_tech", "测试标题", "导语", "ready",
+                "evt_001", "evt_001", "ai_tech", "测试标题", "导语", null, "ready",
                 2, 2, List.of("IT之家"), 80.0,
                 List.of(new KeyMetricDto("指标", "10", null, "A1-S1")),
                 List.of(new SourceMosaicDto("ithome", "IT之家", "角度", "A1-S1")),

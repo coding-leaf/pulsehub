@@ -9,7 +9,7 @@ import pytest
 from fakes import make_fake_stores
 from pulsehub_worker.connectors.fetcher import RawCandidate
 from pulsehub_worker.pipeline.cleaner import clean_article, upsert_article_mongo_first
-from pulsehub_worker.storage.stores import PIPELINE_RUNS_TTL_SECONDS
+from pulsehub_worker.storage.stores import HEAT_TIMESERIES_TTL_SECONDS, PIPELINE_RUNS_TTL_SECONDS
 
 
 def test_ensure_indexes_and_seeds_is_idempotent() -> None:
@@ -25,17 +25,36 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
     assert biz["compliance_policy"]["forbid_stock_recommendation"] is True
 
     sources = stores.sources.find({})
-    assert len(sources) == 5
-    assert {s["source_id"] for s in sources} == {
-        "ithome",
-        "qbitai",
-        "eastmoney",
-        "hackernews",
-        "techcrunch",
+    assert len(sources) >= 26
+    source_ids = {s["source_id"] for s in sources}
+    assert {"ithome", "qbitai", "eastmoney", "hackernews", "techcrunch"}.issubset(source_ids)
+    assert {s["default_channel_key"] for s in sources} == {
+        "ai_tech",
+        "business_industry",
+        "policy_macro",
+        "global_pulse",
+        "general_hot",
     }
     overseas = [s for s in sources if s["region"] == "overseas"]
-    assert {s["source_id"] for s in overseas} == {"hackernews", "techcrunch"}
+    assert {"hackernews", "techcrunch", "mit_tech_review", "bbc_world"}.issubset(
+        {s["source_id"] for s in overseas}
+    )
     assert all(s["use_proxy"] is True for s in overseas)
+    assert all(s["max_items_per_run"] == 15 for s in sources)
+    assert all("circuit_open_until" in s for s in sources)
+
+    # heat_timeseries native Time-Series collection & ai_budget_daily uk_day index
+    assert "heat_timeseries" in stores.mongo_db.list_collection_names()
+    ts_opts = stores.mongo_db.collection_options["heat_timeseries"]
+    assert ts_opts["timeseries"] == {
+        "timeField": "ts",
+        "metaField": "meta",
+        "granularity": "hours",
+    }
+    assert ts_opts["expireAfterSeconds"] == HEAT_TIMESERIES_TTL_SECONDS
+    budget_idx = [i for i in stores.ai_budget_daily.indexes if i["name"] == "uk_day"]
+    assert len(budget_idx) == 1
+    assert budget_idx[0]["unique"] is True
 
     ttl_idx = [i for i in stores.pipeline_runs.indexes if i["name"] == "ttl_started_at"]
     assert len(ttl_idx) == 1

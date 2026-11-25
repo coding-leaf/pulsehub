@@ -93,16 +93,19 @@ def test_overseas_missing_proxy_and_timeout_degrade_without_blocking_domestic() 
         default_channel_key="global_pulse",
         retry_wait_seconds=0.0,
     )
-    missing_proxy_res = fetch_source(hn, proxy_url="   ")
-    assert missing_proxy_res.ok is False
-    assert missing_proxy_res.skipped_reason == "proxy_missing"
-    assert missing_proxy_res.items == []
+    # Slice 3: when proxy_url is blank, overseas source falls back to direct attempt with <=10s timeout
+    direct_client = httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, content=RSS_FIXTURE))
+    )
+    direct_res = fetch_source(hn, proxy_url="   ", client=direct_client)
+    assert direct_res.ok is True
+    assert len(direct_res.items) == 1
 
     def _timeout_handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("simulated overseas timeout", request=request)
 
     timeout_client = httpx.Client(transport=httpx.MockTransport(_timeout_handler))
-    timeout_res = fetch_source(hn, proxy_url="http://127.0.0.1:7890", client=timeout_client)
+    timeout_res = fetch_source(hn, proxy_url="   ", client=timeout_client)
     assert timeout_res.ok is False
     assert "ReadTimeout" in (timeout_res.error or "")
 
@@ -113,7 +116,7 @@ def test_overseas_missing_proxy_and_timeout_degrade_without_blocking_domestic() 
 
     def _fake_fetcher(cfg: SourceConfig, proxy_url: str | None = None):
         if cfg.use_proxy and not proxy_url:
-            return fetch_source(cfg, proxy_url=proxy_url)
+            return fetch_source(cfg, proxy_url=proxy_url, client=timeout_client)
         client = httpx.Client(
             transport=httpx.MockTransport(
                 lambda req: httpx.Response(

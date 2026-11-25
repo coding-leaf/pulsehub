@@ -1,0 +1,193 @@
+name: pulsehub-prod
+
+x-worker-env: &worker-env
+  PULSEHUB_ENV: ${PULSEHUB_ENV:-prod}
+  PULSEHUB_LOG_LEVEL: ${PULSEHUB_LOG_LEVEL:-INFO}
+  MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://mongo:27017/pulsehub}
+  MONGO_DATABASE: ${MONGO_DATABASE:-pulsehub}
+  REDIS_URL: ${PROD_REDIS_URL:-redis://redis:6379/0}
+  QDRANT_URL: ${PROD_QDRANT_URL:-http://qdrant:6333}
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  OUTBOUND_PROXY_URL: ${OUTBOUND_PROXY_URL:-}
+  WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-300}
+  CLUSTER_WINDOW_HOURS: ${CLUSTER_WINDOW_HOURS:-72}
+  CLUSTER_SIMILARITY_THRESHOLD: ${CLUSTER_SIMILARITY_THRESHOLD:-0.76}
+  AUTO_SUMMARIZE_TOP_N: ${AUTO_SUMMARIZE_TOP_N:-15}
+  SILICONFLOW_BASE_URL: ${SILICONFLOW_BASE_URL:-https://api.siliconflow.cn/v1}
+  SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  STAGE1_MODEL: ${STAGE1_MODEL:-deepseek-chat}
+  STAGE2_MODEL: ${STAGE2_MODEL:-deepseek-chat}
+  STAGE1_MAX_TOKENS: ${STAGE1_MAX_TOKENS:-2048}
+  STAGE2_MAX_TOKENS: ${STAGE2_MAX_TOKENS:-4096}
+  AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-5.0}
+  AI_DAILY_TOKEN_LIMIT: ${AI_DAILY_TOKEN_LIMIT:-2000000}
+
+services:
+  mongo:
+    image: mongo:7.0
+    container_name: pulsehub-prod-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-pulsehub}
+    volumes:
+      - pulsehub_prod_mongo_data:/data/db
+    networks:
+      - pulsehub-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    container_name: pulsehub-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - pulsehub_prod_redis_data:/data
+    networks:
+      - pulsehub-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    container_name: pulsehub-prod-qdrant
+    restart: unless-stopped
+    volumes:
+      - pulsehub_prod_qdrant_data:/qdrant/storage
+    networks:
+      - pulsehub-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  api-java:
+    build:
+      context: ..
+      dockerfile: apps/api-java/Dockerfile
+    container_name: pulsehub-prod-api
+    restart: unless-stopped
+    environment:
+      API_PORT: 8080
+      PULSEHUB_ENV: ${PULSEHUB_ENV:-prod}
+      MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://mongo:27017/pulsehub}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      PULSEHUB_PUBLIC_BASE_URL: ${PULSEHUB_PUBLIC_BASE_URL:-http://127.0.0.1:8088}
+      PULSEHUB_WEB_BASE_URL: ${PULSEHUB_WEB_BASE_URL:-http://127.0.0.1:8088}
+      JWT_SECRET: ${JWT_SECRET:-change-this-jwt-secret-at-least-32-bytes-in-prod}
+      PULSEHUB_JWT_TTL_SECONDS: ${PULSEHUB_JWT_TTL_SECONDS:-86400}
+      PULSEHUB_ENCRYPTION_SECRET: ${PULSEHUB_ENCRYPTION_SECRET:-}
+      PULSEHUB_BOOTSTRAP_ADMIN_EMAIL: ${PULSEHUB_BOOTSTRAP_ADMIN_EMAIL:-}
+      PULSEHUB_BOOTSTRAP_ADMIN_PASSWORD: ${PULSEHUB_BOOTSTRAP_ADMIN_PASSWORD:-}
+      PULSEHUB_WEBHOOK_ALLOW_CUSTOM_HOSTS: ${PULSEHUB_WEBHOOK_ALLOW_CUSTOM_HOSTS:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-noreply@pulsehub.local}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - pulsehub-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+  worker-consumer:
+    build:
+      context: ..
+      dockerfile: apps/worker-py/Dockerfile
+    container_name: pulsehub-prod-worker-consumer
+    restart: unless-stopped
+    command:
+      [
+        "sh",
+        "-c",
+        "python -X utf8 -m pulsehub_worker.cli init-db && exec python -X utf8 -m pulsehub_worker.cli consume --consumer worker-prod-1",
+      ]
+    environment:
+      <<: *worker-env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    networks:
+      - pulsehub-net
+
+  worker-scheduler:
+    build:
+      context: ..
+      dockerfile: apps/worker-py/Dockerfile
+    container_name: pulsehub-prod-worker-scheduler
+    restart: unless-stopped
+    command: ["python", "-X", "utf8", "-m", "pulsehub_worker.cli", "run-scheduler"]
+    environment:
+      <<: *worker-env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      worker-consumer:
+        condition: service_healthy
+    networks:
+      - pulsehub-net
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    container_name: pulsehub-prod-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PROD_PORT:-8088}:8080"
+    depends_on:
+      api-java:
+        condition: service_healthy
+    networks:
+      - pulsehub-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  pulsehub-net:
+    driver: bridge
+
+volumes:
+  pulsehub_prod_mongo_data:
+  pulsehub_prod_redis_data:
+  pulsehub_prod_qdrant_data:

@@ -1,0 +1,61 @@
+# Git & VCS
+.git
+.gitignore
+.gitattributes
+
+# Secrets & local env files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+*.log
+logs/
+
+# Frontend build & dependency caches
+node_modules/
+**/node_modules/
+apps/web/dist/
+apps/web/.vite/
+apps/web/*.tsbuildinfo
+*.local
+
+# Java build outputs
+apps/api-java/target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Python venv & caches
+.venv/
+venv/
+apps/worker-py/.venv/
+apps/worker-py/venv/
+**/__pycache__/
+**/*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+apps/worker-py/dist/
+apps/worker-py/build/
+
+# Agent tooling, docs archive & local data
+.trellis/
+.agent/
+.agents/
+.claude/
+.codebuddy/
+.codex/
+docs/archive/
+data/
+tmp/

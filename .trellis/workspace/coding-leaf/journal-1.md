@@ -77,3 +77,27 @@ Established .trellis/spec/frontend/design-system.md, redesigned apps/web into a 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: Slice 2: Auth RBAC, Quotas, Personal Topic Radars & Multi-Channel Delivery
+<!-- trellis-session: v=2 fp=c4edd8de78b8c656 -->
+
+**Date**: 2026-11-25
+**Task**: Slice 2: Auth RBAC, Quotas, Personal Topic Radars & Multi-Channel Delivery
+**Branch**: `main`
+
+### Summary
+
+Upgraded contracts to v0.3, delivered JWT/PBKDF2/AES-GCM auth & RBAC, atomic Mongo quotas & Redis Lua sliding-window rate limits, Qdrant radars_vec hybrid matching via pulse:radar_sync and pulse:radar_matches, SSRF-hardened webhooks, DevLog/SMTP MailSender, personal RSS 2.0 XML, and Vue 3 /login, /radars, /notifications views. Verified 6/6 offline gates, 8/8 live E2E checks, and dual-viewport browser screenshots.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `d94b079` | feat(contracts): upgrade to v0.3 for Slice 2 auth, radars, and delivery |
+| `0c437b1` | feat(slice2): implement auth RBAC, atomic quotas, semantic radars, delivery, and web views |
+| `a5debe1` | docs(spec): capture Slice 2 Spring wiring, quota idempotency, and SSRF guidelines |
+
+### Status
+
+[OK] **Completed**

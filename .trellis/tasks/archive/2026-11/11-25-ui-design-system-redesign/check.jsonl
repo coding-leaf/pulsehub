@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Verify visual tokens, 2-column sticky layout, contrast, and forbidden visual patterns"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify WCAG 1.4.1, dark mode, zero admin KPI leakage, and frontend build gates"}

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Authoritative Quiet Editorial UI visual tokens, layout rules, and component specs"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend architecture, WCAG nav rules, and public vs admin boundaries"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Vue 3 quality standards, dark mode, bounded polling, and forbidden patterns"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "REST /api/v1 payload contract (zero backend changes)"}

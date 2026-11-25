@@ -31,6 +31,7 @@
 - **Online Dependencies in Unit Tests**: Never write unit tests that require Docker MongoDB, Redis, Qdrant, external network access, or live API keys.
 - **`@ConditionalOnBean` / `@ConditionalOnMissingBean` on User `@Component` / `@Configuration`**: Never place `@ConditionalOnBean(MongoTemplate.class | RedisConnectionFactory.class)` or same-package `@ConditionalOnMissingBean` on `@ComponentScan`-discovered classes. Spring Boot AutoConfiguration runs *after* user component scanning, causing pollers, index initializers, or default beans (like `DevLogMailSender`) to be silently skipped or fail wiring at runtime even when `@WebMvcTest` passes. Use `@ConditionalOnProperty` or an explicit `@Configuration` `@Bean` factory method instead.
 - **Charging Quotas Before Idempotency Deduplication**: Never deduct `quota_usage` before checking whether an incoming `pulse:radar_matches` delivery already exists in `delivery_logs` (replays or 72h backfills on radar edit would over-charge user quotas).
+- **Projecting Partial MongoDB Fields into Primitive Java `record`s**: Never call `mongoTemplate.find(projectedQuery, SomeRecord.class)` when the `record` contains primitive fields (`int`, `double`, `boolean`) omitted by `.fields().include(...)` — Spring Data's instantiator throws `IllegalArgumentException: Parameter ... must not be null` at runtime. Always map single-field/partial projections to `org.bson.Document.class` with an explicit collection name.
 
 ---
 

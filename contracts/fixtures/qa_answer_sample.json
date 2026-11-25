@@ -1,0 +1,26 @@
+{
+  "qa_id": "qa_01j9xsample01",
+  "scope_type": "event",
+  "scope_id": "evt_sample_01",
+  "question": "该事件的核心时间节点与关键数据有哪些？",
+  "answer": "根据已审核信源，项目于 2026 年 11 月 25 日正式启动建设 [A1-S1]，并披露了阶段性产能与装机目标 [A2-S1]。",
+  "key_points": [
+    {
+      "text": "2026 年 11 月 25 日完成主体工程首个关键节点。",
+      "cite_id": "A1-S1"
+    }
+  ],
+  "citations": [
+    {
+      "cite_id": "A1-S1",
+      "article_id": "art_sample_01",
+      "url": "https://www.qstheory.cn/20261125/example/c.html",
+      "source_name": "求是网",
+      "title": "示例权威报道标题",
+      "verbatim_quote": "2026年11月25日，项目正式启动关键建设阶段。"
+    }
+  ],
+  "insufficient_evidence": false,
+  "safety_status": "passed",
+  "created_at": "2026-11-26T00:30:05Z"
+}

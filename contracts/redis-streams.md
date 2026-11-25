@@ -1,7 +1,7 @@
-# Redis 7 Keyspace & Streams Contract (`v1.0`)
+# Redis 7 Keyspace & Streams Contract (`v1.1`)
 
-> **版本**：`v1.0`（PulseHub V1 全量 6 条跨语言 Redis Streams 冻结，含 `pulse:ops_commands` 运维指令闭环）  
-> **角色**：高速缓冲 / 分布式锁 / 限流 / 跨语言异步事件总线（Java 控制面 <-> Python 计算面）  
+> **版本**：`v1.1`（Slice 1–5 全量 7 条跨语言 Redis Streams 冻结，新增 `pulse:ai_requests` 独立守护线程同步 RPC 通道）  
+> **角色**：高速缓冲 / 分布式锁 / 限流 / 跨语言异步事件总线与交互式 AI RPC（Java 控制面 <-> Python 计算面）  
 > **命名风格**：所有消息封套与载荷 JSON 字段统一使用 **`snake_case`**。
 
 ---
@@ -34,7 +34,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 
 ---
 
-## 2. 核心 Streams 主题规划（6 条主题）
+## 2. 核心 Streams 主题规划（7 条主题）
 
 | Stream Key | 方向 | `event_type` | Consumer Group | Payload 核心字段（`snake_case`） | 启用阶段 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -44,6 +44,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | **`pulse:radar_sync`** | Java -> Python | `radar.upserted` \| `radar.deleted` | `cg-worker-radars` | `{ "radar_id": "...", "user_id": "...", "name": "...", "semantic_query": "...", "keywords": ["..."], "entities": ["..."], "channel_keys": ["..."], "min_match_score": 0.62, "enabled": true }` | **Slice 2** |
 | **`pulse:radar_matches`** | Python -> Java | `radar.matched` | `cg-api-notifications` | `{ "radar_id": "...", "user_id": "...", "event_id": "...", "channel_key": "...", "match_score": 0.87, "matched_terms": ["..."], "idempotency_key": "rm:{user_id}:{radar_id}:{event_id}" }` | **Slice 2** |
 | **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `trends.refresh` | `cg-worker-ops` | `{ "command_id": "cmd_...", "source_id": "ithome" \| null, "days": 7, "operator_id": "usr_..." }` | **Slice 4** |
+| **`pulse:ai_requests`** | Java -> Python (RPC) | `qa.ask` \| `radar.digest` | `cg-worker-ai` | `qa.ask`: `{ "request_id": "air_...", "reply_key": "pulse:rpc:reply:air_...", "user_id": "...", "scope_type": "global\|channel\|event\|radar", "scope_id": "..."\|null, "question": "...", "radar_event_ids": ["..."] }`<br>`radar.digest`: `{ "request_id": "air_...", "reply_key": "pulse:rpc:reply:air_...", "user_id": "...", "radar_id": "...", "radar_name": "...", "semantic_query": "...", "event_ids": ["..."], "force": false }` | **Slice 5** |
 
 ---
 
@@ -69,3 +70,4 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | `pulse:cache:events:ver:{channel_key}` | `STRING` (版本号) | 24h | 广场列表缓存版本戳（替代 `KEYS *` 精准失效） |
 | `pulse:cache:hot:{channel_key}` | `STRING` (JSON) | `300s` | 零 LLM 热词榜/突发词预计算缓存（Slice 3） |
 | `pulse:heat:zset:{channel_key}` | `ZSET` | 7 天 | 频道实时热度排行辅助索引 |
+| `pulse:rpc:reply:{request_id}` | `LIST` | `60s` | `pulse:ai_requests` 同步 RPC 回复键（Python `RPUSH` + `EXPIRE 60`，Java `BLPOP` 最长 `40s`） |

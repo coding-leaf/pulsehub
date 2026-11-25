@@ -1,6 +1,6 @@
-# MongoDB 7.0 Schema Contract (`v0.4`)
+# MongoDB 7.0 Schema Contract (`v0.5`)
 
-> **版本**：`v0.4`（Slice 1–3 全量数据与趋势/预算熔断契约冻结）  
+> **版本**：`v0.5`（Slice 1–5 全量数据、求是网直连源、雷达追踪台阶段综述与库内 AI 追问契约冻结）  
 > **数据库**：`pulsehub`（MongoDB 7.0）  
 > **字段命名**：全部 BSON 字段名强制使用 **`snake_case`**，Java 端须通过 `@Field("...")` 显式映射。
 
@@ -19,14 +19,14 @@
 
 ---
 
-## 2. 集合清单与核心规划（13 Collections）
+## 2. 集合清单与核心规划（15 Collections）
 
 ### 2.1 内容、配置与运维审计域（7 个集合）
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
 | **`channels`** | 可配置合规频道（首批 5 个：`ai_tech` AI 与科技、`business_industry` 商业与产业、`policy_macro` 政策与宏观、`global_pulse` 全球动态、`general_hot` 综合热点） | `channel_key`, `display_name`, `description`, `sort_order`, `enabled`, `compliance_policy` (`{ forbid_investment_advice, forbid_stock_recommendation }`), `schema_version`, `updated_at` | `uk_channel_key`: `{ channel_key: 1 }` (unique)<br>`idx_enabled_sort`: `{ enabled: 1, sort_order: 1 }` |
-| **`sources`** | 26+ 国内垂直/权威源与海外白名单一手源配置（支持按源代理隔离、单源限额与自动熔断恢复） | `source_id`, `name`, `region` (`domestic`\|`overseas`), `connector_type` (`rss`\|`eastmoney_json`), `base_url`, `use_proxy`, `default_channel_key`, `max_items_per_run`, `enabled`, `circuit_state` (`closed`\|`open`), `failure_count`, `circuit_open_until`, `last_fetched_at`, `last_error`, `schema_version` | `uk_source_id`: `{ source_id: 1 }` (unique)<br>`idx_enabled_region`: `{ enabled: 1, region: 1 }` |
+| **`sources`** | 28+ 国内垂直/权威源（含求是网 `qstheory_html`）与海外白名单一手源配置（支持按源代理隔离、单源限额与自动熔断恢复） | `source_id`, `name`, `region` (`domestic`\|`overseas`), `connector_type` (`rss`\|`eastmoney_json`\|`qstheory_html`), `base_url`, `use_proxy`, `default_channel_key`, `max_items_per_run`, `enabled`, `circuit_state` (`closed`\|`open`), `failure_count`, `circuit_open_until`, `last_fetched_at`, `last_error`, `schema_version` | `uk_source_id`: `{ source_id: 1 }` (unique)<br>`idx_enabled_region`: `{ enabled: 1, region: 1 }` |
 | **`raw_articles`** | 采集并清洗后的原始文章（含安全门控状态与合规封面图 URL，Fail-Closed） | `article_id`, `source_id`, `source_name`, `url`, `canonical_url`, `fingerprint`, `title`, `summary`, `content_clean`, `content_len`, `cover_image_url`, `language`, `published_at`, `fetched_at`, `safety_status` (`pending`\|`passed`\|`blocked`), `safety_reason`, `channel_key`, `cluster_id`, `qdrant_point_id`, `qdrant_indexed`, `schema_version` | `uk_fingerprint`: `{ fingerprint: 1 }` (unique)<br>`uk_article_id`: `{ article_id: 1 }` (unique)<br>`idx_cluster_safety`: `{ cluster_id: 1, safety_status: 1 }`<br>`idx_qdrant_pub`: `{ qdrant_indexed: 1, published_at: -1 }` |
 | **`event_clusters`** | 72h 滑动窗口跨源增量聚簇结果（不可变 `cluster_id`，含最佳封面图 URL） | `cluster_id`, `channel_key`, `representative_title`, `cover_image_url`, `article_count`, `distinct_sources`, `source_ids`, `source_names`, `article_ids`, `centroid_vector`, `heat_score`, `safety_status` (`pending`\|`passed`\|`blocked`), `safety_reason`, `summary_status` (`pending`\|`generating`\|`ready`\|`failed`\|`blocked`), `first_seen_at`, `last_active_at`, `updated_at`, `schema_version` | `uk_cluster_id`: `{ cluster_id: 1 }` (unique)<br>`idx_channel_active`: `{ safety_status: 1, channel_key: 1, last_active_at: -1 }`<br>`idx_safety_heat`: `{ safety_status: 1, heat_score: -1 }` |
 | **`events`** | Stage-2 生成的结构化多源客观综述读模型（面向广场图文卡片与脉络详情页） | `event_id` (与 `cluster_id` 一致), `cluster_id`, `channel_key`, `title`, `summary_lead`, `cover_image_url`, `key_metrics` (`[{ label, value, context, cite_id }]`), `source_mosaic` (`[{ source_id, source_name, angle, cite_id }]`), `timeline` (`[{ ts, node_type, fact, cite_id }]`), `citations` (`[{ cite_id, article_id, url, source_name, title, verbatim_quote }]`), `source_names`, `article_count`, `distinct_sources`, `safety_status`, `no_investment_advice_checked`, `heat_score`, `published_at`, `updated_at`, `schema_version` | `uk_event_id`: `{ event_id: 1 }` (unique)<br>`uk_cluster_id`: `{ cluster_id: 1 }` (unique)<br>`idx_channel_heat`: `{ safety_status: 1, channel_key: 1, heat_score: -1 }` |
@@ -37,16 +37,18 @@
 
 ---
 
-### 2.2 SaaS 控制面与配额域（6 个集合，Slice 2 启用前 5 个；`ai_budget_daily` 于 Slice 3 启用）
+### 2.2 SaaS 控制面、追踪台与 AI 追问域（8 个集合，Slice 5 新增 `radar_digests` 与 `qa_logs`）
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
 | **`users`** | 个人账号、邮箱+密码登录、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `display_name`, `password_hash`, `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
-| **`radar_rules`** | 个人主题雷达规则（关键词/实体 + 语义向量检索条件） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `qdrant_point_id`, `min_match_score`, `enabled`, `last_matched_at`, `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }` |
+| **`radar_rules`** | 个人主题雷达规则与追踪台状态（一键追踪源事件、未读水位线与最新阶段综述快照） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `qdrant_point_id`, `min_match_score`, `enabled`, `origin_cluster_id`, `last_viewed_at`, `last_matched_at`, `latest_digest` (`{ digest_id, summary, key_changes, citations, covered_event_count, source_event_ids, generated_at }`), `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }`<br>`idx_user_origin`: `{ user_id: 1, origin_cluster_id: 1 }` |
 | **`notification_channels`** | 用户通知渠道配置（站内 / 飞书 / 钉钉 / 企微 Webhook / 可选邮件 / 个人 RSS） | `channel_config_id`, `user_id`, `workspace_id`, `channel_type` (`in_app`\|`feishu`\|`dingtalk`\|`wecom`\|`email`\|`rss`), `label`, `target_masked`, `target_encrypted`, `enabled`, `verified`, `created_at`, `updated_at`, `schema_version` | `uk_channel_config_id`: `{ channel_config_id: 1 }` (unique)<br>`idx_user_type`: `{ user_id: 1, channel_type: 1 }` |
-| **`delivery_logs`** | 站内雷达命中消息与多渠道投递幂等审计日志（防重复告警与已读状态管理） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `radar_name`, `event_id`, `event_title`, `event_summary_lead`, `channel_key`, `channel_type`, `match_score`, `matched_terms`, `status` (`queued`\|`sent`\|`failed`\|`skipped`), `read_at`, `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_user_inapp_read`: `{ user_id: 1, channel_type: 1, read_at: 1, created_at: -1 }` |
-| **`quota_usage`** | 用户级按日配额使用统计（支持免费公测期原子防超发限流与后续套餐切换） | `user_id`, `day` (`YYYY-MM-DD`), `metric` (`radar_matches`\|`webhook_pushes`\|`exports`\|`api_requests`), `used`, `limit`, `updated_at`, `schema_version` | `uk_user_day_metric`: `{ user_id: 1, day: 1, metric: 1 }` (unique) |
-| **`ai_budget_daily`** | 全局每日 AI Token 与预算熔断账本（Slice 3 启用：Stage-1/Stage-2 共享上限与 Fail-Closed 熔断保护） | `day` (`YYYY-MM-DD`), `prompt_tokens`, `completion_tokens`, `total_tokens`, `total_cost_usd`, `budget_limit_usd`, `token_limit`, `circuit_open`, `blocked_count`, `call_count`, `updated_at`, `schema_version` | `uk_day`: `{ day: 1 }` (unique) |
+| **`delivery_logs`** | 站内雷达命中消息、追踪台进展流与多渠道投递幂等审计日志（防重复告警与已读状态管理） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `radar_name`, `event_id`, `event_title`, `event_summary_lead`, `channel_key`, `channel_type`, `match_score`, `matched_terms`, `status` (`queued`\|`sent`\|`failed`\|`skipped`), `read_at`, `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_user_inapp_read`: `{ user_id: 1, channel_type: 1, read_at: 1, created_at: -1 }`<br>`idx_user_radar_inapp`: `{ user_id: 1, radar_id: 1, channel_type: 1, created_at: -1 }` |
+| **`quota_usage`** | 用户级按日配额使用统计（支持免费公测期原子防超发限流与后续套餐切换） | `user_id`, `day` (`YYYY-MM-DD`), `metric` (`radar_matches`\|`webhook_pushes`\|`exports`\|`api_requests`\|`ai_qa`\|`radar_digests`), `used`, `limit`, `updated_at`, `schema_version` | `uk_user_day_metric`: `{ user_id: 1, day: 1, metric: 1 }` (unique) |
+| **`ai_budget_daily`** | 全局每日 AI Token 与预算熔断账本（Stage-1/Stage-2/AI 追问/阶段综述共享上限与 Fail-Closed 熔断保护） | `day` (`YYYY-MM-DD`), `prompt_tokens`, `completion_tokens`, `total_tokens`, `total_cost_usd`, `budget_limit_usd`, `token_limit`, `circuit_open`, `blocked_count`, `call_count`, `updated_at`, `schema_version` | `uk_day`: `{ day: 1 }` (unique) |
+| **`radar_digests`** | 雷达 AI 阶段脉络综述历史（Slice 5，90 天自动 TTL 清理，最新一条镜像至 `radar_rules.latest_digest`） | `digest_id`, `radar_id`, `user_id`, `summary`, `key_changes` (`[{ fact, event_id, cite_id }]`), `citations` (`[{ cite_id, article_id, url, source_name, title, verbatim_quote }]`), `covered_event_count`, `source_event_ids`, `model`, `created_at`, `schema_version` | `uk_digest_id`: `{ digest_id: 1 }` (unique)<br>`idx_radar_created`: `{ radar_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 7776000`, 90 天) |
+| **`qa_logs`** | 库内有据 AI 追问审计日志（Slice 5，严格只基于 `safety_status=passed` 语料，30 天 TTL 清理） | `qa_id`, `user_id`, `scope_type` (`global`\|`channel`\|`event`\|`radar`), `scope_id`, `question`, `answer`, `key_points` (`[{ text, cite_id }]`), `citations`, `insufficient_evidence`, `safety_status` (`passed`\|`refused`), `model`, `latency_ms`, `created_at`, `schema_version` | `uk_qa_id`: `{ qa_id: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 2592000`, 30 天) |
 
 ---
 

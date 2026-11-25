@@ -1,6 +1,6 @@
-# PulseHub Cross-Language Contracts (`v1.0`)
+# PulseHub Cross-Language Contracts (`v1.1`)
 
-> **状态**：`v1.0`（PulseHub V1 全量 4-Slice 契约冻结：广场脉络 + 账号/雷达/投递 + 27 源/封面图/趋势/预算 + Admin 运维指令与 DLQ）  
+> **状态**：`v1.1`（Slice 1–5 契约冻结：广场脉络 + 账号/雷达追踪台/阶段综述 + 28 源含求是网 + 趋势/预算 + Admin 运维 + `pulse:ai_requests` 库内有据 AI 追问）  
 > **适用范围**：`apps/api-java`（Java 控制面）、`apps/worker-py`（Python 计算面）、`apps/web`（Vue 3 前端）
 
 本目录是 PulseHub 多语言架构的**单一契约真相源（Single Source of Truth）**，用于防止跨边界字段漂移、格式假设不一致与状态机语义分歧。
@@ -27,7 +27,7 @@
 
 | 文件 | 覆盖边界 | 版本 |
 | :--- | :--- | :--- |
-| [`mongodb-schema.md`](./mongodb-schema.md) | 13 个核心 MongoDB 集合（含 Slice 2 账号/雷达/通知/配额与 `radars_vec`）、唯一索引、不可逆 `blocked` 下沉规则 | `v0.3` |
-| [`redis-streams.md`](./redis-streams.md) | 6 条跨语言 Redis Streams 主题（冻结 `pulse:radar_sync` 与 `pulse:radar_matches`）、统一封套、ACK/DLQ 与滑窗限流 | `v0.3` |
-| [`openapi-skeleton.yaml`](./openapi-skeleton.yaml) | `/api/v1` REST 路由域（冻结 Slice 1 + Slice 2 全部接口与 DTO）、统一响应信封 `ApiResponse` 与错误码分段 | `v0.3` |
-| [`fixtures/`](./fixtures/) | 跨语言共享 JSON Fixture 样本（事件详情、综述请求/完成、雷达同步/命中封套） | `v0.3` |
+| [`mongodb-schema.md`](./mongodb-schema.md) | 15 个核心 MongoDB 集合（含 Slice 5 `radar_digests`、`qa_logs` 与 `radar_rules` 追踪台字段）、唯一索引、不可逆 `blocked` 下沉规则 | `v0.5` |
+| [`redis-streams.md`](./redis-streams.md) | 7 条跨语言 Redis Streams 主题（新增 `pulse:ai_requests` RPC 通道与 `pulse:rpc:reply:{request_id}`）、统一封套、ACK/DLQ 与滑窗限流 | `v1.1` |
+| [`openapi-skeleton.yaml`](./openapi-skeleton.yaml) | `/api/v1` REST 路由域（冻结 Slice 1–5 全部接口，新增一键追踪、雷达工作台、阶段综述与库内 AI 追问） | `v1.1.0` |
+| [`fixtures/`](./fixtures/) | 跨语言共享 JSON Fixture 样本（含 `stream_ai_request.json` 与 `qa_answer_sample.json`） | `v1.1` |

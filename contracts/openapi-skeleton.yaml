@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    PulseHub V1 REST API 完整契约（v1.0 — Slice 1–4 冻结：公共广场、账号/雷达/投递、封面图/趋势、Admin 运维与 DLQ）。
+    PulseHub REST API 完整契约（v1.1 — Slice 1–5 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与库内有据 AI 追问）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
-    合规红线：仅提供客观多源事件综述与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
-    公开接口、趋势聚合与个人 RSS 仅返回 safety_status=passed 的事件；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
+    合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
+    公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java Control Plane
@@ -23,7 +23,9 @@ tags:
   - name: Auth
     description: 邮箱登录、会话与公测配额上下文（Slice 2）
   - name: Radars
-    description: 个人主题雷达 CRUD（Slice 2）
+    description: 个人主题雷达 CRUD、一键追踪事件、专属追踪台与 AI 阶段综述（Slice 2 & Slice 5）
+  - name: QA
+    description: 库内有据 AI 追问（仅检索 safety_status=passed 语料，带原文引文溯源，Slice 5）
   - name: Notifications
     description: 站内消息、推送渠道配置与个人专属 RSS（Slice 2）
   - name: Admin
@@ -379,6 +381,124 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/radars/from-event/{event_id}:
+    post:
+      tags: [Radars]
+      summary: 一键持续追踪指定已过审事件（幂等：若已追踪则返回已有雷达）
+      operationId: trackRadarFromEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 创建或复用追踪雷达成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarTrackFromEventApiResponse"
+
+  /api/v1/radars/{radar_id}/workspace:
+    get:
+      tags: [Radars]
+      summary: 获取个人主题雷达专属追踪台（最新阶段综述、未读增量、7日活跃度与过审进展流）
+      operationId: getRadarWorkspace
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 30
+            minimum: 1
+            maximum: 50
+      responses:
+        "200":
+          description: 雷达专属追踪台详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarWorkspaceApiResponse"
+
+  /api/v1/radars/{radar_id}/mark-viewed:
+    post:
+      tags: [Radars]
+      summary: 标记雷达追踪台已阅（更新 last_viewed_at 水位线并已读对应站内投递）
+      operationId: markRadarViewed
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 标记成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/radars/{radar_id}/digest:
+    post:
+      tags: [Radars]
+      summary: 生成或返回缓存的雷达 AI 阶段脉络综述（带原文引文溯源）
+      operationId: generateRadarDigest
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RadarDigestRequest"
+      responses:
+        "200":
+          description: 雷达阶段综述结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarDigestApiResponse"
+
+  /api/v1/qa/ask:
+    post:
+      tags: [QA]
+      summary: 库内有据 AI 追问（支持 global / channel / event / radar 四种作用域，仅检索 passed 语料）
+      operationId: askInCorpusQa
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QaAskRequest"
+      responses:
+        "200":
+          description: 追问回答与核验引文
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QaAskApiResponse"
 
   /api/v1/notifications:
     get:
@@ -1140,7 +1260,13 @@ components:
           items: { type: string }
         min_match_score: { type: number }
         enabled: { type: boolean }
+        origin_cluster_id: { type: string, nullable: true }
+        last_viewed_at: { type: string, format: date-time, nullable: true }
         last_matched_at: { type: string, format: date-time, nullable: true }
+        unread_count: { type: integer, default: 0 }
+        total_matched_count: { type: integer, default: 0 }
+        latest_digest_summary: { type: string, nullable: true }
+        latest_digest_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -1571,3 +1697,160 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/AdminOverviewPayload" }
+
+    RadarDigestKeyChange:
+      type: object
+      required: [fact]
+      properties:
+        fact: { type: string }
+        event_id: { type: string, nullable: true }
+        cite_id: { type: string, nullable: true }
+
+    RadarDigestPayload:
+      type: object
+      required: [digest_id, summary, key_changes, citations, covered_event_count, source_event_ids, generated_at]
+      properties:
+        digest_id: { type: string }
+        summary: { type: string }
+        key_changes:
+          type: array
+          items: { $ref: "#/components/schemas/RadarDigestKeyChange" }
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/CitationItem" }
+        covered_event_count: { type: integer }
+        source_event_ids:
+          type: array
+          items: { type: string }
+        cached: { type: boolean, default: false }
+        generated_at: { type: string, format: date-time }
+
+    RadarDigestRequest:
+      type: object
+      properties:
+        force: { type: boolean, default: false }
+
+    RadarTrackFromEventPayload:
+      type: object
+      required: [radar, already_tracked]
+      properties:
+        radar: { $ref: "#/components/schemas/RadarItem" }
+        already_tracked: { type: boolean }
+
+    RadarActivityPoint:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string }
+        count: { type: integer }
+
+    RadarFeedItem:
+      type: object
+      required: [delivery_id, event_id, title, channel_key, match_score, matched_terms, is_new, matched_at]
+      properties:
+        delivery_id: { type: string }
+        event_id: { type: string }
+        title: { type: string }
+        summary_lead: { type: string, nullable: true }
+        cover_image_url: { type: string, nullable: true }
+        channel_key: { type: string }
+        source_names:
+          type: array
+          items: { type: string }
+        article_count: { type: integer }
+        distinct_sources: { type: integer }
+        heat_score: { type: number }
+        match_score: { type: number }
+        matched_terms:
+          type: array
+          items: { type: string }
+        is_new: { type: boolean }
+        matched_at: { type: string, format: date-time }
+        published_at: { type: string, format: date-time, nullable: true }
+
+    RadarWorkspacePayload:
+      type: object
+      required: [radar, unread_count, total_matched_count, activity_7d, items]
+      properties:
+        radar: { $ref: "#/components/schemas/RadarItem" }
+        origin_event:
+          type: object
+          nullable: true
+          properties:
+            event_id: { type: string }
+            title: { type: string }
+            channel_key: { type: string }
+        latest_digest:
+          allOf:
+            - $ref: "#/components/schemas/RadarDigestPayload"
+          nullable: true
+        unread_count: { type: integer }
+        total_matched_count: { type: integer }
+        activity_7d:
+          type: array
+          items: { $ref: "#/components/schemas/RadarActivityPoint" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RadarFeedItem" }
+
+    QaAskRequest:
+      type: object
+      required: [question, scope_type]
+      properties:
+        question: { type: string, minLength: 2, maxLength: 300 }
+        scope_type: { type: string, enum: [global, channel, event, radar] }
+        scope_id: { type: string, nullable: true }
+
+    QaKeyPoint:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        cite_id: { type: string, nullable: true }
+
+    QaAskPayload:
+      type: object
+      required: [qa_id, scope_type, question, answer, key_points, citations, insufficient_evidence, safety_status, created_at]
+      properties:
+        qa_id: { type: string }
+        scope_type: { type: string, enum: [global, channel, event, radar] }
+        scope_id: { type: string, nullable: true }
+        question: { type: string }
+        answer: { type: string }
+        key_points:
+          type: array
+          items: { $ref: "#/components/schemas/QaKeyPoint" }
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/CitationItem" }
+        insufficient_evidence: { type: boolean }
+        safety_status: { type: string, enum: [passed, refused] }
+        created_at: { type: string, format: date-time }
+
+    RadarTrackFromEventApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarTrackFromEventPayload" }
+
+    RadarWorkspaceApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarWorkspacePayload" }
+
+    RadarDigestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarDigestPayload" }
+
+    QaAskApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/QaAskPayload" }

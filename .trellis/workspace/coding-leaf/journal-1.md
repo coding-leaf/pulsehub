@@ -125,3 +125,27 @@ Upgraded contracts to v0.4, expanded to 27 whitelisted domestic/overseas sources
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: Slice 4 (V1 Complete): Admin Ops Console, DLQ Replay & Production Docker
+<!-- trellis-session: v=2 fp=bc6d1989eeaf7700 -->
+
+**Date**: 2026-11-26
+**Task**: Slice 4 (V1 Complete): Admin Ops Console, DLQ Replay & Production Docker
+**Branch**: `main`
+
+### Summary
+
+Froze contracts v1.0, delivered full RBAC /admin 4-tab observability console (27 sources matrix, pipeline_runs audit, strictly desensitized safety-stats, AI budget reset, DLQ inspect/whitelist replay), closed Java-to-Python pulse:ops_commands async loop with single-source manual crawl and run-scheduler CLI, and packaged non-root multi-stage Dockerfiles + Nginx reverse proxy + 7-service docker-compose.prod.yml. Verified 7/7 offline gates, live admin E2E, and dual-viewport browser checks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `10c787b` | feat(contracts): freeze v1.0 with admin ops endpoints and pulse:ops_commands |
+| `e72afa2` | feat(slice4): implement /admin console, pulse:ops_commands loop, and DLQ replay |
+| `27a1bb8` | feat(deploy): add non-root production Dockerfiles, Nginx proxy, and docker-compose.prod.yml |
+
+### Status
+
+[OK] **Completed**

@@ -1,0 +1,311 @@
+openapi: 3.0.3
+info:
+  title: PulseHub Control Plane API
+  version: 0.1.0-draft
+  description: |
+    PulseHub V1 REST API 骨架契约（v0.1-draft，Phase 0 基线）。
+    具体请求/响应 DTO 字段将在 M2-M7 逐模块评审定稿。
+    合规红线：仅提供客观多源事件脉络与主题雷达能力，禁止任何证券投顾与个股推荐。
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local Java Control Plane
+
+tags:
+  - name: Health
+    description: 服务健康检查与就绪探针
+  - name: Auth
+    description: 邮箱登录、会话与公测配额上下文（M2）
+  - name: Channels
+    description: 可配置合规频道目录（M2/M5）
+  - name: Events
+    description: 公共广场事件、多源脉络时间线与 Markdown 简报导出（M5）
+  - name: Radars
+    description: 个人主题雷达 CRUD（M6）
+  - name: Notifications
+    description: 站内消息、推送渠道配置与个人专属 RSS（M6）
+  - name: Admin
+    description: 安全拦截统计、采集健康度与 AI 预算熔断监控（M7）
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: 服务健康检查（Phase 0 已实现）
+      operationId: getHealth
+      responses:
+        "200":
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthApiResponse"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 邮箱登录（M2 细化）
+      operationId: login
+      responses:
+        "200":
+          description: 登录响应占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: 当前用户资料、默认频道与免费公测配额概览（M2 细化）
+      operationId: getCurrentUser
+      responses:
+        "200":
+          description: 用户信息占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/channels:
+    get:
+      tags: [Channels]
+      summary: 获取可配置合规频道列表（首批 5 个频道，M2/M5 细化）
+      operationId: listChannels
+      responses:
+        "200":
+          description: 频道列表占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events:
+    get:
+      tags: [Events]
+      summary: 获取广场事件列表（按频道/热度/时间筛选，M5 细化）
+      operationId: listEvents
+      parameters:
+        - name: channel_key
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+      responses:
+        "200":
+          description: 事件列表占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events/{event_id}:
+    get:
+      tags: [Events]
+      summary: 获取事件详情（多源拼图、关键数据卡、cite_id 溯源时间线、30天趋势，M5 细化）
+      operationId: getEventDetail
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 事件详情占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events/{event_id}/export.md:
+    get:
+      tags: [Events]
+      summary: 导出带 cite_id 溯源引用的 Markdown 简报（M5 细化）
+      operationId: exportEventMarkdown
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Markdown 简报占位
+          content:
+            text/markdown:
+              schema:
+                type: string
+
+  /api/v1/radars:
+    get:
+      tags: [Radars]
+      summary: 获取个人主题雷达列表（M6 细化）
+      operationId: listRadars
+      responses:
+        "200":
+          description: 雷达列表占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+    post:
+      tags: [Radars]
+      summary: 创建个人主题雷达规则（受用户配额保护，M6 细化）
+      operationId: createRadar
+      responses:
+        "201":
+          description: 创建成功占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/radars/{radar_id}:
+    delete:
+      tags: [Radars]
+      summary: 删除个人主题雷达（M6 细化）
+      operationId: deleteRadar
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除成功占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      summary: 获取站内通知与投递记录（M6 细化）
+      operationId: listNotifications
+      responses:
+        "200":
+          description: 通知列表占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/notification-channels:
+    post:
+      tags: [Notifications]
+      summary: 绑定推送渠道（飞书/钉钉/企微 Webhook/邮件/个人 RSS，M6 细化）
+      operationId: upsertNotificationChannel
+      responses:
+        "200":
+          description: 渠道配置响应占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/rss/{rss_token}.xml:
+    get:
+      tags: [Notifications]
+      summary: 个人专属雷达 RSS 订阅输出（M6 细化）
+      operationId: getPersonalRss
+      parameters:
+        - name: rss_token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: RSS 2.0 XML
+          content:
+            application/rss+xml:
+              schema:
+                type: string
+
+  /api/v1/admin/overview:
+    get:
+      tags: [Admin]
+      summary: 管理后台总览：安全门控拦截统计、信源采集健康度与 AI 预算状态（M7 细化）
+      operationId: getAdminOverview
+      responses:
+        "200":
+          description: 管理概览占位
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+components:
+  schemas:
+    ApiResponseEnvelope:
+      type: object
+      required: [code, message, trace_id, timestamp]
+      properties:
+        code:
+          type: integer
+          description: |
+            业务状态码约定：
+            - 0: 成功
+            - 4000x: 参数校验失败
+            - 4010x: 未认证或令牌失效
+            - 4030x: 权限不足 / 配额耗尽 / 安全合规拦截
+            - 4040x: 资源不存在
+            - 4290x: 请求限流
+            - 5000x: 内部未预期异常
+            - 5030x: 外部依赖不可用或全局 AI 预算熔断
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          nullable: true
+        trace_id:
+          type: string
+          example: tr_01j...
+        timestamp:
+          type: string
+          format: date-time
+          example: "2026-11-25T10:30:00Z"
+
+    HealthPayload:
+      type: object
+      required: [service, status, version, env]
+      properties:
+        service:
+          type: string
+          example: pulsehub-api
+        status:
+          type: string
+          example: UP
+        version:
+          type: string
+          example: 0.1.0-SNAPSHOT
+        env:
+          type: string
+          example: dev
+        nosql_mode:
+          type: string
+          example: mongodb+redis+qdrant
+
+    HealthApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/HealthPayload"
+
+    GenericApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: object
+              nullable: true

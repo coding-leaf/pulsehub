@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 0.4.0
+  version: 1.0.0
   description: |
-    PulseHub V1 REST API 契约（v0.4 — Slice 1 广场脉络 + Slice 2 账号/雷达/投递 + Slice 3 封面图/零 LLM 趋势/AI 预算熔断冻结）。
+    PulseHub V1 REST API 完整契约（v1.0 — Slice 1–4 冻结：公共广场、账号/雷达/投递、封面图/趋势、Admin 运维与 DLQ）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
-    公开接口、趋势聚合与个人 RSS 仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
+    公开接口、趋势聚合与个人 RSS 仅返回 safety_status=passed 的事件；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java Control Plane
@@ -583,7 +583,7 @@ paths:
   /api/v1/admin/overview:
     get:
       tags: [Admin]
-      summary: 管理后台总览（Slice 2 RBAC 守卫探针，仅 admin 可访问；Slice 4 扩展）
+      summary: 管理后台总览（含用户/雷达/投递/信源/AI 预算/DLQ 计数，仅 admin 可访问）
       operationId: getAdminOverview
       security:
         - BearerAuth: []
@@ -596,6 +596,198 @@ paths:
                 $ref: "#/components/schemas/AdminOverviewApiResponse"
         "403":
           description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/sources:
+    get:
+      tags: [Admin]
+      summary: 获取白名单信源健康矩阵与熔断状态
+      operationId: listAdminSources
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 信源列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSourceListApiResponse"
+
+  /api/v1/admin/sources/{source_id}:
+    patch:
+      tags: [Admin]
+      summary: 启用或停用指定白名单信源
+      operationId: patchAdminSource
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSourcePatchRequest"
+      responses:
+        "200":
+          description: 更新后的信源状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSourceApiResponse"
+
+  /api/v1/admin/sources/{source_id}/reset-circuit:
+    post:
+      tags: [Admin]
+      summary: 复位指定信源的熔断器并发送 source.reset_circuit 指令
+      operationId: resetAdminSourceCircuit
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 熔断复位结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsCommandApiResponse"
+
+  /api/v1/admin/pipeline-runs:
+    get:
+      tags: [Admin]
+      summary: 获取最近采集与 AI 流水线运行审计日志
+      operationId: listAdminPipelineRuns
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: 流水线运行记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminPipelineRunListApiResponse"
+
+  /api/v1/admin/ops/crawl:
+    post:
+      tags: [Admin]
+      summary: 手动触发全量或定向单源抓取（经 pulse:ops_commands 异步派发，受 30s 限流保护）
+      operationId: triggerAdminCrawl
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCrawlTriggerRequest"
+      responses:
+        "202":
+          description: 指令已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsCommandApiResponse"
+
+  /api/v1/admin/safety-stats:
+    get:
+      tags: [Admin]
+      summary: 获取严格脱敏的安全门控统计（仅聚合计数与原因分布，严禁暴露被拦截标题或链接）
+      operationId: getAdminSafetyStats
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        "200":
+          description: 脱敏安全统计
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSafetyStatsApiResponse"
+
+  /api/v1/admin/dlq:
+    get:
+      tags: [Admin]
+      summary: 查看 Redis Stream 死信队列（pulse:dlq）滞留条目
+      operationId: listAdminDlq
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 30
+      responses:
+        "200":
+          description: 死信列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDlqListApiResponse"
+
+  /api/v1/admin/dlq/{entry_id}/replay:
+    post:
+      tags: [Admin]
+      summary: 将单条死信安全重放回白名单原业务流并移除原死信条目
+      operationId: replayAdminDlqEntry
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 重放结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDlqReplayApiResponse"
+
+  /api/v1/admin/ai-budget/reset-circuit:
+    post:
+      tags: [Admin]
+      summary: 解除当日 AI 日预算熔断开关
+      operationId: resetAdminAiBudgetCircuit
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 复位后的预算状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAiBudgetApiResponse"
 
 components:
   securitySchemes:
@@ -1035,6 +1227,207 @@ components:
         ai_circuit_open: { type: boolean }
         sources_enabled_total: { type: integer }
         sources_open_circuit_total: { type: integer }
+        dlq_count: { type: integer }
+        recent_runs_failed_24h: { type: integer }
+
+    AdminSourcePatchRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+
+    AdminCrawlTriggerRequest:
+      type: object
+      properties:
+        source_id: { type: string, nullable: true }
+
+    AdminSourceItem:
+      type: object
+      required: [source_id, name, region, connector_type, default_channel_key, use_proxy, max_items_per_run, enabled, circuit_state, failure_count]
+      properties:
+        source_id: { type: string }
+        name: { type: string }
+        region: { type: string, enum: [domestic, overseas] }
+        connector_type: { type: string }
+        default_channel_key: { type: string }
+        use_proxy: { type: boolean }
+        max_items_per_run: { type: integer }
+        enabled: { type: boolean }
+        circuit_state: { type: string, enum: [closed, open] }
+        failure_count: { type: integer }
+        circuit_open_until: { type: string, format: date-time, nullable: true }
+        last_fetched_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string, nullable: true }
+
+    AdminSourceRunStat:
+      type: object
+      required: [source_id, fetched, inserted, status, duration_ms]
+      properties:
+        source_id: { type: string }
+        fetched: { type: integer }
+        inserted: { type: integer }
+        status: { type: string }
+        error: { type: string, nullable: true }
+        duration_ms: { type: integer }
+
+    AdminPipelineRunItem:
+      type: object
+      required: [run_id, trigger, status, articles_fetched, articles_new, clusters_updated, stage1_passed, stage1_blocked, stage2_ready, started_at]
+      properties:
+        run_id: { type: string }
+        trigger: { type: string }
+        trace_id: { type: string, nullable: true }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        status: { type: string }
+        articles_fetched: { type: integer }
+        articles_new: { type: integer }
+        clusters_updated: { type: integer }
+        stage1_passed: { type: integer }
+        stage1_blocked: { type: integer }
+        stage2_ready: { type: integer }
+        error_summary: { type: string, nullable: true }
+        sources_stats:
+          type: array
+          items: { $ref: "#/components/schemas/AdminSourceRunStat" }
+
+    AdminOpsCommandPayload:
+      type: object
+      required: [command_id, event_type, accepted]
+      properties:
+        command_id: { type: string }
+        event_type: { type: string }
+        source_id: { type: string, nullable: true }
+        accepted: { type: boolean }
+
+    SafetyReasonCount:
+      type: object
+      required: [reason, count]
+      properties:
+        reason: { type: string }
+        count: { type: integer }
+
+    SafetyDailyBucket:
+      type: object
+      required: [day, passed, blocked]
+      properties:
+        day: { type: string }
+        passed: { type: integer }
+        blocked: { type: integer }
+
+    AdminSafetyStatsPayload:
+      type: object
+      required: [days, total_passed, total_blocked, total_pending, reason_counts, daily_series]
+      properties:
+        days: { type: integer }
+        total_passed: { type: integer }
+        total_blocked: { type: integer }
+        total_pending: { type: integer }
+        reason_counts:
+          type: array
+          items: { $ref: "#/components/schemas/SafetyReasonCount" }
+        daily_series:
+          type: array
+          items: { $ref: "#/components/schemas/SafetyDailyBucket" }
+
+    AdminDlqItem:
+      type: object
+      required: [entry_id, origin_stream, error, attempts]
+      properties:
+        entry_id: { type: string }
+        origin_stream: { type: string }
+        origin_entry_id: { type: string, nullable: true }
+        error: { type: string }
+        attempts: { type: integer }
+        occurred_at: { type: string, nullable: true }
+        trace_id: { type: string, nullable: true }
+
+    AdminDlqListPayload:
+      type: object
+      required: [total_count, items]
+      properties:
+        total_count: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminDlqItem" }
+
+    AdminDlqReplayPayload:
+      type: object
+      required: [entry_id, origin_stream, replayed]
+      properties:
+        entry_id: { type: string }
+        origin_stream: { type: string }
+        replayed_entry_id: { type: string, nullable: true }
+        replayed: { type: boolean }
+
+    AdminAiBudgetPayload:
+      type: object
+      required: [day, circuit_open, total_cost_usd, budget_limit_usd]
+      properties:
+        day: { type: string }
+        circuit_open: { type: boolean }
+        total_cost_usd: { type: number }
+        budget_limit_usd: { type: number }
+
+    AdminSourceApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminSourceItem" }
+
+    AdminSourceListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/AdminSourceItem" }
+
+    AdminPipelineRunListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/AdminPipelineRunItem" }
+
+    AdminOpsCommandApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminOpsCommandPayload" }
+
+    AdminSafetyStatsApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminSafetyStatsPayload" }
+
+    AdminDlqListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminDlqListPayload" }
+
+    AdminDlqReplayApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminDlqReplayPayload" }
+
+    AdminAiBudgetApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminAiBudgetPayload" }
 
     TrendSeriesPoint:
       type: object

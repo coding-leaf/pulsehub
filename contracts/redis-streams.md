@@ -1,6 +1,6 @@
-# Redis 7 Keyspace & Streams Contract (`v0.3`)
+# Redis 7 Keyspace & Streams Contract (`v1.0`)
 
-> **版本**：`v0.3`（Slice 1 综述双向闭环 + Slice 2 `pulse:radar_sync` / `pulse:radar_matches` 与滑窗限流契约冻结）  
+> **版本**：`v1.0`（PulseHub V1 全量 6 条跨语言 Redis Streams 冻结，含 `pulse:ops_commands` 运维指令闭环）  
 > **角色**：高速缓冲 / 分布式锁 / 限流 / 跨语言异步事件总线（Java 控制面 <-> Python 计算面）  
 > **命名风格**：所有消息封套与载荷 JSON 字段统一使用 **`snake_case`**。
 
@@ -43,7 +43,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | **`pulse:dlq`** | 双向 | `dlq.dead_letter` | `cg-admin-ops` | `{ "origin_stream": "...", "origin_entry_id": "...", "error": "...", "attempts": 3, "raw_envelope": { ... } }` | **Slice 1** |
 | **`pulse:radar_sync`** | Java -> Python | `radar.upserted` \| `radar.deleted` | `cg-worker-radars` | `{ "radar_id": "...", "user_id": "...", "name": "...", "semantic_query": "...", "keywords": ["..."], "entities": ["..."], "channel_keys": ["..."], "min_match_score": 0.62, "enabled": true }` | **Slice 2** |
 | **`pulse:radar_matches`** | Python -> Java | `radar.matched` | `cg-api-notifications` | `{ "radar_id": "...", "user_id": "...", "event_id": "...", "channel_key": "...", "match_score": 0.87, "matched_terms": ["..."], "idempotency_key": "rm:{user_id}:{radar_id}:{event_id}" }` | **Slice 2** |
-| **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `cluster.recheck` | `cg-worker-ops` | `{ "command_id": "...", "source_id": "...", "operator_id": "..." }` | Slice 4 |
+| **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `trends.refresh` | `cg-worker-ops` | `{ "command_id": "cmd_...", "source_id": "ithome" \| null, "days": 7, "operator_id": "usr_..." }` | **Slice 4** |
 
 ---
 

@@ -1,6 +1,6 @@
-# PulseHub Cross-Language Contracts (`v0.3`)
+# PulseHub Cross-Language Contracts (`v0.4`)
 
-> **状态**：`v0.3`（Slice 1 核心脉络闭环 + Slice 2 账号/RBAC/配额、个人主题雷达与多渠道投递契约冻结；M7/Slice 3-4 继续向 `v1.0` 演进）  
+> **状态**：`v0.4`（Slice 1 核心脉络 + Slice 2 账号/雷达/投递 + Slice 3 25+ 信源/封面图/零 LLM 趋势/AI 预算熔断契约冻结）  
 > **适用范围**：`apps/api-java`（Java 控制面）、`apps/worker-py`（Python 计算面）、`apps/web`（Vue 3 前端）
 
 本目录是 PulseHub 多语言架构的**单一契约真相源（Single Source of Truth）**，用于防止跨边界字段漂移、格式假设不一致与状态机语义分歧。

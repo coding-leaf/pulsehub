@@ -1,12 +1,12 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 0.3.0
+  version: 0.4.0
   description: |
-    PulseHub V1 REST API 契约（v0.3 — Slice 1 公共事件广场 + Slice 2 账号/RBAC/配额、个人主题雷达与多渠道投递冻结）。
+    PulseHub V1 REST API 契约（v0.4 — Slice 1 广场脉络 + Slice 2 账号/雷达/投递 + Slice 3 封面图/零 LLM 趋势/AI 预算熔断冻结）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述与主题雷达能力，严禁辟谣/真伪裁定与任何证券投顾/个股推荐；
-    公开接口与个人 RSS 仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
+    公开接口、趋势聚合与个人 RSS 仅返回 safety_status=passed 的事件，严禁暴露被拦截标题或链接。
 servers:
   - url: http://127.0.0.1:8080
     description: Local Java Control Plane
@@ -17,7 +17,9 @@ tags:
   - name: Channels
     description: 可配置合规频道目录（Slice 1 已冻结）
   - name: Events
-    description: 公共广场事件、脉络详情、按需综述派发与 Markdown 导出（Slice 1 已冻结）
+    description: 公共广场事件、脉络详情、按需综述派发与 Markdown 导出（Slice 1 已冻结，Slice 3 增补 cover_image_url）
+  - name: Trends
+    description: 零 LLM 热度趋势、突发热词 Burst 与单事件热度演变（Slice 3 已冻结）
   - name: Auth
     description: 邮箱登录、会话与公测配额上下文（Slice 2）
   - name: Radars
@@ -170,6 +172,63 @@ paths:
             text/markdown:
               schema:
                 type: string
+        "404":
+          description: 事件不存在或未放行
+
+  /api/v1/trends/overview:
+    get:
+      tags: [Trends]
+      summary: 获取零 LLM 频道/全站热度趋势序列与突发热词（仅统计 safety_status=passed）
+      operationId: getTrendsOverview
+      parameters:
+        - name: channel_key
+          in: query
+          required: false
+          description: 频道标识，留空或传 all 表示全站汇总
+          schema:
+            type: string
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        "200":
+          description: 趋势概览与突发热词
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrendOverviewApiResponse"
+
+  /api/v1/events/{event_id}/trend:
+    get:
+      tags: [Trends]
+      summary: 获取单事件热度时间序列（Fail-Closed：未放行或不存在返 404）
+      operationId: getEventTrend
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        "200":
+          description: 单事件热度序列
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventTrendApiResponse"
         "404":
           description: 事件不存在或未放行
 
@@ -605,6 +664,7 @@ components:
         channel_key: { type: string, example: ai_tech }
         title: { type: string }
         summary_lead: { type: string, nullable: true }
+        cover_image_url: { type: string, nullable: true }
         summary_status:
           type: string
           enum: [pending, generating, ready, failed]
@@ -678,6 +738,7 @@ components:
         channel_key: { type: string }
         title: { type: string }
         summary_lead: { type: string, nullable: true }
+        cover_image_url: { type: string, nullable: true }
         summary_status:
           type: string
           enum: [pending, generating, ready, failed]
@@ -969,6 +1030,80 @@ components:
         deliveries_24h: { type: integer }
         passed_events_total: { type: integer }
         blocked_clusters_total: { type: integer }
+        ai_budget_used_usd: { type: number }
+        ai_budget_limit_usd: { type: number }
+        ai_circuit_open: { type: boolean }
+        sources_enabled_total: { type: integer }
+        sources_open_circuit_total: { type: integer }
+
+    TrendSeriesPoint:
+      type: object
+      required: [bucket, event_count, article_count, avg_heat, max_heat]
+      properties:
+        bucket: { type: string, example: "2026-11-25" }
+        event_count: { type: integer }
+        article_count: { type: integer }
+        avg_heat: { type: number }
+        max_heat: { type: number }
+
+    HotKeywordItem:
+      type: object
+      required: [keyword, count, burst_ratio]
+      properties:
+        keyword: { type: string }
+        count: { type: integer }
+        burst_ratio: { type: number }
+        channel_key: { type: string, nullable: true }
+        sample_event_id: { type: string, nullable: true }
+
+    TrendOverviewPayload:
+      type: object
+      required: [channel_key, days, series, hot_keywords, active_sources_count, total_passed_events, updated_at]
+      properties:
+        channel_key: { type: string }
+        days: { type: integer }
+        series:
+          type: array
+          items: { $ref: "#/components/schemas/TrendSeriesPoint" }
+        hot_keywords:
+          type: array
+          items: { $ref: "#/components/schemas/HotKeywordItem" }
+        active_sources_count: { type: integer }
+        total_passed_events: { type: integer }
+        updated_at: { type: string, format: date-time }
+
+    EventTrendPoint:
+      type: object
+      required: [ts, heat_score, article_velocity, source_diversity]
+      properties:
+        ts: { type: string, format: date-time }
+        heat_score: { type: number }
+        article_velocity: { type: integer }
+        source_diversity: { type: integer }
+
+    EventTrendPayload:
+      type: object
+      required: [event_id, channel_key, points]
+      properties:
+        event_id: { type: string }
+        channel_key: { type: string }
+        points:
+          type: array
+          items: { $ref: "#/components/schemas/EventTrendPoint" }
+
+    TrendOverviewApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/TrendOverviewPayload" }
+
+    EventTrendApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/EventTrendPayload" }
 
     AuthTokenApiResponse:
       allOf:

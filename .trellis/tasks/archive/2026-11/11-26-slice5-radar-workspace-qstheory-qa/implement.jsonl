@@ -1,0 +1,14 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend architecture boundaries and Redis Streams / MongoDB / Qdrant responsibilities"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Java and Python module layout conventions"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB snake_case schema, indexes, and Fail-Closed safety rules"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Unified ApiResponse error codes and fail-closed degradation"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Spring @ConditionalOnBean ban, partial projection rule, idempotency-before-quota, SSRF & coding aesthetics"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Vue 3 SPA architecture and data flow"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Light-first visual system, 64px slim rail, zero glow, Chinese copy standards"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Reusable Vue component patterns (CiteChip, CitationSourceList, SafeCoverImage)"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "TypeScript API contracts and strict typing"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer contract alignment across contracts, Java, Python, and Vue"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/research/codebase-and-integration-audit.md", "reason": "Slice 5 codebase audit and integration points"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/prd.md", "reason": "Slice 5 requirements and acceptance criteria"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/design.md", "reason": "Slice 5 technical design, Redis RPC, schema, and UI architecture"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/implement.md", "reason": "Slice 5 parallel implementation plan"}

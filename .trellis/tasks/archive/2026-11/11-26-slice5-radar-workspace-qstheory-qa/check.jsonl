@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Verify MongoDB snake_case, TTL indexes, and Fail-Closed safety_status compliance"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify Spring annotation bans, partial projection safety, quota ordering, and clean code standards"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Verify light-first palette, 64px rail, natural Chinese copy, and compliance wording"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify REST, Redis Streams, and MongoDB contract parity across Java, Python, and Vue"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/prd.md", "reason": "Verify all Slice 5 acceptance criteria"}
+{"file": ".trellis/tasks/11-26-slice5-radar-workspace-qstheory-qa/design.md", "reason": "Verify architecture boundaries, AI RPC isolation, and schema additions"}

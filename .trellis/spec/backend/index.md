@@ -29,7 +29,7 @@ PulseHub strictly separates two backend processes:
 | [Directory Structure](./directory-structure.md) | Dual-service layout, module ownership, env & CLI conventions | Active |
 | [Database Guidelines](./database-guidelines.md) | Pure 3-mode NoSQL boundaries, `snake_case`, atomic quotas, offline tests | Active |
 | [Error Handling](./error-handling.md) | `ApiResponse<T>`, `ErrorCode`, `GlobalExceptionHandler` | Baseline |
-| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | Baseline |
+| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | Active |
 | [Logging Guidelines](./logging-guidelines.md) | Structured logging, `PULSEHUB_LOG_LEVEL` / `WORKER_LOG_LEVEL` | Baseline |
 
 ---

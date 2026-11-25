@@ -1,51 +1,61 @@
-# Quality Guidelines
+# Backend Quality Guidelines
 
-> Code quality standards for backend development.
+> Executable code quality, modular design, and reliability standards for `apps/api-java` and `apps/worker-py`.
 
 ---
 
-## Overview
+## Core Design Philosophy
 
-<!--
-Document your project's quality standards here.
-
-Questions to answer:
-- What patterns are forbidden?
-- What linting rules do you enforce?
-- What are your testing requirements?
-- What code review standards apply?
--->
-
-(To be filled by the team)
+1. **KISS & Rule of Three (No Premature Abstraction)**:
+   - Write direct, readable implementations first. Extract shared base classes, factories, or strategy hierarchies only when the same pattern genuinely repeats ≥ 3 times.
+   - Reserve lightweight data fields for future slices (`schema_version`, `workspace_id`) without building speculative framework layers.
+2. **Deep Modules**:
+   - Expose narrow, high-cohesion public entry points that hide internal complexity (retries, proxy routing, dedup ordering, distributed locks, citation auditing, state transitions).
+   - Example: `fetch_source(source, proxy_url=None)`, `EventQueryService.listEvents(EventQuery query)`, `summarize_cluster(stores, llm, cluster_id)`.
+3. **Low-Parameter Public Signatures**:
+   - Keep public function/method signatures to ≤ 3 parameters. Never expose sprawling flat parameter lists or multiple boolean flags; group related inputs into immutable typed objects (Python Pydantic models / dataclasses, Java `record` types like `EventQuery`).
+4. **Vertical Slices & Contract-First**:
+   - Update `contracts/` (`mongodb-schema.md`, `redis-streams.md`, `openapi-skeleton.yaml`, `contracts/fixtures/*.json`) before changing cross-language payloads, and verify roundtrips in both Java and Python unit tests.
 
 ---
 
 ## Forbidden Patterns
 
-<!-- Patterns that should never be used and why -->
-
-(To be filled by the team)
+- **Fail-Open Safety Defaults**: Never default `safety_status` to `"passed"` on missing LLM fields, malformed JSON, timeouts, or uncaught exceptions. Always fail closed (`"blocked"`).
+- **Resurrecting `blocked` Content**: Never bulk-reset `safety_status` or overwrite `"blocked"` back to `"pending"` / `"passed"` during re-clustering or re-ingestion.
+- **Leaking Unpassed Titles**: Never return `pending` or `blocked` cluster/event titles or URLs in public REST APIs; always return HTTP `404` (`EVENT_NOT_FOUND` / `40401`).
+- **Redis-First Dedup**: Never add an article fingerprint to Redis before MongoDB upsert succeeds (risks permanent silent drops on DB write failure).
+- **Blocking Redis `KEYS *`**: Never use `KEYS *` for cache invalidation; use versioned cache keys (`pulse:cache:events:ver:{channel_key}`) with TTL.
+- **Swallowing Consumer Group Init Errors**: Never mark a Redis Stream consumer group initialized when `XGROUP CREATE` fails with a non-`BUSYGROUP` transient error; retry on subsequent polls and reset initialization on `NOGROUP`.
+- **Non-Atomic Cluster Rewrites**: Never run `delete_many({})` + `insert_many(...)` on `event_clusters`; use stable immutable `evt_{uuid}` IDs and atomic upserts.
+- **Online Dependencies in Unit Tests**: Never write unit tests that require Docker MongoDB, Redis, Qdrant, external network access, or live API keys.
 
 ---
 
 ## Required Patterns
 
-<!-- Patterns that must always be used -->
-
-(To be filled by the team)
+- **Explicit `snake_case` Everywhere**: All MongoDB BSON fields (`@Field("snake_case")`), REST DTOs, and Redis Streams `StreamEnvelope` keys must be explicit `snake_case`.
+- **Irreversible `blocked` Sink**: Whenever Stage-1 or Stage-2 blocks a cluster, propagate `safety_status = "blocked"` to `event_clusters`, associated `raw_articles`, `events`, and Qdrant `articles_vec` payload.
+- **Programmatic Citation Audit**: Strip any LLM-emitted `cite_id` not present in the numbered source corpus and back-hydrate `verbatim_quote` + `url` from source records (with `source_id` fallback from the cited article).
+- **Atomic Status Transition on Async Dispatch**: When `POST /api/v1/events/{cluster_id}/summarize` accepts a `pending` or `failed` cluster, atomically transition `event_clusters.summary_status` to `"generating"` alongside publishing `pulse:summary_requests` so immediate client polls observe consistent state.
+- **Graceful Overseas Degradation**: When `use_proxy=true` and `OUTBOUND_PROXY_URL` is absent or unreachable, record per-source failure stats in `pipeline_runs` and continue domestic ingestion without blocking.
 
 ---
 
 ## Testing Requirements
 
-<!-- What level of testing is expected -->
-
-(To be filled by the team)
-
----
-
-## Code Review Checklist
-
-<!-- What reviewers should check -->
-
-(To be filled by the team)
+- Every compliance/reliability invariant must have an **offline negative (anti-case) unit test**:
+  - Malformed JSON / missing fields / exceptions in Stage-1 & Stage-2 → `"blocked"`
+  - Business channel investment advice / stock recommendation → `"blocked"`
+  - Re-clustering never unblocks `"blocked"` clusters
+  - Hallucinated `cite_id` stripped in Stage-2
+  - Mongo upsert failure leaves Redis dedup set untouched
+  - Public Java endpoints return `404` with zero title leakage for `pending`/`blocked`
+  - Shared `contracts/fixtures/*.json` roundtrip verified in both Python and Java
+- All offline gates must pass before completion:
+  ```powershell
+  docker compose -f deploy/docker-compose.yml config -q
+  mvn -f apps/api-java/pom.xml test
+  python -m pytest apps/worker-py/tests
+  python -X utf8 -c "import sys; sys.path.insert(0, 'apps/worker-py/src'); from pulsehub_worker.cli import main; raise SystemExit(main(['health']))"
+  ```

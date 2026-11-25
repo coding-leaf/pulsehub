@@ -27,7 +27,7 @@
 | [Component Guidelines](./component-guidelines.md) | Reusable components, a11y navigation, ECharts lifecycle | Baseline |
 | [Hook Guidelines](./hook-guidelines.md) | Vue composables and async data fetching | Baseline |
 | [State Management](./state-management.md) | Pinia stores (`src/stores/`) | Baseline |
-| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | Baseline |
+| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | Active |
 | [Type Safety](./type-safety.md) | Strict TypeScript & `vue-tsc` rules | Baseline |
 
 ---

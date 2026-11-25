@@ -1,51 +1,41 @@
-# Quality Guidelines
+# Frontend Quality Guidelines
 
-> Code quality standards for frontend development.
+> Executable code quality, UX consistency, and reliability standards for `apps/web` (Vue 3 + TypeScript + Vite + Tailwind CSS v4 + Pinia).
 
 ---
 
-## Overview
+## Core Design Philosophy
 
-<!--
-Document your project's quality standards here.
-
-Questions to answer:
-- What patterns are forbidden?
-- What linting rules do you enforce?
-- What are your testing requirements?
-- What code review standards apply?
--->
-
-(To be filled by the team)
+1. **KISS & Deep Focused Components**:
+   - Keep views and child components single-purpose and readable (e.g., `CiteChip.vue`, `KeyMetricsGrid.vue`, `SourceMosaicList.vue`, `CitationTimeline.vue`, `CitationSourceList.vue`). Avoid speculative generic abstractions until a pattern repeats ≥ 3 times.
+2. **Low-Parameter Props & Typed API Contracts**:
+   - Align `src/types/*.ts` strictly 1:1 with `contracts/openapi-skeleton.yaml` using `snake_case` payload fields and typed `ApiResponseEnvelope<T>` decoding (`requestApi<T>`).
+   - Group multi-field query parameters into typed request objects (`EventListQuery`) rather than positional argument lists.
+3. **Clean Public vs. Admin Separation**:
+   - Keep public views (`/`, `/events/:id`, `/radars`, `/notifications`) focused on low-noise reading and topic tracking. Safety blocking counters, crawl health, and AI cost telemetry belong exclusively in `/admin`.
 
 ---
 
 ## Forbidden Patterns
 
-<!-- Patterns that should never be used and why -->
-
-(To be filled by the team)
+- **Adversarial Legacy Copy**: Never introduce banned legacy wording (`真相脉冲`, `辟谣` as a product claim, `打假`, `反转`, `口径分歧`, `盲区预警`) in UI labels or headings. Keep event timeline badges strictly neutral (`首发`, `权威发布`, `跟进`, `补充细节`).
+- **Unbounded Polling Loops**: Never start `setInterval` polling for async backend jobs (`generating`) without a bounded maximum attempt cap, stale-snapshot grace handling (so a pre-claim `pending`/`failed` poll does not prematurely abort), and `onUnmounted` cleanup.
+- **Inaccessible Navigation**: Never attach `role="menubar"` to standard site navigation `<nav aria-label="Primary">`, and never rely solely on color to indicate the active route (always combine border/underline + weight per WCAG 1.4.1).
+- **Direct Backend URL Hardcoding**: Always call relative `/api/v1/*` paths so Vite dev proxy and production reverse-proxy work seamlessly.
 
 ---
 
 ## Required Patterns
 
-<!-- Patterns that must always be used -->
-
-(To be filled by the team)
-
----
-
-## Testing Requirements
-
-<!-- What level of testing is expected -->
-
-(To be filled by the team)
+- **Tailwind v4 Class-Based Dark Mode**: Declare `@custom-variant dark (&:where(.dark, .dark *));` in `src/style.css` and manage theme state via `useThemeStore` (`prefers-color-scheme` fallback + `localStorage` persistence + `<html class="dark">`).
+- **Interactive Citation Traceability**: Clicking any `[cite_id]` chip in `EventDetailView` smoothly scrolls to the matching source card in `CitationSourceList` and applies a clear visual highlight (`activeCiteId`).
+- **Graceful Empty / 404 / Error States**: Every public view must handle loading skeletons, empty states, retryable network errors, and `404` responses (for missing or unpassed events) cleanly without exposing internal stack traces.
 
 ---
 
-## Code Review Checklist
+## Quality Gates
 
-<!-- What reviewers should check -->
-
-(To be filled by the team)
+```powershell
+pnpm --dir apps/web type-check
+pnpm --dir apps/web build
+```

@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -13,11 +12,9 @@ import org.springframework.data.mongodb.core.index.IndexOperations;
 import org.springframework.stereotype.Component;
 
 /**
- * Idempotently ensures Slice 1 MongoDB indexes on startup when enabled and MongoTemplate is present.
- * Never runs in offline {@code @WebMvcTest} slices.
+ * Idempotently ensures Slice 1 and Slice 2 MongoDB indexes on startup when enabled.
  */
 @Component
-@ConditionalOnBean(MongoTemplate.class)
 @ConditionalOnProperty(prefix = "pulsehub.mongo", name = "init-indexes-on-startup", havingValue = "true")
 public class MongoIndexInitializer implements ApplicationRunner {
 
@@ -39,6 +36,11 @@ public class MongoIndexInitializer implements ApplicationRunner {
     }
 
     public void ensureIndexes() {
+        ensureSlice1Indexes();
+        ensureSlice2Indexes();
+    }
+
+    private void ensureSlice1Indexes() {
         IndexOperations channels = mongoTemplate.indexOps("channels");
         channels.ensureIndex(new Index().on("channel_key", Sort.Direction.ASC).named("uk_channel_key").unique());
         channels.ensureIndex(new Index()
@@ -66,5 +68,50 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("channel_key", Sort.Direction.ASC)
                 .on("heat_score", Sort.Direction.DESC)
                 .named("idx_channel_heat"));
+    }
+
+    private void ensureSlice2Indexes() {
+        IndexOperations users = mongoTemplate.indexOps("users");
+        users.ensureIndex(new Index().on("user_id", Sort.Direction.ASC).named("uk_user_id").unique());
+        users.ensureIndex(new Index().on("email", Sort.Direction.ASC).named("uk_email").unique());
+        users.ensureIndex(new Index().on("rss_token", Sort.Direction.ASC).named("uk_rss_token").unique().sparse());
+
+        IndexOperations radars = mongoTemplate.indexOps("radar_rules");
+        radars.ensureIndex(new Index().on("radar_id", Sort.Direction.ASC).named("uk_radar_id").unique());
+        radars.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("enabled", Sort.Direction.ASC)
+                .named("idx_user_enabled"));
+
+        IndexOperations notificationChannels = mongoTemplate.indexOps("notification_channels");
+        notificationChannels.ensureIndex(new Index()
+                .on("channel_config_id", Sort.Direction.ASC)
+                .named("uk_channel_config_id")
+                .unique());
+        notificationChannels.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("channel_type", Sort.Direction.ASC)
+                .named("idx_user_type"));
+
+        IndexOperations deliveries = mongoTemplate.indexOps("delivery_logs");
+        deliveries.ensureIndex(new Index().on("idempotency_key", Sort.Direction.ASC).named("uk_idempotency_key").unique());
+        deliveries.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_created"));
+        deliveries.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("channel_type", Sort.Direction.ASC)
+                .on("read_at", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_inapp_read"));
+
+        IndexOperations quotaUsage = mongoTemplate.indexOps("quota_usage");
+        quotaUsage.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("day", Sort.Direction.ASC)
+                .on("metric", Sort.Direction.ASC)
+                .named("uk_user_day_metric")
+                .unique());
     }
 }

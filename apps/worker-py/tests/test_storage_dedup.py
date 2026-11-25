@@ -41,8 +41,14 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
     assert len(ttl_idx) == 1
     assert ttl_idx[0]["expireAfterSeconds"] == PIPELINE_RUNS_TTL_SECONDS
 
-    indexed_fields = {f for _col, f, _schema in stores.qdrant.payload_indexes}
-    assert indexed_fields == {"safety_status", "channel_key", "published_at_ts"}
+    articles_fields = {
+        f for col, f, _schema in stores.qdrant.payload_indexes if col == "articles_vec"
+    }
+    assert articles_fields == {"safety_status", "channel_key", "published_at_ts"}
+    radars_fields = {
+        f for col, f, _schema in stores.qdrant.payload_indexes if col == "radars_vec"
+    }
+    assert radars_fields == {"enabled", "user_id", "channel_keys"}
 
 
 def test_mongo_first_dedup_does_not_touch_redis_when_mongo_fails() -> None:

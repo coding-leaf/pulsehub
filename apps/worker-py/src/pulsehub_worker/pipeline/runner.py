@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -14,6 +15,9 @@ from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult, SourceConfig, fetch_source
 from pulsehub_worker.pipeline.cleaner import clean_article, upsert_article_mongo_first
 from pulsehub_worker.pipeline.clustering import Embedder, cluster_new_articles
+from pulsehub_worker.pipeline.radar_matcher import match_event_against_radars
+
+logger = logging.getLogger(__name__)
 
 
 class SourceRunStat(BaseModel):
@@ -158,6 +162,20 @@ def run_once(
                 )
                 if outcome.status == "ready":
                     stage2_ready += 1
+                    if outcome.safety_status == "passed":
+                        try:
+                            match_event_against_radars(
+                                stores,
+                                cluster["cluster_id"],
+                                embedder=embedder,
+                                trace_id=trace_id,
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "radar matching failed after stage2 summary for %s: %s",
+                                cluster["cluster_id"],
+                                exc,
+                            )
 
     ok_sources = sum(1 for s in source_stats if s.status == "succeeded")
     if not source_stats or ok_sources == len(source_stats):

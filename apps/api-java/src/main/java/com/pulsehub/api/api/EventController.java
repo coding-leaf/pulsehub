@@ -5,10 +5,20 @@ import com.pulsehub.api.api.dto.EventPageResponse;
 import com.pulsehub.api.api.dto.EventQuery;
 import com.pulsehub.api.api.dto.SummaryRequestResponse;
 import com.pulsehub.api.common.ApiResponse;
+import com.pulsehub.api.quota.QuotaMetric;
+import com.pulsehub.api.quota.QuotaService;
+import com.pulsehub.api.ratelimit.RateLimitPolicies;
+import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
+import com.pulsehub.api.security.AuthContext;
+import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -35,15 +45,22 @@ public class EventController {
     private final EventQueryService eventQueryService;
     private final EventSummaryCommandService summaryCommandService;
     private final MarkdownBriefRenderer markdownBriefRenderer;
+    private final QuotaService quotaService;
+    private final SlidingWindowRateLimiter rateLimiter;
 
+    @Autowired
     public EventController(
             EventQueryService eventQueryService,
             EventSummaryCommandService summaryCommandService,
-            MarkdownBriefRenderer markdownBriefRenderer
+            MarkdownBriefRenderer markdownBriefRenderer,
+            ObjectProvider<QuotaService> quotaServiceProvider,
+            ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider
     ) {
         this.eventQueryService = eventQueryService;
         this.summaryCommandService = summaryCommandService;
         this.markdownBriefRenderer = markdownBriefRenderer;
+        this.quotaService = quotaServiceProvider != null ? quotaServiceProvider.getIfAvailable() : null;
+        this.rateLimiter = rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null;
     }
 
     @GetMapping
@@ -73,8 +90,21 @@ public class EventController {
     }
 
     @GetMapping(value = "/{eventId}/export.md", produces = "text/markdown; charset=UTF-8")
-    public ResponseEntity<String> exportMarkdown(@PathVariable("eventId") String eventId) {
+    public ResponseEntity<String> exportMarkdown(
+            @PathVariable("eventId") String eventId,
+            HttpServletRequest httpRequest
+    ) {
         EventDetailResponse detail = eventQueryService.getEventDetail(eventId);
+        Optional<AuthenticatedUser> currentUser = AuthContext.currentUser(httpRequest);
+        if (currentUser.isPresent()) {
+            if (quotaService != null) {
+                AuthenticatedUser user = currentUser.get();
+                quotaService.consume(user.userId(), user.planTier(), QuotaMetric.EXPORTS);
+            }
+        } else if (rateLimiter != null) {
+            rateLimiter.checkAllowed(RateLimitPolicies.ANONYMOUS_EXPORT, AuthContext.clientIp(httpRequest));
+        }
+
         String markdown = markdownBriefRenderer.render(detail);
         String safeFileId = eventId.replaceAll("[^a-zA-Z0-9._-]", "_");
         HttpHeaders headers = new HttpHeaders();

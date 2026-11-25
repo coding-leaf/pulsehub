@@ -34,13 +34,21 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("health", help="Print worker health status as JSON")
     subparsers.add_parser("init-db", help="Idempotently initialize Mongo/Qdrant indexes and seeds")
     subparsers.add_parser("run-once", help="Run one full ingestion, clustering, and AI cycle")
-    consume_parser = subparsers.add_parser("consume", help="Consume pulse:summary_requests stream")
+    consume_parser = subparsers.add_parser(
+        "consume",
+        help="Consume pulse:summary_requests and pulse:radar_sync streams",
+    )
     consume_parser.add_argument("--consumer", default="worker-1", help="Redis consumer name")
     consume_parser.add_argument(
         "--max-iterations",
         type=int,
         default=None,
         help="Optional iteration cap before exiting",
+    )
+    consume_parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Poll both streams once without blocking and exit",
     )
     return parser
 
@@ -64,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     from pulsehub_worker.ai.safety import DeepSeekLlmClient
-    from pulsehub_worker.bus.streams import consume_summary_requests
+    from pulsehub_worker.bus.streams import consume_worker_streams
     from pulsehub_worker.pipeline.clustering import SiliconFlowEmbedder
     from pulsehub_worker.pipeline.runner import run_once
 
@@ -82,14 +90,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "consume":
+        embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
         llm = DeepSeekLlmClient(settings)
-        stats = consume_summary_requests(
+        max_iter = 1 if args.once else args.max_iterations
+        block_ms = 0 if args.once else 500
+        stats = consume_worker_streams(
             stores,
             llm,
+            embedder=embedder,
             consumer_name=args.consumer,
-            max_iterations=args.max_iterations,
+            block_ms=block_ms,
+            max_iterations=max_iter,
         )
-        print(stats.model_dump_json())
+        payload = {k: v.model_dump() for k, v in stats.items()}
+        print(json.dumps(payload, ensure_ascii=False))
         return 0
 
     return 1

@@ -18,11 +18,41 @@ pulsehub:
   version: 0.1.0-SNAPSHOT
   env: ${PULSEHUB_ENV:dev}
   nosql-mode: mongodb+redis+qdrant
+  public-base-url: ${PULSEHUB_PUBLIC_BASE_URL:http://127.0.0.1:8080}
+  web-base-url: ${PULSEHUB_WEB_BASE_URL:http://127.0.0.1:5173}
   cors-allowed-origins:
     - http://127.0.0.1:5173
     - http://localhost:5173
+    - ${PULSEHUB_WEB_BASE_URL:http://127.0.0.1:5173}
   mongo:
     init-indexes-on-startup: ${PULSEHUB_MONGO_INIT_INDEXES:true}
   streams:
     enabled: ${PULSEHUB_STREAMS_ENABLED:true}
     poll-delay-ms: ${PULSEHUB_STREAMS_POLL_DELAY_MS:2000}
+  security:
+    jwt-secret: ${JWT_SECRET:dev-placeholder-change-before-deploy-32bytes-min}
+    jwt-ttl-seconds: ${PULSEHUB_JWT_TTL_SECONDS:86400}
+    encryption-secret: ${PULSEHUB_ENCRYPTION_SECRET:}
+    bootstrap-admin-email: ${PULSEHUB_BOOTSTRAP_ADMIN_EMAIL:}
+    bootstrap-admin-password: ${PULSEHUB_BOOTSTRAP_ADMIN_PASSWORD:}
+  quotas:
+    beta-free:
+      radar-limit: 10
+      radar-matches: 100
+      webhook-pushes: 50
+      exports: 30
+      api-requests: 500
+    pro:
+      radar-limit: 100
+      radar-matches: 5000
+      webhook-pushes: 1000
+      exports: 500
+      api-requests: 10000
+  webhook:
+    allow-custom-hosts: ${PULSEHUB_WEBHOOK_ALLOW_CUSTOM_HOSTS:false}
+  smtp:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:465}
+    user: ${SMTP_USER:}
+    pass: ${SMTP_PASS:}
+    from: ${SMTP_FROM:noreply@pulsehub.local}

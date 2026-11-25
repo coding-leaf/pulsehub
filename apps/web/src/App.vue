@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
 import { useHealthStore } from '@/stores/health';
 import { useThemeStore } from '@/stores/theme';
 
 const route = useRoute();
+const router = useRouter();
+const authStore = useAuthStore();
 const healthStore = useHealthStore();
 const themeStore = useThemeStore();
+
+const accountMenuOpen = ref(false);
+const railAccountContainer = ref<HTMLElement | null>(null);
+const mobileAccountContainer = ref<HTMLElement | null>(null);
 
 interface NavItem {
   to: string;
@@ -16,7 +23,7 @@ interface NavItem {
 }
 
 const primaryNav: NavItem[] = [
-  { to: '/', label: '探索', matchPrefix: '/events', icon: 'compass' },
+  { to: '/', label: '广场', matchPrefix: '/events', icon: 'compass' },
   { to: '/radars', label: '雷达', icon: 'radar' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
@@ -26,6 +33,23 @@ function isNavActive(item: NavItem): boolean {
   if (item.matchPrefix && route.path.startsWith(item.matchPrefix)) return true;
   return false;
 }
+
+const unreadBadgeText = computed(() => {
+  if (!authStore.isAuthenticated || authStore.unreadCount <= 0) return '';
+  return authStore.unreadCount > 99 ? '99+' : String(authStore.unreadCount);
+});
+
+const userInitial = computed(() => {
+  const name = authStore.user?.display_name?.trim();
+  if (name) return name.slice(0, 1).toUpperCase();
+  const email = authStore.user?.email?.trim();
+  if (email) return email.slice(0, 1).toUpperCase();
+  return 'U';
+});
+
+const userPlanLabel = computed(() => {
+  return authStore.user?.plan_tier === 'pro' ? '专业版' : '公测版';
+});
 
 const healthDotClass = computed(() => {
   switch (healthStore.state) {
@@ -42,7 +66,7 @@ const healthDotClass = computed(() => {
 
 const healthTitle = computed(() => {
   if (healthStore.state === 'online') {
-    return `后端服务在线 (${healthStore.payload?.version ?? 'v0.1'}) · 点击刷新`;
+    return `后端服务在线 (${healthStore.payload?.version ?? 'v0.3'}) · 点击刷新`;
   }
   if (healthStore.state === 'offline') {
     return `后端服务离线 (${healthStore.errorMessage ?? 'unreachable'}) · 点击重试`;
@@ -50,8 +74,53 @@ const healthTitle = computed(() => {
   return '点击探测服务状态';
 });
 
+function toggleAccountMenu(): void {
+  accountMenuOpen.value = !accountMenuOpen.value;
+}
+
+function closeAccountMenu(): void {
+  accountMenuOpen.value = false;
+}
+
+function handleLogout(): void {
+  authStore.logout();
+  accountMenuOpen.value = false;
+  if (route.meta.requiresAuth) {
+    void router.push({ path: '/' });
+  }
+}
+
+function handleDocumentClick(ev: MouseEvent): void {
+  if (!accountMenuOpen.value) return;
+  const target = ev.target as Node | null;
+  if (!target) return;
+  if (railAccountContainer.value?.contains(target)) return;
+  if (mobileAccountContainer.value?.contains(target)) return;
+  accountMenuOpen.value = false;
+}
+
+function handleDocumentKeydown(ev: KeyboardEvent): void {
+  if (ev.key === 'Escape' && accountMenuOpen.value) {
+    accountMenuOpen.value = false;
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    accountMenuOpen.value = false;
+  },
+);
+
 onMounted(() => {
   void healthStore.probe();
+  document.addEventListener('click', handleDocumentClick);
+  document.addEventListener('keydown', handleDocumentKeydown);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleDocumentClick);
+  document.removeEventListener('keydown', handleDocumentKeydown);
 });
 </script>
 
@@ -93,44 +162,74 @@ onMounted(() => {
               class="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--ph-accent)]"
               aria-hidden="true"
             />
-            <svg
-              v-if="item.icon === 'compass'"
-              class="h-[18px] w-[18px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" />
-            </svg>
-            <svg
-              v-else-if="item.icon === 'radar'"
-              class="h-[18px] w-[18px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <circle cx="12" cy="12" r="5" />
-              <path d="M12 12l5-5" />
-            </svg>
-            <svg
-              v-else
-              class="h-[18px] w-[18px]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-              aria-hidden="true"
-            >
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-            </svg>
+            <span class="relative inline-flex items-center justify-center">
+              <svg
+                v-if="item.icon === 'compass'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'radar'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <circle cx="12" cy="12" r="5" />
+                <path d="M12 12l5-5" />
+              </svg>
+              <svg
+                v-else
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span
+                v-if="item.icon === 'bell' && unreadBadgeText"
+                class="ph-tabular absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-white"
+              >
+                {{ unreadBadgeText }}
+              </span>
+            </span>
             <span>{{ item.label }}</span>
+          </RouterLink>
+
+          <RouterLink
+            v-if="authStore.isAdmin"
+            to="/admin"
+            :aria-current="route.path === '/admin' ? 'page' : undefined"
+            :class="[
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[10px] transition-colors',
+              route.path === '/admin'
+                ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+            ]"
+          >
+            <span
+              v-if="route.path === '/admin'"
+              class="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--ph-accent)]"
+              aria-hidden="true"
+            />
+            <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z" />
+            </svg>
+            <span>管理</span>
           </RouterLink>
         </nav>
       </div>
@@ -171,43 +270,94 @@ onMounted(() => {
         </button>
 
         <RouterLink
+          v-if="!authStore.isAuthenticated"
           to="/login"
           :aria-current="route.path === '/login' ? 'page' : undefined"
-          aria-label="账号登录"
-          title="账号登录"
+          aria-label="登录"
+          title="登录账号"
           :class="[
-            'inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors',
+            'flex w-12 flex-col items-center gap-0.5 rounded-xl border py-1.5 text-[10px] font-medium transition-colors',
             route.path === '/login'
               ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
               : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
           ]"
         >
-          <svg class="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
             <circle cx="12" cy="8" r="4" />
             <path d="M4 20c1.6-3.6 4.7-5.5 8-5.5s6.4 1.9 8 5.5" />
           </svg>
+          <span>登录</span>
         </RouterLink>
 
-        <RouterLink
-          to="/admin"
-          :aria-current="route.path === '/admin' ? 'page' : undefined"
-          aria-label="管理入口"
-          title="管理入口"
-          :class="[
-            'inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ph-text-muted)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text-secondary)]',
-            route.path === '/admin' ? 'bg-[var(--ph-surface-subtle)] text-[var(--ph-accent)]' : '',
-          ]"
-        >
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z" />
-          </svg>
-        </RouterLink>
+        <div v-else ref="railAccountContainer" class="relative">
+          <button
+            type="button"
+            :aria-expanded="accountMenuOpen"
+            aria-haspopup="menu"
+            :aria-label="`账号菜单：${authStore.user?.display_name || authStore.user?.email}`"
+            :title="authStore.user?.display_name || authStore.user?.email"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
+            @click="toggleAccountMenu"
+          >
+            {{ userInitial }}
+          </button>
+
+          <div
+            v-if="accountMenuOpen"
+            role="menu"
+            class="ph-card absolute bottom-0 left-full z-40 ml-2.5 w-60 rounded-xl p-3.5 shadow-sm"
+          >
+            <div class="flex items-start justify-between gap-2 border-b border-[var(--ph-border)] pb-2.5">
+              <div class="min-w-0">
+                <p class="truncate text-sm font-semibold text-[var(--ph-text)]">
+                  {{ authStore.user?.display_name || 'PulseHub 用户' }}
+                </p>
+                <p class="truncate text-xs text-[var(--ph-text-muted)]">
+                  {{ authStore.user?.email }}
+                </p>
+              </div>
+              <span class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ph-accent)]">
+                {{ userPlanLabel }}
+              </span>
+            </div>
+
+            <div class="mt-2.5 flex flex-col gap-1">
+              <RouterLink
+                to="/radars"
+                role="menuitem"
+                class="rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
+                @click="closeAccountMenu"
+              >
+                我的雷达
+              </RouterLink>
+              <RouterLink
+                to="/notifications"
+                role="menuitem"
+                class="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
+                @click="closeAccountMenu"
+              >
+                <span>消息中心</span>
+                <span v-if="unreadBadgeText" class="ph-tabular text-[11px] font-medium text-[var(--ph-accent)]">
+                  {{ unreadBadgeText }} 条未读
+                </span>
+              </RouterLink>
+              <button
+                type="button"
+                role="menuitem"
+                class="mt-1 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ph-danger)] transition-colors hover:bg-[var(--ph-danger-soft)]"
+                @click="handleLogout"
+              >
+                退出登录
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
 
     <!-- Compact Mobile Header (< 640px only) -->
     <header class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2.5 sm:hidden">
-      <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center justify-between gap-2">
         <RouterLink to="/" class="flex items-center gap-2 font-semibold text-[var(--ph-text)]">
           <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ph-accent-soft)] text-xs font-bold text-[var(--ph-accent)]">
             PH
@@ -222,25 +372,91 @@ onMounted(() => {
             :to="item.to"
             :aria-current="isNavActive(item) ? 'page' : undefined"
             :class="[
-              'rounded-lg px-2.5 py-1 text-xs',
+              'relative rounded-lg px-2.5 py-1 text-xs',
               isNavActive(item)
                 ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                 : 'font-medium text-[var(--ph-text-secondary)]',
             ]"
           >
-            {{ item.label }}
+            <span>{{ item.label }}</span>
+            <span
+              v-if="item.icon === 'bell' && unreadBadgeText"
+              class="ph-tabular ml-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-white"
+            >
+              {{ unreadBadgeText }}
+            </span>
+          </RouterLink>
+
+          <RouterLink
+            v-if="authStore.isAdmin"
+            to="/admin"
+            :aria-current="route.path === '/admin' ? 'page' : undefined"
+            :class="[
+              'rounded-lg px-2 py-1 text-xs',
+              route.path === '/admin'
+                ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'font-medium text-[var(--ph-text-secondary)]',
+            ]"
+          >
+            管理
           </RouterLink>
         </nav>
 
-        <button
-          type="button"
-          :aria-pressed="themeStore.isDark"
-          :aria-label="themeStore.isDark ? '切换为浅色主题' : '切换为深色主题'"
-          class="rounded-lg border border-[var(--ph-border)] px-2 py-1 text-xs text-[var(--ph-text-secondary)]"
-          @click="themeStore.toggle()"
-        >
-          {{ themeStore.isDark ? '浅' : '深' }}
-        </button>
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            :aria-pressed="themeStore.isDark"
+            :aria-label="themeStore.isDark ? '切换为浅色主题' : '切换为深色主题'"
+            class="rounded-lg border border-[var(--ph-border)] px-2 py-1 text-xs text-[var(--ph-text-secondary)]"
+            @click="themeStore.toggle()"
+          >
+            {{ themeStore.isDark ? '浅' : '深' }}
+          </button>
+
+          <RouterLink
+            v-if="!authStore.isAuthenticated"
+            to="/login"
+            class="rounded-lg border border-[var(--ph-border)] px-2 py-1 text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
+            登录
+          </RouterLink>
+
+          <div v-else ref="mobileAccountContainer" class="relative">
+            <button
+              type="button"
+              :aria-expanded="accountMenuOpen"
+              aria-haspopup="menu"
+              :aria-label="`账号菜单：${authStore.user?.display_name || authStore.user?.email}`"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-xs font-semibold text-[var(--ph-accent)]"
+              @click="toggleAccountMenu"
+            >
+              {{ userInitial }}
+            </button>
+
+            <div
+              v-if="accountMenuOpen"
+              role="menu"
+              class="ph-card absolute right-0 top-full z-40 mt-2 w-56 rounded-xl p-3 shadow-sm"
+            >
+              <div class="border-b border-[var(--ph-border)] pb-2">
+                <p class="truncate text-xs font-semibold text-[var(--ph-text)]">
+                  {{ authStore.user?.display_name || 'PulseHub 用户' }}
+                </p>
+                <p class="truncate text-[11px] text-[var(--ph-text-muted)]">
+                  {{ authStore.user?.email }} · {{ userPlanLabel }}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                class="mt-2 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ph-danger)] hover:bg-[var(--ph-danger-soft)]"
+                @click="handleLogout"
+              >
+                退出登录
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
 

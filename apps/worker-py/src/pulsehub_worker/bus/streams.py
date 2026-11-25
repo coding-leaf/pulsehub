@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+logger = logging.getLogger(__name__)
 
 STREAM_SUMMARY_REQUESTS = "pulse:summary_requests"
 STREAM_SUMMARY_COMPLETED = "pulse:summary_completed"
@@ -18,20 +21,30 @@ STREAM_OPS_COMMANDS = "pulse:ops_commands"
 STREAM_DLQ = "pulse:dlq"
 
 CONSUMER_GROUP_SYNTHESIS = "cg-worker-synthesis"
+CONSUMER_GROUP_RADARS = "cg-worker-radars"
 MAX_STREAM_LEN = 10_000
 MAX_DELIVERY_ATTEMPTS = 3
 
 
 class StreamEnvelope(BaseModel):
-    """Cross-language Redis Stream envelope aligned with contracts/redis-streams.md (v0.2)."""
+    """Cross-language Redis Stream envelope aligned with contracts/redis-streams.md (v0.2/v0.3)."""
 
     event_id: str
     event_type: str
-    schema_version: str = "0.2"
+    schema_version: str = "0.3"
     occurred_at: str
     trace_id: str
     producer: str = "worker-py"
     payload: str
+
+    @field_validator("payload", mode="before")
+    @classmethod
+    def _coerce_payload_json(cls, value: Any) -> str:
+        if isinstance(value, Mapping):
+            return json.dumps(dict(value), ensure_ascii=False, separators=(",", ":"))
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+        return str(value)
 
     @classmethod
     def create(
@@ -42,6 +55,7 @@ class StreamEnvelope(BaseModel):
         producer: str = "worker-py",
         trace_id: str | None = None,
         event_id: str | None = None,
+        schema_version: str = "0.3",
     ) -> StreamEnvelope:
         payload_str = (
             payload
@@ -51,7 +65,7 @@ class StreamEnvelope(BaseModel):
         return cls(
             event_id=event_id or f"evt_msg_{uuid.uuid4().hex[:14]}",
             event_type=event_type,
-            schema_version="0.2",
+            schema_version=schema_version,
             occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             trace_id=trace_id or f"tr_{uuid.uuid4().hex[:12]}",
             producer=producer,
@@ -71,12 +85,16 @@ class StreamEnvelope(BaseModel):
 
     @classmethod
     def from_redis_fields(cls, fields: Mapping[Any, Any]) -> StreamEnvelope:
-        """Decode raw Redis hash fields (str or bytes) into a validated StreamEnvelope."""
-        decoded: dict[str, str] = {}
+        """Decode raw Redis hash fields (str, bytes, or fixture dict) into a validated StreamEnvelope."""
+        decoded: dict[str, Any] = {}
         for k, v in fields.items():
             key = k.decode("utf-8") if isinstance(k, bytes) else str(k)
-            val = v.decode("utf-8") if isinstance(v, bytes) else str(v)
-            decoded[key] = val
+            if isinstance(v, bytes):
+                decoded[key] = v.decode("utf-8")
+            elif isinstance(v, Mapping):
+                decoded[key] = json.dumps(dict(v), ensure_ascii=False, separators=(",", ":"))
+            else:
+                decoded[key] = str(v)
         return cls.model_validate(decoded)
 
 
@@ -123,6 +141,7 @@ def _decode_entry_id(entry_id: Any) -> str:
 def _read_pending_and_new(
     redis_client: Any,
     *,
+    stream: str,
     group: str,
     consumer_name: str,
     count: int,
@@ -133,7 +152,7 @@ def _read_pending_and_new(
     if hasattr(redis_client, "xautoclaim"):
         try:
             claimed = redis_client.xautoclaim(
-                STREAM_SUMMARY_REQUESTS,
+                stream,
                 group,
                 consumer_name,
                 min_idle_time=min_idle_ms,
@@ -143,17 +162,30 @@ def _read_pending_and_new(
             claimed_msgs = claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
             for entry_id, fields in claimed_msgs:
                 entries.append((_decode_entry_id(entry_id), fields))
-        except Exception:
-            pass
+        except Exception as exc:
+            if "NOGROUP" in str(exc):
+                _ensure_consumer_group(redis_client, stream, group)
 
     if len(entries) < count:
-        resp = redis_client.xreadgroup(
-            group,
-            consumer_name,
-            {STREAM_SUMMARY_REQUESTS: ">"},
-            count=count - len(entries),
-            block=block_ms,
-        )
+        try:
+            resp = redis_client.xreadgroup(
+                group,
+                consumer_name,
+                {stream: ">"},
+                count=count - len(entries),
+                block=block_ms,
+            )
+        except Exception as exc:
+            if "NOGROUP" not in str(exc):
+                raise
+            _ensure_consumer_group(redis_client, stream, group)
+            resp = redis_client.xreadgroup(
+                group,
+                consumer_name,
+                {stream: ">"},
+                count=count - len(entries),
+                block=block_ms,
+            )
         for _stream_name, msgs in resp or []:
             for entry_id, fields in msgs:
                 entries.append((_decode_entry_id(entry_id), fields))
@@ -161,14 +193,19 @@ def _read_pending_and_new(
     return entries
 
 
-def _record_failure_attempts(redis_client: Any, entry_id: str) -> int:
-    retry_hash = f"pulse:retry:{STREAM_SUMMARY_REQUESTS}"
+def _record_failure_attempts(
+    redis_client: Any,
+    stream: str,
+    group: str,
+    entry_id: str,
+) -> int:
+    retry_hash = f"pulse:retry:{stream}"
     attempts = int(redis_client.hincrby(retry_hash, entry_id, 1))
     if hasattr(redis_client, "xpending_range"):
         try:
             pending = redis_client.xpending_range(
-                STREAM_SUMMARY_REQUESTS,
-                CONSUMER_GROUP_SYNTHESIS,
+                stream,
+                group,
                 min=entry_id,
                 max=entry_id,
                 count=1,
@@ -179,6 +216,102 @@ def _record_failure_attempts(redis_client: Any, entry_id: str) -> int:
         except Exception:
             pass
     return attempts
+
+
+def _poll_stream_once(
+    redis_client: Any,
+    stream: str,
+    group: str,
+    handler: Callable[[StreamEnvelope], Any],
+    *,
+    consumer_name: str,
+    count: int,
+    block_ms: int,
+    min_idle_ms: int,
+    stats: ConsumeStats,
+) -> None:
+    entries = _read_pending_and_new(
+        redis_client,
+        stream=stream,
+        group=group,
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+    )
+    if not entries:
+        return
+
+    retry_hash = f"pulse:retry:{stream}"
+    for entry_id, raw_fields in entries:
+        stats.processed += 1
+        try:
+            envelope = StreamEnvelope.from_redis_fields(raw_fields)
+            handler(envelope)
+            redis_client.xack(stream, group, entry_id)
+            if hasattr(redis_client, "hdel"):
+                redis_client.hdel(retry_hash, entry_id)
+            stats.acked += 1
+        except Exception as exc:
+            attempts = _record_failure_attempts(redis_client, stream, group, entry_id)
+            if attempts >= MAX_DELIVERY_ATTEMPTS:
+                decoded_raw = {
+                    (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
+                        v.decode("utf-8") if isinstance(v, bytes) else str(v)
+                    )
+                    for k, v in raw_fields.items()
+                }
+                dlq_envelope = StreamEnvelope.create(
+                    event_type="dlq.dead_letter",
+                    payload={
+                        "origin_stream": stream,
+                        "origin_entry_id": entry_id,
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "attempts": attempts,
+                        "raw_envelope": decoded_raw,
+                    },
+                    producer="worker-py",
+                    trace_id=decoded_raw.get("trace_id") or f"tr_{uuid.uuid4().hex[:12]}",
+                )
+                publish_event(redis_client, STREAM_DLQ, dlq_envelope)
+                redis_client.xack(stream, group, entry_id)
+                if hasattr(redis_client, "hdel"):
+                    redis_client.hdel(retry_hash, entry_id)
+                stats.dlq_routed += 1
+            else:
+                stats.retried += 1
+
+
+def consume_stream(
+    redis_client: Any,
+    stream: str,
+    group: str,
+    handler: Callable[[StreamEnvelope], Any],
+    *,
+    consumer_name: str = "worker-1",
+    count: int = 10,
+    block_ms: int = 1000,
+    min_idle_ms: int = 60_000,
+    max_iterations: int | None = None,
+) -> ConsumeStats:
+    """Generic Redis Stream consumer loop with XAUTOCLAIM, retry tracking, DLQ routing, and XACK."""
+    _ensure_consumer_group(redis_client, stream, group)
+    stats = ConsumeStats()
+    iteration = 0
+    while max_iterations is None or iteration < max_iterations:
+        iteration += 1
+        _poll_stream_once(
+            redis_client,
+            stream,
+            group,
+            handler,
+            consumer_name=consumer_name,
+            count=count,
+            block_ms=block_ms,
+            min_idle_ms=min_idle_ms,
+            stats=stats,
+        )
+    return stats
 
 
 def consume_summary_requests(
@@ -194,70 +327,125 @@ def consume_summary_requests(
     """Consume pulse:summary_requests via Consumer Group, XACK on success, DLQ after 3 failures."""
     from pulsehub_worker.ai.summarizer import summarize_cluster
 
+    def _handle(envelope: StreamEnvelope) -> None:
+        payload = envelope.payload_dict()
+        cluster_id = str(payload["cluster_id"])
+        outcome = summarize_cluster(stores, llm, cluster_id, trace_id=envelope.trace_id)
+        if outcome.status == "ready" and outcome.safety_status == "passed":
+            try:
+                from pulsehub_worker.pipeline.radar_matcher import match_event_against_radars
+
+                match_event_against_radars(stores, cluster_id, trace_id=envelope.trace_id)
+            except Exception as exc:
+                logger.warning("radar matching failed after stream summary for %s: %s", cluster_id, exc)
+
+    return consume_stream(
+        stores.redis,
+        STREAM_SUMMARY_REQUESTS,
+        CONSUMER_GROUP_SYNTHESIS,
+        _handle,
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+        max_iterations=max_iterations,
+    )
+
+
+def consume_radar_sync(
+    stores: Any,
+    embedder: Any = None,
+    *,
+    consumer_name: str = "worker-1",
+    count: int = 10,
+    block_ms: int = 1000,
+    min_idle_ms: int = 60_000,
+    max_iterations: int | None = None,
+) -> ConsumeStats:
+    """Consume pulse:radar_sync via Consumer Group, XACK on success, DLQ after 3 failures."""
+    from pulsehub_worker.pipeline.radar_matcher import sync_radar_rule
+
+    def _handle(envelope: StreamEnvelope) -> None:
+        sync_radar_rule(stores, envelope, embedder=embedder)
+
+    return consume_stream(
+        stores.redis,
+        STREAM_RADAR_SYNC,
+        CONSUMER_GROUP_RADARS,
+        _handle,
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+        max_iterations=max_iterations,
+    )
+
+
+def consume_worker_streams(
+    stores: Any,
+    llm: Any,
+    *,
+    embedder: Any = None,
+    consumer_name: str = "worker-1",
+    count: int = 10,
+    block_ms: int = 500,
+    min_idle_ms: int = 60_000,
+    max_iterations: int | None = None,
+) -> dict[str, ConsumeStats]:
+    """Single-process alternating poller for pulse:summary_requests and pulse:radar_sync."""
+    from pulsehub_worker.ai.summarizer import summarize_cluster
+    from pulsehub_worker.pipeline.radar_matcher import (
+        match_event_against_radars,
+        sync_radar_rule,
+    )
+
     redis_client = stores.redis
     _ensure_consumer_group(redis_client, STREAM_SUMMARY_REQUESTS, CONSUMER_GROUP_SYNTHESIS)
+    _ensure_consumer_group(redis_client, STREAM_RADAR_SYNC, CONSUMER_GROUP_RADARS)
 
-    stats = ConsumeStats()
+    def _handle_summary(envelope: StreamEnvelope) -> None:
+        cluster_id = str(envelope.payload_dict()["cluster_id"])
+        outcome = summarize_cluster(stores, llm, cluster_id, trace_id=envelope.trace_id)
+        if outcome.status == "ready" and outcome.safety_status == "passed":
+            try:
+                match_event_against_radars(
+                    stores,
+                    cluster_id,
+                    embedder=embedder,
+                    trace_id=envelope.trace_id,
+                )
+            except Exception as exc:
+                logger.warning("radar matching failed after stream summary for %s: %s", cluster_id, exc)
+
+    def _handle_radar(envelope: StreamEnvelope) -> None:
+        sync_radar_rule(stores, envelope, embedder=embedder)
+
+    summary_stats = ConsumeStats()
+    radar_stats = ConsumeStats()
     iteration = 0
     while max_iterations is None or iteration < max_iterations:
         iteration += 1
-        entries = _read_pending_and_new(
+        _poll_stream_once(
             redis_client,
-            group=CONSUMER_GROUP_SYNTHESIS,
+            STREAM_SUMMARY_REQUESTS,
+            CONSUMER_GROUP_SYNTHESIS,
+            _handle_summary,
             consumer_name=consumer_name,
             count=count,
             block_ms=block_ms,
             min_idle_ms=min_idle_ms,
+            stats=summary_stats,
         )
-        if not entries:
-            continue
+        _poll_stream_once(
+            redis_client,
+            STREAM_RADAR_SYNC,
+            CONSUMER_GROUP_RADARS,
+            _handle_radar,
+            consumer_name=consumer_name,
+            count=count,
+            block_ms=block_ms,
+            min_idle_ms=min_idle_ms,
+            stats=radar_stats,
+        )
 
-        for entry_id, raw_fields in entries:
-            stats.processed += 1
-            try:
-                envelope = StreamEnvelope.from_redis_fields(raw_fields)
-                payload = envelope.payload_dict()
-                cluster_id = str(payload["cluster_id"])
-                summarize_cluster(stores, llm, cluster_id, trace_id=envelope.trace_id)
-                redis_client.xack(
-                    STREAM_SUMMARY_REQUESTS,
-                    CONSUMER_GROUP_SYNTHESIS,
-                    entry_id,
-                )
-                if hasattr(redis_client, "hdel"):
-                    redis_client.hdel(f"pulse:retry:{STREAM_SUMMARY_REQUESTS}", entry_id)
-                stats.acked += 1
-            except Exception as exc:
-                attempts = _record_failure_attempts(redis_client, entry_id)
-                if attempts >= MAX_DELIVERY_ATTEMPTS:
-                    decoded_raw = {
-                        (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
-                            v.decode("utf-8") if isinstance(v, bytes) else str(v)
-                        )
-                        for k, v in raw_fields.items()
-                    }
-                    dlq_envelope = StreamEnvelope.create(
-                        event_type="dlq.dead_letter",
-                        payload={
-                            "origin_stream": STREAM_SUMMARY_REQUESTS,
-                            "origin_entry_id": entry_id,
-                            "error": f"{type(exc).__name__}: {exc}",
-                            "attempts": attempts,
-                            "raw_envelope": decoded_raw,
-                        },
-                        producer="worker-py",
-                        trace_id=decoded_raw.get("trace_id") or f"tr_{uuid.uuid4().hex[:12]}",
-                    )
-                    publish_event(redis_client, STREAM_DLQ, dlq_envelope)
-                    redis_client.xack(
-                        STREAM_SUMMARY_REQUESTS,
-                        CONSUMER_GROUP_SYNTHESIS,
-                        entry_id,
-                    )
-                    if hasattr(redis_client, "hdel"):
-                        redis_client.hdel(f"pulse:retry:{STREAM_SUMMARY_REQUESTS}", entry_id)
-                    stats.dlq_routed += 1
-                else:
-                    stats.retried += 1
-
-    return stats
+    return {"summary_requests": summary_stats, "radar_sync": radar_stats}

@@ -1,7 +1,7 @@
 package com.pulsehub.api.messaging;
 
 /**
- * Redis Streams topic and keyspace constants shared with apps/worker-py (v0.2).
+ * Redis Streams topic and keyspace constants shared with apps/worker-py (v0.3).
  */
 public final class StreamTopics {
 
@@ -13,7 +13,10 @@ public final class StreamTopics {
     public static final String OPS_COMMANDS = "pulse:ops_commands";
 
     public static final String CG_API_EVENTS = "cg-api-events";
+    public static final String CG_API_NOTIFICATIONS = "cg-api-notifications";
+    public static final String CG_WORKER_RADARS = "cg-worker-radars";
     public static final String CACHE_EVENTS_VER_PREFIX = "pulse:cache:events:ver:";
+    public static final long MAX_STREAM_LEN = 10_000L;
 
     private StreamTopics() {
     }

@@ -1,0 +1,20 @@
+package com.pulsehub.api.ratelimit;
+
+import java.time.Duration;
+
+/**
+ * Standard sliding-window policies for auth, radar sync, channel mutations, and anonymous exports.
+ */
+public final class RateLimitPolicies {
+
+    public static final RateLimitPolicy AUTH_REGISTER = new RateLimitPolicy("auth_register", 10, Duration.ofMinutes(10));
+    public static final RateLimitPolicy AUTH_LOGIN = new RateLimitPolicy("auth_login", 20, Duration.ofMinutes(5));
+    public static final RateLimitPolicy RADAR_CREATE = new RateLimitPolicy("radar_create", 20, Duration.ofMinutes(10));
+    public static final RateLimitPolicy CHANNEL_CREATE = new RateLimitPolicy("channel_create", 15, Duration.ofMinutes(10));
+    public static final RateLimitPolicy CHANNEL_TEST = new RateLimitPolicy("channel_test", 10, Duration.ofMinutes(5));
+    public static final RateLimitPolicy RSS_ROTATE = new RateLimitPolicy("rss_rotate", 10, Duration.ofMinutes(10));
+    public static final RateLimitPolicy ANONYMOUS_EXPORT = new RateLimitPolicy("export_anon", 30, Duration.ofMinutes(10));
+
+    private RateLimitPolicies() {
+    }
+}

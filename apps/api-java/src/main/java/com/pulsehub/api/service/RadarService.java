@@ -1,0 +1,198 @@
+package com.pulsehub.api.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.api.dto.RadarPatchRequest;
+import com.pulsehub.api.api.dto.RadarResponse;
+import com.pulsehub.api.api.dto.RadarUpsertRequest;
+import com.pulsehub.api.common.ErrorCode;
+import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.RadarRuleDocument;
+import com.pulsehub.api.messaging.RadarSyncPayload;
+import com.pulsehub.api.messaging.RadarSyncPublisher;
+import com.pulsehub.api.messaging.StreamEnvelope;
+import com.pulsehub.api.quota.QuotaService;
+import com.pulsehub.api.ratelimit.RateLimitPolicies;
+import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
+import com.pulsehub.api.repository.RadarRuleRepository;
+import com.pulsehub.api.security.AuthenticatedUser;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+
+/**
+ * Manages personal topic radar rules and synchronizes changes to {@code pulse:radar_sync}.
+ */
+@Service
+public class RadarService {
+
+    private static final double DEFAULT_MIN_SCORE = 0.62;
+
+    private final RadarRuleRepository radarRuleRepository;
+    private final QuotaService quotaService;
+    private final SlidingWindowRateLimiter rateLimiter;
+    private final RadarSyncPublisher radarSyncPublisher;
+    private final ObjectMapper objectMapper;
+
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper
+    ) {
+        this.radarRuleRepository = radarRuleRepository;
+        this.quotaService = quotaService;
+        this.rateLimiter = rateLimiter;
+        this.radarSyncPublisher = radarSyncPublisher;
+        this.objectMapper = objectMapper;
+    }
+
+    public List<RadarResponse> listRadars(String userId) {
+        return radarRuleRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .map(RadarService::toResponse)
+                .toList();
+    }
+
+    public RadarResponse createRadar(AuthenticatedUser user, RadarUpsertRequest request) {
+        rateLimiter.checkAllowed(RateLimitPolicies.RADAR_CREATE, user.userId());
+
+        long currentCount = radarRuleRepository.countByUserId(user.userId());
+        int radarLimit = quotaService.getRadarLimit(user.planTier());
+        if (currentCount >= radarLimit) {
+            throw new PulseHubException(
+                    ErrorCode.QUOTA_EXCEEDED,
+                    "radar limit reached (" + radarLimit + ")"
+            );
+        }
+
+        Instant now = Instant.now();
+        RadarRuleDocument doc = new RadarRuleDocument(
+                null,
+                "rad_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+                user.userId(),
+                user.userId(),
+                request.name().trim(),
+                sanitizeList(request.keywords()),
+                sanitizeList(request.entities()),
+                request.semanticQuery() != null ? request.semanticQuery().trim() : "",
+                sanitizeList(request.channelKeys()),
+                null,
+                request.minMatchScore() != null ? request.minMatchScore() : DEFAULT_MIN_SCORE,
+                request.enabled() == null || request.enabled(),
+                null,
+                now,
+                now,
+                "0.3"
+        );
+        RadarRuleDocument saved = radarRuleRepository.save(doc);
+        publishSyncEvent("radar.upserted", saved);
+        return toResponse(saved);
+    }
+
+    public RadarResponse updateRadar(String userId, String radarId, RadarPatchRequest request) {
+        RadarRuleDocument existing = radarRuleRepository.findByRadarIdAndUserId(radarId, userId)
+                .orElseThrow(() -> new PulseHubException(ErrorCode.NOT_FOUND, "radar not found"));
+
+        String name = (request.name() != null && !request.name().isBlank())
+                ? request.name().trim()
+                : existing.name();
+        String semanticQuery = request.semanticQuery() != null
+                ? request.semanticQuery().trim()
+                : (existing.semanticQuery() != null ? existing.semanticQuery() : "");
+        List<String> keywords = request.keywords() != null
+                ? sanitizeList(request.keywords())
+                : safeList(existing.keywords());
+        List<String> entities = request.entities() != null
+                ? sanitizeList(request.entities())
+                : safeList(existing.entities());
+        List<String> channelKeys = request.channelKeys() != null
+                ? sanitizeList(request.channelKeys())
+                : safeList(existing.channelKeys());
+        double minScore = request.minMatchScore() != null
+                ? request.minMatchScore()
+                : existing.minMatchScore();
+        boolean enabled = request.enabled() != null ? request.enabled() : existing.enabled();
+
+        RadarRuleDocument updated = new RadarRuleDocument(
+                existing.id(),
+                existing.radarId(),
+                existing.userId(),
+                existing.workspaceId(),
+                name,
+                keywords,
+                entities,
+                semanticQuery,
+                channelKeys,
+                existing.qdrantPointId(),
+                minScore,
+                enabled,
+                existing.lastMatchedAt(),
+                existing.createdAt(),
+                Instant.now(),
+                "0.3"
+        );
+        RadarRuleDocument saved = radarRuleRepository.save(updated);
+        publishSyncEvent("radar.upserted", saved);
+        return toResponse(saved);
+    }
+
+    public void deleteRadar(String userId, String radarId) {
+        RadarRuleDocument existing = radarRuleRepository.findByRadarIdAndUserId(radarId, userId)
+                .orElseThrow(() -> new PulseHubException(ErrorCode.NOT_FOUND, "radar not found"));
+        radarRuleRepository.delete(existing);
+        publishSyncEvent("radar.deleted", existing);
+    }
+
+    private void publishSyncEvent(String eventType, RadarRuleDocument radar) {
+        RadarSyncPayload payload = new RadarSyncPayload(
+                radar.radarId(),
+                radar.userId(),
+                radar.name(),
+                radar.semanticQuery() != null ? radar.semanticQuery() : "",
+                safeList(radar.keywords()),
+                safeList(radar.entities()),
+                safeList(radar.channelKeys()),
+                radar.minMatchScore(),
+                "radar.deleted".equals(eventType) ? false : radar.enabled()
+        );
+        try {
+            String payloadJson = objectMapper.writeValueAsString(payload);
+            radarSyncPublisher.publishRadarSync(StreamEnvelope.radarSync(eventType, null, payloadJson));
+        } catch (JsonProcessingException ex) {
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize radar sync payload");
+        }
+    }
+
+    private static List<String> sanitizeList(List<String> items) {
+        if (items == null) {
+            return List.of();
+        }
+        return items.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+    }
+
+    private static List<String> safeList(List<String> items) {
+        return items == null ? List.of() : items;
+    }
+
+    private static RadarResponse toResponse(RadarRuleDocument doc) {
+        return new RadarResponse(
+                doc.radarId(),
+                doc.name(),
+                doc.semanticQuery() != null ? doc.semanticQuery() : "",
+                safeList(doc.keywords()),
+                safeList(doc.entities()),
+                safeList(doc.channelKeys()),
+                doc.minMatchScore(),
+                doc.enabled(),
+                doc.lastMatchedAt(),
+                doc.createdAt(),
+                doc.updatedAt()
+        );
+    }
+}

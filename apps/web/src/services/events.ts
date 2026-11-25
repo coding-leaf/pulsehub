@@ -1,4 +1,4 @@
-import { ApiError, requestApi } from '@/services/api';
+import { ApiError, getAccessToken, requestApi } from '@/services/api';
 import type {
   ChannelItem,
   EventDetail,
@@ -40,8 +40,13 @@ export async function requestEventSummary(clusterId: string): Promise<SummaryReq
 }
 
 export async function downloadEventMarkdown(eventId: string, filename?: string): Promise<void> {
+  const headers: Record<string, string> = { Accept: 'text/markdown' };
+  const token = getAccessToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   const response = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/export.md`, {
-    headers: { Accept: 'text/markdown' },
+    headers,
   });
   if (!response.ok) {
     throw new ApiError(`导出失败 (HTTP ${response.status})`, response.status);

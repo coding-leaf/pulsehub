@@ -12,4 +12,6 @@ public interface EventClusterRepository extends MongoRepository<EventClusterDocu
     Optional<EventClusterDocument> findByClusterId(String clusterId);
 
     Optional<EventClusterDocument> findByClusterIdAndSafetyStatus(String clusterId, String safetyStatus);
+
+    long countBySafetyStatus(String safetyStatus);
 }

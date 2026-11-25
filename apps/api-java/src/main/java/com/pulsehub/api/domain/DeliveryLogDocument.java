@@ -1,0 +1,36 @@
+package com.pulsehub.api.domain;
+
+import java.time.Instant;
+import java.util.List;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
+import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.Field;
+
+/**
+ * Idempotent multi-channel delivery log and in-app inbox item aligned with contracts/mongodb-schema.md (v0.3).
+ */
+@Document(collection = "delivery_logs")
+public record DeliveryLogDocument(
+        @Id String id,
+        @Field("delivery_id") String deliveryId,
+        @Indexed(unique = true) @Field("idempotency_key") String idempotencyKey,
+        @Field("user_id") String userId,
+        @Field("radar_id") String radarId,
+        @Field("radar_name") String radarName,
+        @Field("event_id") String eventId,
+        @Field("event_title") String eventTitle,
+        @Field("event_summary_lead") String eventSummaryLead,
+        @Field("channel_key") String channelKey,
+        @Field("channel_type") String channelType,
+        @Field("match_score") double matchScore,
+        @Field("matched_terms") List<String> matchedTerms,
+        @Field("status") String status,
+        @Field("read_at") Instant readAt,
+        @Field("attempt_count") int attemptCount,
+        @Field("error_message") String errorMessage,
+        @Field("sent_at") Instant sentAt,
+        @Field("created_at") Instant createdAt,
+        @Field("schema_version") String schemaVersion
+) {
+}

@@ -6,27 +6,21 @@ import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
 
 /**
  * Config-guarded Redis Stream consumer poller for {@code pulse:summary_completed}.
- * Disabled in offline tests and only active when {@code pulsehub.streams.enabled=true}
- * and a {@link RedisConnectionFactory} bean exists.
+ * Active whenever {@code pulsehub.streams.enabled=true}.
  */
-@Configuration
-@EnableScheduling
-@ConditionalOnBean(RedisConnectionFactory.class)
+@Component
 @ConditionalOnProperty(prefix = "pulsehub.streams", name = "enabled", havingValue = "true")
 public class SummaryCompletedStreamPoller {
 

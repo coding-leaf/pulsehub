@@ -11,6 +11,86 @@ public record PulseHubProperties(
         String version,
         String env,
         String nosqlMode,
-        List<String> corsAllowedOrigins
+        String publicBaseUrl,
+        String webBaseUrl,
+        List<String> corsAllowedOrigins,
+        SecurityProperties security,
+        QuotasProperties quotas,
+        WebhookProperties webhook,
+        SmtpProperties smtp
 ) {
+
+    public PulseHubProperties {
+        publicBaseUrl = (publicBaseUrl == null || publicBaseUrl.isBlank())
+                ? "http://127.0.0.1:8080"
+                : publicBaseUrl.replaceAll("/+$", "");
+        webBaseUrl = (webBaseUrl == null || webBaseUrl.isBlank())
+                ? "http://127.0.0.1:5173"
+                : webBaseUrl.replaceAll("/+$", "");
+        security = security != null ? security : new SecurityProperties(null, 86400L, null, null, null);
+        quotas = quotas != null ? quotas : new QuotasProperties(null, null);
+        webhook = webhook != null ? webhook : new WebhookProperties(false);
+        smtp = smtp != null ? smtp : new SmtpProperties("", 465, "", "", "noreply@pulsehub.local");
+    }
+
+    public record SecurityProperties(
+            String jwtSecret,
+            long jwtTtlSeconds,
+            String encryptionSecret,
+            String bootstrapAdminEmail,
+            String bootstrapAdminPassword
+    ) {
+        public SecurityProperties {
+            jwtSecret = (jwtSecret == null || jwtSecret.isBlank())
+                    ? "dev-placeholder-change-before-deploy-32bytes-min"
+                    : jwtSecret;
+            jwtTtlSeconds = jwtTtlSeconds > 0 ? jwtTtlSeconds : 86400L;
+        }
+    }
+
+    public record QuotasProperties(
+            TierQuota betaFree,
+            TierQuota pro
+    ) {
+        public QuotasProperties {
+            betaFree = betaFree != null ? betaFree : new TierQuota(10, 100, 50, 30, 500);
+            pro = pro != null ? pro : new TierQuota(100, 5000, 1000, 500, 10000);
+        }
+
+        public TierQuota forPlan(String planTier) {
+            return "pro".equalsIgnoreCase(planTier) ? pro : betaFree;
+        }
+    }
+
+    public record TierQuota(
+            int radarLimit,
+            int radarMatches,
+            int webhookPushes,
+            int exports,
+            int apiRequests
+    ) {
+        public TierQuota {
+            radarLimit = radarLimit > 0 ? radarLimit : 10;
+            radarMatches = radarMatches > 0 ? radarMatches : 100;
+            webhookPushes = webhookPushes > 0 ? webhookPushes : 50;
+            exports = exports > 0 ? exports : 30;
+            apiRequests = apiRequests > 0 ? apiRequests : 500;
+        }
+    }
+
+    public record WebhookProperties(boolean allowCustomHosts) {
+    }
+
+    public record SmtpProperties(
+            String host,
+            int port,
+            String user,
+            String pass,
+            String from
+    ) {
+        public SmtpProperties {
+            port = port > 0 ? port : 465;
+            from = (from == null || from.isBlank()) ? "noreply@pulsehub.local" : from;
+        }
+    }
 }

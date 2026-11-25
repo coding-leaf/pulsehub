@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.messaging.RadarMatchPayload;
+import com.pulsehub.api.messaging.RadarSyncPayload;
 import com.pulsehub.api.messaging.StreamEnvelope;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -59,6 +61,39 @@ class ContractFixtureTest {
             assertThat(reserialized.has("occurred_at")).isTrue();
             assertThat(reserialized.has("trace_id")).isTrue();
         }
+    }
+
+    @Test
+    void slice2RadarStreamFixturesRoundtripSnakeCaseCleanly() throws IOException {
+        JsonNode syncNode = objectMapper.readTree(Files.readString(resolveFixture("stream_radar_sync.json")));
+        assertThat(syncNode.get("schema_version").asText()).isEqualTo("0.3");
+        assertThat(syncNode.get("event_type").asText()).isEqualTo("radar.upserted");
+        RadarSyncPayload syncPayload = objectMapper.treeToValue(syncNode.get("payload"), RadarSyncPayload.class);
+        assertThat(syncPayload.radarId()).isEqualTo("rad_01j9xradar01");
+        assertThat(syncPayload.userId()).isEqualTo("usr_01j9xuser01");
+        assertThat(syncPayload.keywords()).contains("核电", "C919");
+        assertThat(syncPayload.minMatchScore()).isEqualTo(0.62);
+        assertThat(syncPayload.enabled()).isTrue();
+
+        JsonNode syncReserialized = objectMapper.readTree(objectMapper.writeValueAsString(syncPayload));
+        assertThat(syncReserialized.has("radar_id")).isTrue();
+        assertThat(syncReserialized.has("semantic_query")).isTrue();
+        assertThat(syncReserialized.has("channel_keys")).isTrue();
+        assertThat(syncReserialized.has("min_match_score")).isTrue();
+
+        JsonNode matchNode = objectMapper.readTree(Files.readString(resolveFixture("stream_radar_match.json")));
+        assertThat(matchNode.get("schema_version").asText()).isEqualTo("0.3");
+        assertThat(matchNode.get("event_type").asText()).isEqualTo("radar.matched");
+        RadarMatchPayload matchPayload = objectMapper.treeToValue(matchNode.get("payload"), RadarMatchPayload.class);
+        assertThat(matchPayload.radarId()).isEqualTo("rad_01j9xradar01");
+        assertThat(matchPayload.eventId()).isEqualTo("evt_01j9xcluster01");
+        assertThat(matchPayload.matchedTerms()).containsExactly("核电", "中广核");
+        assertThat(matchPayload.idempotencyKey()).isEqualTo("rm:usr_01j9xuser01:rad_01j9xradar01:evt_01j9xcluster01");
+
+        JsonNode matchReserialized = objectMapper.readTree(objectMapper.writeValueAsString(matchPayload));
+        assertThat(matchReserialized.has("match_score")).isTrue();
+        assertThat(matchReserialized.has("matched_terms")).isTrue();
+        assertThat(matchReserialized.has("idempotency_key")).isTrue();
     }
 
     private static Path resolveFixture(String filename) {

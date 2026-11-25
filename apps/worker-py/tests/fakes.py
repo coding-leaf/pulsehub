@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import math
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -292,8 +294,56 @@ class FakeRedis:
         return acked
 
 
+@dataclass
+class FakeScoredPoint:
+    id: int
+    score: float
+    payload: dict[str, Any]
+
+
+@dataclass
+class FakeQueryResponse:
+    points: list[FakeScoredPoint]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    na = math.sqrt(sum(float(x) * float(x) for x in a))
+    nb = math.sqrt(sum(float(y) * float(y) for y in b))
+    if na <= 1e-12 or nb <= 1e-12:
+        return 0.0
+    return dot / (na * nb)
+
+
+def _eval_qdrant_condition(payload: dict[str, Any], cond: Any) -> bool:
+    if getattr(cond, "is_empty", None) is not None:
+        val = payload.get(cond.is_empty.key)
+        return val is None or val == [] or val == ""
+    if getattr(cond, "key", None) is not None and getattr(cond, "match", None) is not None:
+        actual = payload.get(cond.key)
+        expected = cond.match.value
+        if isinstance(actual, list):
+            return expected in actual
+        return actual == expected
+    return True
+
+
+def _eval_qdrant_filter(payload: dict[str, Any], q_filter: Any) -> bool:
+    if q_filter is None:
+        return True
+    must = getattr(q_filter, "must", None) or []
+    should = getattr(q_filter, "should", None) or []
+    if must and not all(_eval_qdrant_condition(payload, c) for c in must):
+        return False
+    if should and not any(_eval_qdrant_condition(payload, c) for c in should):
+        return False
+    return True
+
+
 class FakeQdrant:
-    """In-memory Qdrant fake tracking collections, payload indexes, points, and payload updates."""
+    """In-memory Qdrant fake tracking collections, payload indexes, points, delete, and query_points."""
 
     def __init__(self) -> None:
         self.collections: dict[str, Any] = {}
@@ -325,6 +375,12 @@ class FakeQdrant:
                 pid, vec, payload = pt.id, pt.vector, pt.payload
             bucket[int(pid)] = {"id": int(pid), "vector": list(vec), "payload": dict(payload)}
 
+    def delete(self, collection_name: str, points_selector: Any) -> None:
+        bucket = self.points.setdefault(collection_name, {})
+        ids = getattr(points_selector, "points", points_selector) or []
+        for pid in ids:
+            bucket.pop(int(pid), None)
+
     def set_payload(
         self,
         collection_name: str,
@@ -335,6 +391,31 @@ class FakeQdrant:
         for pid in points:
             entry = bucket.setdefault(int(pid), {"id": int(pid), "vector": [], "payload": {}})
             entry["payload"].update(payload)
+
+    def query_points(
+        self,
+        collection_name: str,
+        query: list[float],
+        query_filter: Any = None,
+        limit: int = 10,
+        with_payload: bool = True,
+    ) -> FakeQueryResponse:
+        bucket = self.points.get(collection_name, {})
+        scored: list[FakeScoredPoint] = []
+        for pid, entry in bucket.items():
+            payload = dict(entry.get("payload") or {})
+            if not _eval_qdrant_filter(payload, query_filter):
+                continue
+            score = _cosine(list(query), list(entry.get("vector") or []))
+            scored.append(
+                FakeScoredPoint(
+                    id=int(pid),
+                    score=score,
+                    payload=payload if with_payload else {},
+                )
+            )
+        scored.sort(key=lambda p: p.score, reverse=True)
+        return FakeQueryResponse(points=scored[:limit])
 
 
 def make_fake_stores() -> Any:

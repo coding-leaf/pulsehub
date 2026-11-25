@@ -79,15 +79,22 @@ class DeepSeekLlmClient:
         temperature: float = 0.0,
     ) -> str | dict[str, Any]:
         client = self._get_client()
-        response = client.chat.completions.create(
-            model=model,
-            temperature=temperature,
-            response_format={"type": "json_object"},
-            messages=[
+        is_stage2 = model == self.settings.stage2_model and "Stage-2" in system_prompt
+        max_tokens = (
+            self.settings.stage2_max_tokens if is_stage2 else self.settings.stage1_max_tokens
+        )
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-        )
+        }
+        if "reasoner" not in model.lower():
+            kwargs["temperature"] = temperature
+            kwargs["response_format"] = {"type": "json_object"}
+        response = client.chat.completions.create(**kwargs)
         return response.choices[0].message.content or "{}"
 
 

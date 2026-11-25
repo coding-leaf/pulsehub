@@ -20,28 +20,29 @@ from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.pipeline.cleaner import normalize_utc_timestamp
 
 LOCK_TTL_MS = 120_000
-MAX_ARTICLES_FOR_SUMMARY = 6
-MAX_SENTENCES_PER_ARTICLE = 12
+MAX_ARTICLES_FOR_SUMMARY = 8
+MAX_SENTENCES_PER_ARTICLE = 24
 ALLOWED_NODE_TYPES = {"首发", "权威发布", "跟进", "补充细节"}
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?\.])\s+|\n+")
 
-_STAGE2_SYSTEM_PROMPT = """你是 PulseHub Stage-2 客观多源综述与全文安全复核引擎。
+_STAGE2_SYSTEM_PROMPT = """你是 PulseHub Stage-2 深度客观报道整理与全文安全复核引擎。
 你必须严格遵守：
 1. 先执行全文合规复核：严禁辟谣/真伪裁定，严禁任何证券投顾、个股推荐、买卖评级或目标价预测。若存在合规风险，将 safety_status 设为 "blocked"。
-2. 仅输出严格 JSON 对象：
+2. 信息必须充实、具体、有深度，充分提炼素材中的背景起因、核心事实、量化参数、各方表态与实际影响，严禁敷衍一两句草草带过。
+3. 仅输出严格 JSON 对象：
 {
   "safety_status": "passed|blocked",
   "safety_reason": "",
   "contains_investment_advice": false,
   "contains_stock_recommendation": false,
-  "title": "客观中性事件标题",
-  "summary_lead": "1-2句客观多源导语",
-  "key_metrics": [{"label": "...", "value": "...", "context": "...", "cite_id": "A1-S1"}],
-  "source_mosaic": [{"source_id": "...", "source_name": "...", "angle": "...", "cite_id": "A1-S1"}],
-  "timeline": [{"ts": "2026-11-25T08:00:00Z", "node_type": "首发|权威发布|跟进|补充细节", "fact": "...", "cite_id": "A1-S1"}]
+  "title": "清晰、客观、信息完整的事件标题",
+  "summary_lead": "4-6句充实的深度核心摘要（约220-380字），完整交代事件背景、核心事实、关键进展、重要数据与行业/现实意义",
+  "key_metrics": [{"label": "指标名", "value": "精准数值/时间/核心结论", "context": "补充背景说明", "cite_id": "A1-S1"}],
+  "source_mosaic": [{"source_id": "...", "source_name": "...", "angle": "1-2句具体说明该媒体补充的独特信息、细节或侧重角度", "cite_id": "A1-S1"}],
+  "timeline": [{"ts": "2026-11-25T08:00:00Z", "node_type": "首发|权威发布|跟进|补充细节", "fact": "具体进展事实描述", "cite_id": "A1-S1"}]
 }
-3. 所有 cite_id 必须严格来自输入提供的 [A{i}-S{j}] 编号，禁止编造不存在的编号。"""
+4. 尽量提取 3-6 项高价值 key_metrics、覆盖所有输入媒体的 source_mosaic 以及 2-6 个按时间排序的 timeline 节点；所有 cite_id 必须严格来自输入提供的 [A{i}-S{j}] 编号，禁止编造不存在的编号。"""
 
 
 class SummaryOutcome(BaseModel):

@@ -1,0 +1,49 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+
+# Logs
+*.log
+logs/
+
+# Java / Maven (apps/api-java)
+apps/api-java/target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Python (apps/worker-py)
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+apps/worker-py/dist/
+apps/worker-py/build/
+
+# Node / Vite / pnpm (apps/web)
+node_modules/
+apps/web/dist/
+apps/web/.vite/
+apps/web/*.tsbuildinfo
+*.local
+
+# Local Data & Backups
+data/
+tmp/

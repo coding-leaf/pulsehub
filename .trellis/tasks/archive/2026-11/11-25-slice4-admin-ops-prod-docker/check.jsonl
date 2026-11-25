@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify backend KISS, RBAC, desensitized safety stats, DLQ replay whitelist, and Spring/MongoDB rules"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify Vue 3 type safety and clean admin component architecture"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Verify light-first palette, zero dark-void/glow, and admin visibility rules"}
+{"file": "contracts/redis-streams.md", "reason": "Verify pulse:ops_commands envelope and consumer group alignment"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "Verify /api/v1/admin/** endpoints and DTO alignment"}

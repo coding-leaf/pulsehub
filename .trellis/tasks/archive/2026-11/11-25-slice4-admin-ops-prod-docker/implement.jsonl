@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend specification index"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Mandatory KISS, Deep Modules, Fail-Closed, no @ConditionalOnBean, no primitive-record partial projection, SSRF, and testing rules"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend specification index"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend Vue 3 / TS / Pinia quality guidelines"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Mandatory light-first clean design system, 64px icon rail, and natural Chinese copy rules"}
+{"file": "contracts/mongodb-schema.md", "reason": "MongoDB schema reference for sources, pipeline_runs, event_clusters, and ai_budget_daily"}
+{"file": "contracts/redis-streams.md", "reason": "Redis Streams reference for pulse:ops_commands and pulse:dlq"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "OpenAPI v1.0 reference for all /api/v1/admin/** endpoints"}

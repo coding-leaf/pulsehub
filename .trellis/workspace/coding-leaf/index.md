@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 4
+- **Total Sessions**: 5
 - **Last Active**: 2026-11-25
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~103 | Active |
+| `journal-1.md` | ~127 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 5 | 2026-11-25 | Slice 3: 27 Whitelisted Sources, Cover Images, Zero-LLM Trends & AI Budget Breaker | `eecbf21`, `2dfaab3`, `c7cad98` | `main` |
 | 4 | 2026-11-25 | Slice 2: Auth RBAC, Quotas, Personal Topic Radars & Multi-Channel Delivery | `d94b079`, `0c437b1`, `a5debe1` | `main` |
 | 3 | 2026-11-25 | UI Design System Redesign & Stage-2 Depth Polish | `2e76051`, `95227ad`, `f97ab5b` | `main` |
 | 2 | 2026-11-25 | Slice 1: Core Pulse End-to-End MVP | `a7e535e`, `b60109e`, `2b32cbd`, `4a0489c` | `main` |

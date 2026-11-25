@@ -101,3 +101,27 @@ Upgraded contracts to v0.3, delivered JWT/PBKDF2/AES-GCM auth & RBAC, atomic Mon
 ### Status
 
 [OK] **Completed**
+
+
+## Session 5: Slice 3: 27 Whitelisted Sources, Cover Images, Zero-LLM Trends & AI Budget Breaker
+<!-- trellis-session: v=2 fp=6cfa0380bb7e8f86 -->
+
+**Date**: 2026-11-25
+**Task**: Slice 3: 27 Whitelisted Sources, Cover Images, Zero-LLM Trends & AI Budget Breaker
+**Branch**: `main`
+
+### Summary
+
+Upgraded contracts to v0.4, expanded to 27 whitelisted domestic/overseas sources with per-source circuit breaker, added SSRF-safe cover_image_url extraction and zero-broken-image Plaza/Detail cards, enabled heat_timeseries 7d trends and burst hot keywords with async ECharts, enforced Fail-Closed ai_budget_daily circuit breaker, and fixed MongoDB partial projection search 500 + 960px layout overflow.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `eecbf21` | feat(contracts): upgrade to v0.4 for Slice 3 covers, trends, and AI budget |
+| `2dfaab3` | feat(slice3): expand 27 sources, zero-broken-image cards, ECharts trends, and AI budget breaker |
+| `c7cad98` | docs(spec): capture MongoDB partial projection rule for primitive Java records |
+
+### Status
+
+[OK] **Completed**

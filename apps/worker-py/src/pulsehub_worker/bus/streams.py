@@ -22,6 +22,7 @@ STREAM_DLQ = "pulse:dlq"
 
 CONSUMER_GROUP_SYNTHESIS = "cg-worker-synthesis"
 CONSUMER_GROUP_RADARS = "cg-worker-radars"
+CONSUMER_GROUP_OPS = "cg-worker-ops"
 MAX_STREAM_LEN = 10_000
 MAX_DELIVERY_ATTEMPTS = 3
 
@@ -381,18 +382,57 @@ def consume_radar_sync(
     )
 
 
+def consume_ops_commands(
+    stores: Any,
+    settings: Any = None,
+    *,
+    ops_handler: Callable[[StreamEnvelope], Any] | None = None,
+    consumer_name: str = "worker-1",
+    count: int = 10,
+    block_ms: int = 1000,
+    min_idle_ms: int = 60_000,
+    max_iterations: int | None = None,
+) -> ConsumeStats:
+    """Consume pulse:ops_commands via Consumer Group, XACK on success, DLQ after 3 failures."""
+    if ops_handler is None:
+        from pulsehub_worker.config import WorkerSettings
+        from pulsehub_worker.pipeline.ops_handler import handle_ops_command
+
+        eff_settings = settings or getattr(stores, "settings", None) or WorkerSettings()
+
+        def _default_ops_handler(envelope: StreamEnvelope) -> Any:
+            return handle_ops_command(stores, eff_settings, envelope)
+
+        handler: Callable[[StreamEnvelope], Any] = _default_ops_handler
+    else:
+        handler = ops_handler
+
+    return consume_stream(
+        stores.redis,
+        STREAM_OPS_COMMANDS,
+        CONSUMER_GROUP_OPS,
+        handler,
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+        max_iterations=max_iterations,
+    )
+
+
 def consume_worker_streams(
     stores: Any,
     llm: Any,
     *,
     embedder: Any = None,
+    ops_handler: Callable[[StreamEnvelope], Any] | None = None,
     consumer_name: str = "worker-1",
     count: int = 10,
     block_ms: int = 500,
     min_idle_ms: int = 60_000,
     max_iterations: int | None = None,
 ) -> dict[str, ConsumeStats]:
-    """Single-process alternating poller for pulse:summary_requests and pulse:radar_sync."""
+    """Single-process alternating poller for summary_requests, radar_sync, and optional ops_commands."""
     from pulsehub_worker.ai.summarizer import summarize_cluster
     from pulsehub_worker.pipeline.radar_matcher import (
         match_event_against_radars,
@@ -402,6 +442,8 @@ def consume_worker_streams(
     redis_client = stores.redis
     _ensure_consumer_group(redis_client, STREAM_SUMMARY_REQUESTS, CONSUMER_GROUP_SYNTHESIS)
     _ensure_consumer_group(redis_client, STREAM_RADAR_SYNC, CONSUMER_GROUP_RADARS)
+    if ops_handler is not None:
+        _ensure_consumer_group(redis_client, STREAM_OPS_COMMANDS, CONSUMER_GROUP_OPS)
 
     def _handle_summary(envelope: StreamEnvelope) -> None:
         cluster_id = str(envelope.payload_dict()["cluster_id"])
@@ -422,6 +464,7 @@ def consume_worker_streams(
 
     summary_stats = ConsumeStats()
     radar_stats = ConsumeStats()
+    ops_stats = ConsumeStats()
     iteration = 0
     while max_iterations is None or iteration < max_iterations:
         iteration += 1
@@ -447,5 +490,20 @@ def consume_worker_streams(
             min_idle_ms=min_idle_ms,
             stats=radar_stats,
         )
+        if ops_handler is not None:
+            _poll_stream_once(
+                redis_client,
+                STREAM_OPS_COMMANDS,
+                CONSUMER_GROUP_OPS,
+                ops_handler,
+                consumer_name=consumer_name,
+                count=count,
+                block_ms=block_ms,
+                min_idle_ms=min_idle_ms,
+                stats=ops_stats,
+            )
 
-    return {"summary_requests": summary_stats, "radar_sync": radar_stats}
+    results = {"summary_requests": summary_stats, "radar_sync": radar_stats}
+    if ops_handler is not None:
+        results["ops_commands"] = ops_stats
+    return results

@@ -1,6 +1,7 @@
 """Redis Streams event bus adapters aligned with contracts/redis-streams.md (v0.3)."""
 
 from pulsehub_worker.bus.streams import (
+    CONSUMER_GROUP_OPS,
     CONSUMER_GROUP_RADARS,
     CONSUMER_GROUP_SYNTHESIS,
     MAX_DELIVERY_ATTEMPTS,
@@ -13,6 +14,7 @@ from pulsehub_worker.bus.streams import (
     STREAM_SUMMARY_REQUESTS,
     ConsumeStats,
     StreamEnvelope,
+    consume_ops_commands,
     consume_radar_sync,
     consume_stream,
     consume_summary_requests,
@@ -21,6 +23,7 @@ from pulsehub_worker.bus.streams import (
 )
 
 __all__ = [
+    "CONSUMER_GROUP_OPS",
     "CONSUMER_GROUP_RADARS",
     "CONSUMER_GROUP_SYNTHESIS",
     "ConsumeStats",
@@ -33,6 +36,7 @@ __all__ = [
     "STREAM_SUMMARY_COMPLETED",
     "STREAM_SUMMARY_REQUESTS",
     "StreamEnvelope",
+    "consume_ops_commands",
     "consume_radar_sync",
     "consume_stream",
     "consume_summary_requests",

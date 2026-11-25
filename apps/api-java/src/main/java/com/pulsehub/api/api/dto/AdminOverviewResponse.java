@@ -15,7 +15,9 @@ public record AdminOverviewResponse(
         @JsonProperty("ai_budget_limit_usd") double aiBudgetLimitUsd,
         @JsonProperty("ai_circuit_open") boolean aiCircuitOpen,
         @JsonProperty("sources_enabled_total") long sourcesEnabledTotal,
-        @JsonProperty("sources_open_circuit_total") long sourcesOpenCircuitTotal
+        @JsonProperty("sources_open_circuit_total") long sourcesOpenCircuitTotal,
+        @JsonProperty("dlq_count") long dlqCount,
+        @JsonProperty("recent_runs_failed_24h") long recentRunsFailed24h
 ) {
 
     public AdminOverviewResponse(
@@ -34,6 +36,36 @@ public record AdminOverviewResponse(
                 0.0,
                 5.0,
                 false,
+                0L,
+                0L,
+                0L,
+                0L
+        );
+    }
+
+    public AdminOverviewResponse(
+            long usersTotal,
+            long activeRadarsTotal,
+            long deliveries24h,
+            long passedEventsTotal,
+            long blockedClustersTotal,
+            double aiBudgetUsedUsd,
+            double aiBudgetLimitUsd,
+            boolean aiCircuitOpen,
+            long sourcesEnabledTotal,
+            long sourcesOpenCircuitTotal
+    ) {
+        this(
+                usersTotal,
+                activeRadarsTotal,
+                deliveries24h,
+                passedEventsTotal,
+                blockedClustersTotal,
+                aiBudgetUsedUsd,
+                aiBudgetLimitUsd,
+                aiCircuitOpen,
+                sourcesEnabledTotal,
+                sourcesOpenCircuitTotal,
                 0L,
                 0L
         );

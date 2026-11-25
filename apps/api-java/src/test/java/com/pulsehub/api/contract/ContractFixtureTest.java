@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.messaging.OpsCommandPayload;
 import com.pulsehub.api.messaging.RadarMatchPayload;
 import com.pulsehub.api.messaging.RadarSyncPayload;
 import com.pulsehub.api.messaging.StreamEnvelope;
@@ -97,6 +98,27 @@ class ContractFixtureTest {
         assertThat(matchReserialized.has("match_score")).isTrue();
         assertThat(matchReserialized.has("matched_terms")).isTrue();
         assertThat(matchReserialized.has("idempotency_key")).isTrue();
+    }
+
+    @Test
+    void slice4OpsCommandFixtureRoundtripsSnakeCaseCleanly() throws IOException {
+        JsonNode opsNode = objectMapper.readTree(Files.readString(resolveFixture("stream_ops_command.json")));
+        assertThat(opsNode.get("schema_version").asText()).isEqualTo("1.0");
+        assertThat(opsNode.get("event_type").asText()).isEqualTo("crawl.trigger");
+        assertThat(opsNode.get("producer").asText()).isEqualTo("api-java");
+        assertThat(opsNode.get("trace_id").asText()).isEqualTo("tr_ops_cmd_001");
+
+        OpsCommandPayload payload = objectMapper.treeToValue(opsNode.get("payload"), OpsCommandPayload.class);
+        assertThat(payload.commandId()).isEqualTo("cmd_01j9xops001");
+        assertThat(payload.sourceId()).isEqualTo("ithome");
+        assertThat(payload.days()).isEqualTo(7);
+        assertThat(payload.operatorId()).isEqualTo("usr_admin_01");
+
+        JsonNode reserialized = objectMapper.readTree(objectMapper.writeValueAsString(payload));
+        assertThat(reserialized.get("command_id").asText()).isEqualTo("cmd_01j9xops001");
+        assertThat(reserialized.get("source_id").asText()).isEqualTo("ithome");
+        assertThat(reserialized.get("days").asInt()).isEqualTo(7);
+        assertThat(reserialized.get("operator_id").asText()).isEqualTo("usr_admin_01");
     }
 
     private static Path resolveFixture(String filename) {

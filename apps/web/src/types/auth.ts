@@ -64,4 +64,6 @@ export interface AdminOverviewPayload {
   ai_circuit_open?: boolean;
   sources_enabled_total?: number;
   sources_open_circuit_total?: number;
+  dlq_count?: number;
+  recent_runs_failed_24h?: number;
 }

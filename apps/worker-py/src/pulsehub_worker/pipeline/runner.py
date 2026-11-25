@@ -69,6 +69,8 @@ def run_once(
     settings: WorkerSettings,
     *,
     trigger: str = "cli",
+    trace_id: str | None = None,
+    only_source_id: str | None = None,
     fetcher: Callable[..., FetchResult] = fetch_source,
     embedder: Embedder | None = None,
     llm: LlmClient | None = None,
@@ -76,13 +78,19 @@ def run_once(
     """Execute one ingestion -> clustering -> Stage-1 -> Top-N Stage-2 pipeline cycle."""
     started_at = datetime.now(timezone.utc)
     run_id = f"run_{uuid.uuid4().hex[:12]}"
-    trace_id = f"tr_{uuid.uuid4().hex[:12]}"
+    eff_trace_id = (trace_id or "").strip() or f"tr_{uuid.uuid4().hex[:12]}"
+    target_source_id = (only_source_id or "").strip() or None
 
-    sources_docs = list(stores.sources.find({"enabled": True}))
+    source_query: dict[str, Any] = {"enabled": True}
+    if target_source_id is not None:
+        source_query["source_id"] = target_source_id
+    sources_docs = list(stores.sources.find(source_query))
     source_stats: list[SourceRunStat] = []
     total_fetched = 0
     total_new = 0
     errors: list[str] = []
+    if target_source_id is not None and not sources_docs:
+        errors.append(f"{target_source_id}: source_not_found_or_disabled")
 
     for src_doc in sources_docs:
         cfg = SourceConfig.model_validate(src_doc)
@@ -199,7 +207,7 @@ def run_once(
                     stores,
                     llm,
                     cluster["cluster_id"],
-                    trace_id=trace_id,
+                    trace_id=eff_trace_id,
                 )
                 if outcome.status == "ready":
                     stage2_ready += 1
@@ -209,7 +217,7 @@ def run_once(
                                 stores,
                                 cluster["cluster_id"],
                                 embedder=embedder,
-                                trace_id=trace_id,
+                                trace_id=eff_trace_id,
                             )
                         except Exception as exc:
                             logger.warning(
@@ -219,7 +227,9 @@ def run_once(
                             )
 
     ok_sources = sum(1 for s in source_stats if s.status == "succeeded")
-    if not source_stats or ok_sources == len(source_stats):
+    if target_source_id is not None and not source_stats:
+        run_status = "failed"
+    elif not source_stats or ok_sources == len(source_stats):
         run_status = "succeeded"
     elif ok_sources > 0:
         run_status = "partial"
@@ -235,7 +245,7 @@ def run_once(
     report = PipelineRunReport(
         run_id=run_id,
         trigger=trigger,
-        trace_id=trace_id,
+        trace_id=eff_trace_id,
         started_at=started_at,
         finished_at=finished_at,
         status=run_status,
@@ -254,3 +264,6 @@ def run_once(
         upsert=True,
     )
     return report
+
+
+run_pipeline_once = run_once

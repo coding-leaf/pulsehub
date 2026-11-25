@@ -1,17 +1,28 @@
 package com.pulsehub.api.api;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.pulsehub.api.api.dto.AdminAiBudgetPayload;
+import com.pulsehub.api.api.dto.AdminDlqItem;
+import com.pulsehub.api.api.dto.AdminDlqListPayload;
+import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
+import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminOverviewResponse;
+import com.pulsehub.api.api.dto.AdminPipelineRunItem;
+import com.pulsehub.api.api.dto.AdminSafetyStatsPayload;
+import com.pulsehub.api.api.dto.AdminSourceItem;
+import com.pulsehub.api.api.dto.AdminSourceRunStat;
 import com.pulsehub.api.api.dto.AuthMeResponse;
 import com.pulsehub.api.api.dto.AuthTokenResponse;
 import com.pulsehub.api.api.dto.CitationDto;
@@ -31,6 +42,7 @@ import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.security.AuthInterceptor;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
+import com.pulsehub.api.service.AdminOpsService;
 import com.pulsehub.api.service.AdminOverviewService;
 import com.pulsehub.api.service.AuthService;
 import com.pulsehub.api.service.EventQueryService;
@@ -67,6 +79,9 @@ class AuthAndAdminControllerTest {
 
     @MockitoBean
     private AdminOverviewService adminOverviewService;
+
+    @MockitoBean
+    private AdminOpsService adminOpsService;
 
     @MockitoBean
     private EventQueryService eventQueryService;
@@ -131,7 +146,7 @@ class AuthAndAdminControllerTest {
                 new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
         );
         when(adminOverviewService.getOverview()).thenReturn(
-                new AdminOverviewResponse(12, 8, 45, 20, 3, 1.25, 5.0, false, 26, 1)
+                new AdminOverviewResponse(12, 8, 45, 20, 3, 1.25, 5.0, false, 26, 1, 2, 1)
         );
         mockMvc.perform(get("/api/v1/admin/overview")
                         .header("Authorization", "Bearer " + adminToken))
@@ -143,7 +158,167 @@ class AuthAndAdminControllerTest {
                 .andExpect(jsonPath("$.data.ai_budget_limit_usd").value(5.0))
                 .andExpect(jsonPath("$.data.ai_circuit_open").value(false))
                 .andExpect(jsonPath("$.data.sources_enabled_total").value(26))
-                .andExpect(jsonPath("$.data.sources_open_circuit_total").value(1));
+                .andExpect(jsonPath("$.data.sources_open_circuit_total").value(1))
+                .andExpect(jsonPath("$.data.dlq_count").value(2))
+                .andExpect(jsonPath("$.data.recent_runs_failed_24h").value(1));
+    }
+
+    @Test
+    void allSlice4AdminEndpointsEnforce401And403Rbac() throws Exception {
+        String userToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free")
+        );
+
+        var requests = List.of(
+                get("/api/v1/admin/overview"),
+                get("/api/v1/admin/sources"),
+                patch("/api/v1/admin/sources/ithome")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"),
+                post("/api/v1/admin/sources/ithome/reset-circuit"),
+                get("/api/v1/admin/pipeline-runs"),
+                post("/api/v1/admin/ops/crawl")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"source_id\":\"ithome\"}"),
+                get("/api/v1/admin/safety-stats"),
+                get("/api/v1/admin/dlq"),
+                post("/api/v1/admin/dlq/1732548000-0/replay"),
+                post("/api/v1/admin/ai-budget/reset-circuit")
+        );
+
+        for (var builder : requests) {
+            mockMvc.perform(builder)
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(40101));
+        }
+
+        var userRequests = List.of(
+                get("/api/v1/admin/overview").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/sources").header("Authorization", "Bearer " + userToken),
+                patch("/api/v1/admin/sources/ithome")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"),
+                post("/api/v1/admin/sources/ithome/reset-circuit").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/pipeline-runs").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/ops/crawl")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"source_id\":\"ithome\"}"),
+                get("/api/v1/admin/safety-stats").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/dlq").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/dlq/1732548000-0/replay").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/ai-budget/reset-circuit").header("Authorization", "Bearer " + userToken)
+        );
+
+        for (var builder : userRequests) {
+            mockMvc.perform(builder)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value(40301));
+        }
+    }
+
+    @Test
+    void adminOpsEndpointsReturnExpectedSnakeCasePayloadsForAdmin() throws Exception {
+        String adminToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
+        );
+
+        AdminSourceItem sourceItem = new AdminSourceItem(
+                "ithome", "IT之家", "domestic", "rss", "ai_tech",
+                false, 30, true, "closed", 0, null, Instant.parse("2026-11-25T15:00:00Z"), null
+        );
+        when(adminOpsService.listSources()).thenReturn(List.of(sourceItem));
+        when(adminOpsService.updateSourceEnabled("ithome", false)).thenReturn(
+                new AdminSourceItem(
+                        "ithome", "IT之家", "domestic", "rss", "ai_tech",
+                        false, 30, false, "closed", 0, null, null, null
+                )
+        );
+        when(adminOpsService.resetSourceCircuit("ithome", "usr_admin")).thenReturn(
+                new AdminOpsCommandPayload("cmd_reset_1", "source.reset_circuit", "ithome", true)
+        );
+        when(adminOpsService.listPipelineRuns(20)).thenReturn(List.of(
+                new AdminPipelineRunItem(
+                        "run_1", "manual", "tr_1", Instant.parse("2026-11-25T14:00:00Z"),
+                        Instant.parse("2026-11-25T14:01:00Z"), "succeeded", 30, 10, 4, 3, 1, 2, null,
+                        List.of(new AdminSourceRunStat("ithome", 10, 4, "ok", null, 250))
+                )
+        ));
+        when(adminOpsService.triggerCrawl("ithome", "usr_admin")).thenReturn(
+                new AdminOpsCommandPayload("cmd_crawl_1", "crawl.trigger", "ithome", true)
+        );
+        when(adminOpsService.getSafetyStats(7)).thenReturn(
+                new AdminSafetyStatsPayload(
+                        7, 25, 3, 1,
+                        List.of(new AdminSafetyStatsPayload.ReasonCount("investment_advice", 3)),
+                        List.of(new AdminSafetyStatsPayload.DailyBucket("2026-11-25", 25, 3))
+                )
+        );
+        when(adminOpsService.listDlq(30)).thenReturn(
+                new AdminDlqListPayload(1L, List.of(
+                        new AdminDlqItem("1732548000-0", "pulse:ops_commands", "1732547999-0", "boom", 3,
+                                "2026-11-25T14:30:00Z", "tr_dlq")
+                ))
+        );
+        when(adminOpsService.replayDlqEntry("1732548000-0")).thenReturn(
+                new AdminDlqReplayPayload("1732548000-0", "pulse:ops_commands", "1732548100-0", true)
+        );
+        when(adminOpsService.resetAiBudgetCircuit()).thenReturn(
+                new AdminAiBudgetPayload("2026-11-25", false, 3.5, 5.0)
+        );
+
+        mockMvc.perform(get("/api/v1/admin/sources").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].source_id").value("ithome"));
+
+        mockMvc.perform(patch("/api/v1/admin/sources/ithome")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(false));
+
+        mockMvc.perform(post("/api/v1/admin/sources/ithome/reset-circuit")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.event_type").value("source.reset_circuit"))
+                .andExpect(jsonPath("$.data.accepted").value(true));
+
+        mockMvc.perform(get("/api/v1/admin/pipeline-runs").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].run_id").value("run_1"))
+                .andExpect(jsonPath("$.data[0].sources_stats[0].source_id").value("ithome"));
+
+        mockMvc.perform(post("/api/v1/admin/ops/crawl")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"source_id\":\"ithome\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.command_id").value("cmd_crawl_1"))
+                .andExpect(jsonPath("$.data.event_type").value("crawl.trigger"));
+
+        mockMvc.perform(get("/api/v1/admin/safety-stats").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_passed").value(25))
+                .andExpect(jsonPath("$.data.total_blocked").value(3))
+                .andExpect(content().string(not(containsString("representative_title"))));
+
+        mockMvc.perform(get("/api/v1/admin/dlq").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total_count").value(1))
+                .andExpect(jsonPath("$.data.items[0].entry_id").value("1732548000-0"));
+
+        mockMvc.perform(post("/api/v1/admin/dlq/1732548000-0/replay")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.replayed").value(true))
+                .andExpect(jsonPath("$.data.replayed_entry_id").value("1732548100-0"));
+
+        mockMvc.perform(post("/api/v1/admin/ai-budget/reset-circuit")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.circuit_open").value(false));
     }
 
     @Test

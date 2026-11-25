@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.pulsehub.api.api.dto.AdminOverviewResponse;
+import com.pulsehub.api.messaging.StreamTopics;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventClusterRepository;
 import com.pulsehub.api.repository.EventRepository;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.redis.core.StreamOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 class AdminOverviewServiceTest {
 
@@ -26,9 +29,12 @@ class AdminOverviewServiceTest {
     private EventRepository eventRepository;
     private EventClusterRepository eventClusterRepository;
     private MongoTemplate mongoTemplate;
+    private StringRedisTemplate redisTemplate;
+    private StreamOperations<String, Object, Object> streamOps;
     private AdminOverviewService service;
 
     @BeforeEach
+    @SuppressWarnings("unchecked")
     void setUp() {
         userRepository = mock(UserRepository.class);
         radarRuleRepository = mock(RadarRuleRepository.class);
@@ -36,13 +42,17 @@ class AdminOverviewServiceTest {
         eventRepository = mock(EventRepository.class);
         eventClusterRepository = mock(EventClusterRepository.class);
         mongoTemplate = mock(MongoTemplate.class);
+        redisTemplate = mock(StringRedisTemplate.class);
+        streamOps = mock(StreamOperations.class);
+        when(redisTemplate.opsForStream()).thenReturn(streamOps);
         service = new AdminOverviewService(
                 userRepository,
                 radarRuleRepository,
                 deliveryLogRepository,
                 eventRepository,
                 eventClusterRepository,
-                mongoTemplate
+                mongoTemplate,
+                redisTemplate
         );
 
         when(userRepository.count()).thenReturn(10L);
@@ -53,7 +63,7 @@ class AdminOverviewServiceTest {
     }
 
     @Test
-    void returnsAiBudgetAndSourceCountsWhenPresent() {
+    void returnsAiBudgetSourceDlqAndFailedRunCountsWhenPresent() {
         Document budgetDoc = new Document("day", "2026-11-25")
                 .append("total_cost_usd", 2.34)
                 .append("budget_limit_usd", 10.0)
@@ -63,6 +73,9 @@ class AdminOverviewServiceTest {
         when(mongoTemplate.count(any(Query.class), eq("sources")))
                 .thenReturn(26L)
                 .thenReturn(3L);
+        when(mongoTemplate.count(any(Query.class), eq("pipeline_runs")))
+                .thenReturn(2L);
+        when(streamOps.size(StreamTopics.DLQ)).thenReturn(4L);
 
         AdminOverviewResponse overview = service.getOverview();
 
@@ -73,13 +86,17 @@ class AdminOverviewServiceTest {
         assertThat(overview.aiCircuitOpen()).isTrue();
         assertThat(overview.sourcesEnabledTotal()).isEqualTo(26L);
         assertThat(overview.sourcesOpenCircuitTotal()).isEqualTo(3L);
+        assertThat(overview.dlqCount()).isEqualTo(4L);
+        assertThat(overview.recentRunsFailed24h()).isEqualTo(2L);
     }
 
     @Test
-    void safelyDefaultsBudgetAndSourceCountsWhenCollectionsEmpty() {
+    void safelyDefaultsBudgetSourceDlqAndFailedRunCountsWhenEmptyOrRedisUnavailable() {
         when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_daily")))
                 .thenReturn(null);
         when(mongoTemplate.count(any(Query.class), eq("sources"))).thenReturn(0L);
+        when(mongoTemplate.count(any(Query.class), eq("pipeline_runs"))).thenReturn(0L);
+        when(streamOps.size(StreamTopics.DLQ)).thenThrow(new RuntimeException("redis down"));
 
         AdminOverviewResponse overview = service.getOverview();
 
@@ -88,5 +105,7 @@ class AdminOverviewServiceTest {
         assertThat(overview.aiCircuitOpen()).isFalse();
         assertThat(overview.sourcesEnabledTotal()).isEqualTo(0L);
         assertThat(overview.sourcesOpenCircuitTotal()).isEqualTo(0L);
+        assertThat(overview.dlqCount()).isEqualTo(0L);
+        assertThat(overview.recentRunsFailed24h()).isEqualTo(0L);
     }
 }

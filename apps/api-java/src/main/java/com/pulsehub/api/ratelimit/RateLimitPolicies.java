@@ -14,6 +14,7 @@ public final class RateLimitPolicies {
     public static final RateLimitPolicy CHANNEL_TEST = new RateLimitPolicy("channel_test", 10, Duration.ofMinutes(5));
     public static final RateLimitPolicy RSS_ROTATE = new RateLimitPolicy("rss_rotate", 10, Duration.ofMinutes(10));
     public static final RateLimitPolicy ANONYMOUS_EXPORT = new RateLimitPolicy("export_anon", 30, Duration.ofMinutes(10));
+    public static final RateLimitPolicy ADMIN_CRAWL = new RateLimitPolicy("admin_crawl", 2, Duration.ofSeconds(30));
 
     private RateLimitPolicies() {
     }

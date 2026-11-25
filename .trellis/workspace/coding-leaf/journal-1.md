@@ -149,3 +149,27 @@ Froze contracts v1.0, delivered full RBAC /admin 4-tab observability console (27
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: Slice 5: Radar Workspace, Qstheory Source & In-Corpus AI Q&A
+<!-- trellis-session: v=2 fp=7304ab8bd8b45bf5 -->
+
+**Date**: 2026-11-26
+**Task**: Slice 5: Radar Workspace, Qstheory Source & In-Corpus AI Q&A
+**Branch**: `main`
+
+### Summary
+
+Upgraded contracts to v1.1; implemented one-click event tracking, /radars/:id workspace with AI stage digests & unread delta, qstheory.cn direct HTML adapter (28 sources), and pulse:ai_requests dedicated daemon thread for strictly passed-corpus cited AI Q&A. Passed all 7 offline gates (82 Java + 51 Python tests, 624 web modules) and live E2E checks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5bd08c6` | feat(contracts): upgrade to v1.1 for Slice 5 radar workspace, qstheory, and AI Q&A |
+| `5f624c3` | feat(slice5): add radar workspace, qstheory HTML adapter, and in-corpus cited AI Q&A |
+| `c534d4a` | docs(spec): capture Slice 5 AI RPC thread, double passed gate, and cache-first quota rules |
+
+### Status
+
+[OK] **Completed**

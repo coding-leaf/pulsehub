@@ -1,1 +1,1 @@
-"""Two-stage AI safety/channel gate and multi-source synthesis package (M4)."""
+"""Stage-1 safety/channel gating and Stage-2 cited summarization."""

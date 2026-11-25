@@ -1,0 +1,156 @@
+package com.pulsehub.api.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.api.dto.EventPageResponse;
+import com.pulsehub.api.api.dto.EventQuery;
+import com.pulsehub.api.common.ErrorCode;
+import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.EventClusterDocument;
+import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.repository.EventClusterRepository;
+import com.pulsehub.api.repository.EventRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+
+class EventQueryServiceTest {
+
+    private MongoTemplate mongoTemplate;
+    private EventClusterRepository eventClusterRepository;
+    private EventRepository eventRepository;
+    private EventQueryService service;
+
+    @BeforeEach
+    void setUp() {
+        mongoTemplate = mock(MongoTemplate.class);
+        eventClusterRepository = mock(EventClusterRepository.class);
+        eventRepository = mock(EventRepository.class);
+        service = new EventQueryService(mongoTemplate, eventClusterRepository, eventRepository);
+    }
+
+    @Test
+    void listEventsAlwaysEnforcesPassedSafetyStatusAndBatchFetchesEvents() {
+        EventClusterDocument readyCluster = cluster("evt_1", "passed", "ready", "簇代表标题1");
+        EventClusterDocument pendingCluster = cluster("evt_2", "passed", "pending", "簇代表标题2");
+
+        when(mongoTemplate.find(any(Query.class), eq(EventDocument.class))).thenReturn(List.of());
+        when(mongoTemplate.count(any(Query.class), eq(EventClusterDocument.class))).thenReturn(2L);
+        when(mongoTemplate.find(any(Query.class), eq(EventClusterDocument.class)))
+                .thenReturn(List.of(readyCluster, pendingCluster));
+
+        EventDocument readyEvent = new EventDocument(
+                "mongo_1", "evt_1", "evt_1", "ai_tech",
+                "结构化综述标题1", "客观导语1",
+                List.of(), List.of(), List.of(), List.of(),
+                List.of("IT之家", "量子位"), 4, 2,
+                "passed", true, 92.0,
+                Instant.parse("2026-11-25T08:00:00Z"),
+                Instant.parse("2026-11-25T10:00:00Z"),
+                "0.2"
+        );
+        when(eventRepository.findByClusterIdInAndSafetyStatus(List.of("evt_1", "evt_2"), "passed"))
+                .thenReturn(List.of(readyEvent));
+
+        EventPageResponse page = service.listEvents(new EventQuery("ai_tech", "C++ [AI]?", "heat", 1, 20));
+
+        assertThat(page.total()).isEqualTo(2L);
+        assertThat(page.items()).hasSize(2);
+        assertThat(page.items().get(0).title()).isEqualTo("结构化综述标题1");
+        assertThat(page.items().get(0).summaryLead()).isEqualTo("客观导语1");
+        assertThat(page.items().get(1).title()).isEqualTo("簇代表标题2");
+        assertThat(page.items().get(1).summaryLead()).isNull();
+        assertThat(page.items().get(1).summaryStatus()).isEqualTo("pending");
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).count(queryCaptor.capture(), eq(EventClusterDocument.class));
+        String queryJson = queryCaptor.getValue().getQueryObject().toJson();
+        assertThat(queryJson).contains("\"safety_status\": \"passed\"");
+        assertThat(queryJson).contains("\"channel_key\": \"ai_tech\"");
+
+        // Single $in batch lookup, zero N+1
+        verify(eventRepository, times(1))
+                .findByClusterIdInAndSafetyStatus(List.of("evt_1", "evt_2"), "passed");
+    }
+
+    @Test
+    void getEventDetailRejectsBlockedOrPendingClusterWithoutLeakingTitle() {
+        EventClusterDocument blocked = cluster("evt_blocked", "blocked", "blocked", "机密拦截标题不应泄露");
+        when(eventClusterRepository.findByClusterId("evt_blocked")).thenReturn(Optional.of(blocked));
+
+        assertThatThrownBy(() -> service.getEventDetail("evt_blocked"))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> {
+                    PulseHubException pEx = (PulseHubException) ex;
+                    assertThat(pEx.getErrorCode()).isEqualTo(ErrorCode.EVENT_NOT_FOUND);
+                    assertThat(pEx.getMessage()).doesNotContain("机密拦截标题不应泄露");
+                });
+
+        verifyNoInteractions(eventRepository);
+
+        EventClusterDocument pending = cluster("evt_pending_gate", "pending", "pending", "未审核标题");
+        when(eventClusterRepository.findByClusterId("evt_pending_gate")).thenReturn(Optional.of(pending));
+
+        assertThatThrownBy(() -> service.getEventDetail("evt_pending_gate"))
+                .isInstanceOf(PulseHubException.class)
+                .extracting(ex -> ((PulseHubException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.EVENT_NOT_FOUND);
+    }
+
+    @Test
+    void getEventDetailFallsBackToPassedClusterWhenSummaryPending() {
+        EventClusterDocument passedPending = cluster("evt_3", "passed", "pending", "待综述事件标题");
+        when(eventClusterRepository.findByClusterId("evt_3")).thenReturn(Optional.of(passedPending));
+        when(eventRepository.findByEventIdAndSafetyStatus("evt_3", "passed")).thenReturn(Optional.empty());
+
+        EventDetailResponse detail = service.getEventDetail("evt_3");
+
+        assertThat(detail.eventId()).isEqualTo("evt_3");
+        assertThat(detail.title()).isEqualTo("待综述事件标题");
+        assertThat(detail.summaryStatus()).isEqualTo("pending");
+        assertThat(detail.citations()).isEmpty();
+    }
+
+    private static EventClusterDocument cluster(
+            String clusterId,
+            String safetyStatus,
+            String summaryStatus,
+            String title
+    ) {
+        Instant now = Instant.parse("2026-11-25T10:00:00Z");
+        return new EventClusterDocument(
+                "id_" + clusterId,
+                clusterId,
+                "ai_tech",
+                title,
+                2,
+                2,
+                List.of("ithome", "qbitai"),
+                List.of("IT之家", "量子位"),
+                List.of("art_1", "art_2"),
+                List.of(),
+                80.0,
+                safetyStatus,
+                "",
+                summaryStatus,
+                now,
+                now,
+                now,
+                "0.2"
+        );
+    }
+}

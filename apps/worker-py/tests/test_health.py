@@ -55,3 +55,27 @@ def test_stream_topic_constants_match_contract() -> None:
     assert STREAM_SUMMARY_COMPLETED == "pulse:summary_completed"
     assert STREAM_RADAR_MATCHES == "pulse:radar_matches"
     assert STREAM_DLQ == "pulse:dlq"
+
+
+def test_submodules_import_without_circular_dependency() -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = {**os.environ, "PYTHONPATH": src_dir}
+    for target in (
+        "pulsehub_worker.ai.safety",
+        "pulsehub_worker.ai.summarizer",
+        "pulsehub_worker.pipeline.runner",
+        "pulsehub_worker.bus.streams",
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-c", f"import {target}"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Failed importing {target}: {proc.stderr}"

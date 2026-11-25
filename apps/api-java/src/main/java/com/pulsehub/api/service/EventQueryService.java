@@ -1,0 +1,279 @@
+package com.pulsehub.api.service;
+
+import com.pulsehub.api.api.dto.CitationDto;
+import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.api.dto.EventListItemResponse;
+import com.pulsehub.api.api.dto.EventPageResponse;
+import com.pulsehub.api.api.dto.EventQuery;
+import com.pulsehub.api.api.dto.KeyMetricDto;
+import com.pulsehub.api.api.dto.SourceMosaicDto;
+import com.pulsehub.api.api.dto.TimelineNodeDto;
+import com.pulsehub.api.common.ErrorCode;
+import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.EventClusterDocument;
+import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.SafetyStatus;
+import com.pulsehub.api.domain.SummaryStatus;
+import com.pulsehub.api.repository.EventClusterRepository;
+import com.pulsehub.api.repository.EventRepository;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.stereotype.Service;
+
+/**
+ * Public read query service for plaza listing and event pulse detail.
+ * Enforces the Fail-Closed {@code safety_status == "passed"} invariant on every query.
+ */
+@Service
+public class EventQueryService {
+
+    private final MongoTemplate mongoTemplate;
+    private final EventClusterRepository eventClusterRepository;
+    private final EventRepository eventRepository;
+
+    public EventQueryService(
+            MongoTemplate mongoTemplate,
+            EventClusterRepository eventClusterRepository,
+            EventRepository eventRepository
+    ) {
+        this.mongoTemplate = mongoTemplate;
+        this.eventClusterRepository = eventClusterRepository;
+        this.eventRepository = eventRepository;
+    }
+
+    public EventPageResponse listEvents(EventQuery query) {
+        Criteria combinedCriteria = buildListCriteria(query);
+        long total = mongoTemplate.count(Query.query(combinedCriteria), EventClusterDocument.class);
+        if (total == 0L) {
+            return new EventPageResponse(query.page(), query.pageSize(), 0L, List.of());
+        }
+
+        Sort sort = "latest".equals(query.sort())
+                ? Sort.by(Sort.Order.desc("last_active_at"), Sort.Order.desc("updated_at"))
+                : Sort.by(Sort.Order.desc("heat_score"), Sort.Order.desc("last_active_at"));
+
+        long offset = (long) (query.page() - 1) * query.pageSize();
+        Query pageQuery = Query.query(combinedCriteria)
+                .with(sort)
+                .skip(offset)
+                .limit(query.pageSize());
+
+        List<EventClusterDocument> clusters = mongoTemplate.find(pageQuery, EventClusterDocument.class);
+        if (clusters.isEmpty()) {
+            return new EventPageResponse(query.page(), query.pageSize(), total, List.of());
+        }
+
+        List<String> clusterIds = clusters.stream()
+                .map(EventClusterDocument::clusterId)
+                .toList();
+
+        Map<String, EventDocument> eventsByClusterId = eventRepository
+                .findByClusterIdInAndSafetyStatus(clusterIds, SafetyStatus.PASSED.getValue())
+                .stream()
+                .collect(Collectors.toMap(EventDocument::clusterId, Function.identity(), (a, b) -> a));
+
+        List<EventListItemResponse> items = clusters.stream()
+                .filter(cluster -> SafetyStatus.isPassed(cluster.safetyStatus()))
+                .map(cluster -> toListItem(cluster, eventsByClusterId.get(cluster.clusterId())))
+                .toList();
+
+        return new EventPageResponse(query.page(), query.pageSize(), total, items);
+    }
+
+    public EventDetailResponse getEventDetail(String eventId) {
+        Optional<EventClusterDocument> clusterOpt = eventClusterRepository.findByClusterId(eventId);
+        if (clusterOpt.isPresent() && !SafetyStatus.isPassed(clusterOpt.get().safetyStatus())) {
+            throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
+        }
+
+        Optional<EventDocument> eventOpt = eventRepository.findByEventIdAndSafetyStatus(
+                eventId,
+                SafetyStatus.PASSED.getValue()
+        );
+        if (eventOpt.isPresent()) {
+            EventDocument event = eventOpt.get();
+            if (!SafetyStatus.isPassed(event.safetyStatus())) {
+                throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
+            }
+            String summaryStatus = clusterOpt
+                    .map(c -> SummaryStatus.normalize(c.summaryStatus()))
+                    .orElse(SummaryStatus.READY.getValue());
+            return toDetailFromEvent(event, summaryStatus);
+        }
+
+        if (clusterOpt.isPresent()) {
+            return toDetailFromCluster(clusterOpt.get());
+        }
+
+        throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
+    }
+
+    private Criteria buildListCriteria(EventQuery query) {
+        List<Criteria> criteria = new ArrayList<>();
+        // HARD INVARIANT: never expose pending or blocked clusters on public endpoints.
+        criteria.add(Criteria.where("safety_status").is(SafetyStatus.PASSED.getValue()));
+
+        if (query.channelKey() != null) {
+            criteria.add(Criteria.where("channel_key").is(query.channelKey()));
+        }
+
+        if (query.q() != null) {
+            Pattern escapedPattern = Pattern.compile(Pattern.quote(query.q()), Pattern.CASE_INSENSITIVE);
+            Set<String> matchedEventClusterIds = findMatchingEventClusterIds(escapedPattern);
+            if (matchedEventClusterIds.isEmpty()) {
+                criteria.add(Criteria.where("representative_title").regex(escapedPattern));
+            } else {
+                criteria.add(new Criteria().orOperator(
+                        Criteria.where("representative_title").regex(escapedPattern),
+                        Criteria.where("cluster_id").in(matchedEventClusterIds)
+                ));
+            }
+        }
+
+        return criteria.size() == 1
+                ? criteria.get(0)
+                : new Criteria().andOperator(criteria.toArray(Criteria[]::new));
+    }
+
+    private Set<String> findMatchingEventClusterIds(Pattern escapedPattern) {
+        Query eventSearch = Query.query(new Criteria().andOperator(
+                Criteria.where("safety_status").is(SafetyStatus.PASSED.getValue()),
+                new Criteria().orOperator(
+                        Criteria.where("title").regex(escapedPattern),
+                        Criteria.where("summary_lead").regex(escapedPattern)
+                )
+        ));
+        eventSearch.fields().include("cluster_id");
+        return mongoTemplate.find(eventSearch, EventDocument.class).stream()
+                .map(EventDocument::clusterId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+    }
+
+    private static EventListItemResponse toListItem(EventClusterDocument cluster, EventDocument event) {
+        String title = (event != null && hasText(event.title())) ? event.title() : cluster.representativeTitle();
+        String summaryLead = (event != null) ? event.summaryLead() : null;
+        String summaryStatus = SummaryStatus.normalize(cluster.summaryStatus());
+        List<String> sourceNames = (event != null && event.sourceNames() != null && !event.sourceNames().isEmpty())
+                ? event.sourceNames()
+                : safeList(cluster.sourceNames());
+        int articleCount = (event != null && event.articleCount() > 0) ? event.articleCount() : cluster.articleCount();
+        int distinctSources = (event != null && event.distinctSources() > 0)
+                ? event.distinctSources()
+                : cluster.distinctSources();
+        double heatScore = (event != null && event.heatScore() > 0) ? event.heatScore() : cluster.heatScore();
+        Instant publishedAt = (event != null && event.publishedAt() != null) ? event.publishedAt() : cluster.firstSeenAt();
+        Instant updatedAt = firstNonNull(
+                event != null ? event.updatedAt() : null,
+                cluster.updatedAt(),
+                cluster.lastActiveAt()
+        );
+
+        return new EventListItemResponse(
+                cluster.clusterId(),
+                cluster.clusterId(),
+                cluster.channelKey(),
+                title,
+                summaryLead,
+                summaryStatus,
+                articleCount,
+                distinctSources,
+                sourceNames,
+                heatScore,
+                publishedAt,
+                updatedAt
+        );
+    }
+
+    private static EventDetailResponse toDetailFromEvent(EventDocument event, String summaryStatus) {
+        List<KeyMetricDto> metrics = safeList(event.keyMetrics()).stream()
+                .map(m -> new KeyMetricDto(m.label(), m.value(), m.context(), m.citeId()))
+                .toList();
+        List<SourceMosaicDto> mosaic = safeList(event.sourceMosaic()).stream()
+                .map(s -> new SourceMosaicDto(s.sourceId(), s.sourceName(), s.angle(), s.citeId()))
+                .toList();
+        List<TimelineNodeDto> timeline = safeList(event.timeline()).stream()
+                .map(t -> new TimelineNodeDto(t.ts(), t.nodeType(), t.fact(), t.citeId()))
+                .toList();
+        List<CitationDto> citations = safeList(event.citations()).stream()
+                .map(c -> new CitationDto(
+                        c.citeId(),
+                        c.articleId(),
+                        c.url(),
+                        c.sourceName(),
+                        c.title(),
+                        c.verbatimQuote()
+                ))
+                .toList();
+
+        return new EventDetailResponse(
+                event.eventId(),
+                event.clusterId(),
+                event.channelKey(),
+                event.title(),
+                event.summaryLead(),
+                summaryStatus,
+                event.articleCount(),
+                event.distinctSources(),
+                safeList(event.sourceNames()),
+                event.heatScore(),
+                metrics,
+                mosaic,
+                timeline,
+                citations,
+                event.publishedAt(),
+                event.updatedAt()
+        );
+    }
+
+    private static EventDetailResponse toDetailFromCluster(EventClusterDocument cluster) {
+        Instant updatedAt = firstNonNull(cluster.updatedAt(), cluster.lastActiveAt(), cluster.firstSeenAt());
+        return new EventDetailResponse(
+                cluster.clusterId(),
+                cluster.clusterId(),
+                cluster.channelKey(),
+                cluster.representativeTitle(),
+                null,
+                SummaryStatus.normalize(cluster.summaryStatus()),
+                cluster.articleCount(),
+                cluster.distinctSources(),
+                safeList(cluster.sourceNames()),
+                cluster.heatScore(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                cluster.firstSeenAt(),
+                updatedAt
+        );
+    }
+
+    private static <T> List<T> safeList(List<T> items) {
+        return items == null ? List.of() : items;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static Instant firstNonNull(Instant a, Instant b, Instant c) {
+        if (a != null) {
+            return a;
+        }
+        if (b != null) {
+            return b;
+        }
+        return c != null ? c : Instant.now();
+    }
+}

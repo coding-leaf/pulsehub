@@ -13,6 +13,7 @@ public enum ErrorCode {
     QUOTA_EXCEEDED(40302, HttpStatus.FORBIDDEN, "quota exceeded"),
     SAFETY_BLOCKED(40303, HttpStatus.FORBIDDEN, "blocked by safety policy"),
     NOT_FOUND(40401, HttpStatus.NOT_FOUND, "resource not found"),
+    EVENT_NOT_FOUND(40401, HttpStatus.NOT_FOUND, "event not found or unavailable"),
     RATE_LIMITED(42901, HttpStatus.TOO_MANY_REQUESTS, "rate limit exceeded"),
     INTERNAL_ERROR(50001, HttpStatus.INTERNAL_SERVER_ERROR, "internal server error"),
     DEPENDENCY_UNAVAILABLE(50301, HttpStatus.SERVICE_UNAVAILABLE, "dependency unavailable");

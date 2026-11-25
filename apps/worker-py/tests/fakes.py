@@ -1,0 +1,350 @@
+"""In-memory test doubles for MongoDB, Redis, Qdrant, Embedder, and LLM."""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timezone
+from typing import Any
+
+
+def _match_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
+    for key, expected in query.items():
+        if key == "$or":
+            if not any(_match_filter(doc, sub) for sub in expected):
+                return False
+            continue
+        actual = doc.get(key)
+        if isinstance(expected, dict):
+            for op, val in expected.items():
+                if op == "$ne" and actual == val:
+                    return False
+                if op == "$in" and actual not in val:
+                    return False
+                if op == "$gte":
+                    if actual is None:
+                        return False
+                    a_cmp = (
+                        actual.replace(tzinfo=timezone.utc)
+                        if isinstance(actual, datetime) and actual.tzinfo is None
+                        else actual
+                    )
+                    v_cmp = (
+                        val.replace(tzinfo=timezone.utc)
+                        if isinstance(val, datetime) and val.tzinfo is None
+                        else val
+                    )
+                    if a_cmp < v_cmp:
+                        return False
+        elif actual != expected:
+            return False
+    return True
+
+
+class FakeUpdateResult:
+    def __init__(self, upserted_id: Any = None, modified_count: int = 0) -> None:
+        self.upserted_id = upserted_id
+        self.modified_count = modified_count
+
+
+class FakeCollection:
+    """Minimal in-memory MongoDB collection supporting Slice 1 worker operations."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.docs: list[dict[str, Any]] = []
+        self.indexes: list[dict[str, Any]] = []
+        self.raise_on_update: Exception | None = None
+
+    def create_index(self, keys: list[tuple[str, int]], **kwargs: Any) -> str:
+        name = kwargs.get("name") or "_".join(f"{k}_{d}" for k, d in keys)
+        for existing in self.indexes:
+            if existing["name"] == name:
+                return name
+        self.indexes.append({"name": name, "keys": list(keys), **kwargs})
+        return name
+
+    def find(self, query: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        q = query or {}
+        return [copy.deepcopy(d) for d in self.docs if _match_filter(d, q)]
+
+    def find_one(self, query: dict[str, Any]) -> dict[str, Any] | None:
+        for d in self.docs:
+            if _match_filter(d, query):
+                return copy.deepcopy(d)
+        return None
+
+    def update_one(
+        self,
+        query: dict[str, Any],
+        update: dict[str, Any],
+        upsert: bool = False,
+    ) -> FakeUpdateResult:
+        if self.raise_on_update is not None:
+            raise self.raise_on_update
+
+        for idx, d in enumerate(self.docs):
+            if _match_filter(d, query):
+                if "$set" in update:
+                    for k, v in update["$set"].items():
+                        d[k] = copy.deepcopy(v)
+                if "$inc" in update:
+                    for k, v in update["$inc"].items():
+                        d[k] = (d.get(k) or 0) + v
+                self.docs[idx] = d
+                return FakeUpdateResult(upserted_id=None, modified_count=1)
+
+        if not upsert:
+            return FakeUpdateResult(upserted_id=None, modified_count=0)
+
+        new_doc: dict[str, Any] = {}
+        for k, v in query.items():
+            if not k.startswith("$") and not isinstance(v, dict):
+                new_doc[k] = copy.deepcopy(v)
+        if "$setOnInsert" in update:
+            for k, v in update["$setOnInsert"].items():
+                new_doc[k] = copy.deepcopy(v)
+        if "$set" in update:
+            for k, v in update["$set"].items():
+                new_doc[k] = copy.deepcopy(v)
+        if "$inc" in update:
+            for k, v in update["$inc"].items():
+                new_doc[k] = (new_doc.get(k) or 0) + v
+        self.docs.append(new_doc)
+        return FakeUpdateResult(upserted_id=f"fake_{len(self.docs)}", modified_count=0)
+
+
+class FakeMongoDb:
+    def __init__(self) -> None:
+        self.collections: dict[str, FakeCollection] = {}
+
+    def __getitem__(self, name: str) -> FakeCollection:
+        if name not in self.collections:
+            self.collections[name] = FakeCollection(name)
+        return self.collections[name]
+
+
+class FakeRedis:
+    """In-memory Redis fake supporting sets, TTLs, NX locks, hashes, and Streams."""
+
+    def __init__(self) -> None:
+        self.kv: dict[str, Any] = {}
+        self.sets: dict[str, set[str]] = {}
+        self.hashes: dict[str, dict[str, int]] = {}
+        self.ttls: dict[str, int] = {}
+        self.streams: dict[str, list[tuple[str, dict[str, str]]]] = {}
+        self.groups: dict[tuple[str, str], dict[str, Any]] = {}
+        self.acked: list[tuple[str, str, str]] = []
+        self._seq = 0
+
+    def sadd(self, key: str, *values: str) -> int:
+        bucket = self.sets.setdefault(key, set())
+        before = len(bucket)
+        for val in values:
+            bucket.add(str(val))
+        return len(bucket) - before
+
+    def sismember(self, key: str, value: str) -> bool:
+        return str(value) in self.sets.get(key, set())
+
+    def expire(self, key: str, seconds: int) -> bool:
+        self.ttls[key] = seconds
+        return True
+
+    def set(
+        self,
+        key: str,
+        value: Any,
+        *,
+        nx: bool = False,
+        px: int | None = None,
+    ) -> bool:
+        if nx and key in self.kv:
+            return False
+        self.kv[key] = value
+        if px is not None:
+            self.ttls[key] = px // 1000
+        return True
+
+    def get(self, key: str) -> Any:
+        return self.kv.get(key)
+
+    def delete(self, key: str) -> int:
+        return 1 if self.kv.pop(key, None) is not None else 0
+
+    def hincrby(self, key: str, field: str, amount: int = 1) -> int:
+        bucket = self.hashes.setdefault(key, {})
+        bucket[field] = bucket.get(field, 0) + amount
+        return bucket[field]
+
+    def hdel(self, key: str, *fields: str) -> int:
+        bucket = self.hashes.get(key, {})
+        removed = 0
+        for f in fields:
+            if f in bucket:
+                del bucket[f]
+                removed += 1
+        return removed
+
+    def xadd(
+        self,
+        stream: str,
+        fields: dict[str, Any],
+        *,
+        maxlen: int | None = None,
+        approximate: bool = True,
+    ) -> str:
+        self._seq += 1
+        entry_id = f"{self._seq}-0"
+        row = {str(k): str(v) for k, v in fields.items()}
+        entries = self.streams.setdefault(stream, [])
+        entries.append((entry_id, row))
+        if maxlen is not None and len(entries) > maxlen:
+            del entries[: len(entries) - maxlen]
+        return entry_id
+
+    def xgroup_create(self, stream: str, group: str, id: str = "0", mkstream: bool = True) -> bool:
+        if mkstream:
+            self.streams.setdefault(stream, [])
+        key = (stream, group)
+        if key in self.groups:
+            raise RuntimeError("BUSYGROUP Consumer Group name already exists")
+        self.groups[key] = {"cursor": 0, "pending": {}, "deliveries": {}}
+        return True
+
+    def xautoclaim(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+        *,
+        min_idle_time: int = 0,
+        start_id: str = "0-0",
+        count: int = 10,
+    ) -> tuple[str, list[tuple[str, dict[str, str]]], list[str]]:
+        state = self.groups.get((stream, group))
+        if not state:
+            return ("0-0", [], [])
+        pending_ids = list(state["pending"].keys())[:count]
+        claimed: list[tuple[str, dict[str, str]]] = []
+        for eid in pending_ids:
+            fields = state["pending"][eid]
+            state["deliveries"][eid] = state["deliveries"].get(eid, 1) + 1
+            claimed.append((eid, fields))
+        return ("0-0", claimed, [])
+
+    def xreadgroup(
+        self,
+        group: str,
+        consumer: str,
+        streams: dict[str, str],
+        *,
+        count: int = 10,
+        block: int = 0,
+    ) -> list[tuple[str, list[tuple[str, dict[str, str]]]]]:
+        results = []
+        for stream_name, _pos in streams.items():
+            state = self.groups.setdefault(
+                (stream_name, group),
+                {"cursor": 0, "pending": {}, "deliveries": {}},
+            )
+            entries = self.streams.get(stream_name, [])
+            start = state["cursor"]
+            batch = entries[start : start + count]
+            state["cursor"] = start + len(batch)
+            for eid, fields in batch:
+                state["pending"][eid] = fields
+                state["deliveries"][eid] = state["deliveries"].get(eid, 0) + 1
+            if batch:
+                results.append((stream_name, batch))
+        return results
+
+    def xpending_range(
+        self,
+        stream: str,
+        group: str,
+        *,
+        min: str = "-",
+        max: str = "+",
+        count: int = 10,
+    ) -> list[dict[str, Any]]:
+        state = self.groups.get((stream, group))
+        if not state:
+            return []
+        out = []
+        for eid in state["pending"]:
+            if (min == "-" or eid >= min) and (max == "+" or eid <= max):
+                out.append(
+                    {
+                        "message_id": eid,
+                        "times_delivered": state["deliveries"].get(eid, 1),
+                    }
+                )
+        return out[:count]
+
+    def xack(self, stream: str, group: str, *entry_ids: str) -> int:
+        state = self.groups.get((stream, group))
+        acked = 0
+        for eid in entry_ids:
+            self.acked.append((stream, group, eid))
+            if state and eid in state["pending"]:
+                del state["pending"][eid]
+                acked += 1
+        return acked
+
+
+class FakeQdrant:
+    """In-memory Qdrant fake tracking collections, payload indexes, points, and payload updates."""
+
+    def __init__(self) -> None:
+        self.collections: dict[str, Any] = {}
+        self.payload_indexes: list[tuple[str, str, Any]] = []
+        self.points: dict[str, dict[int, dict[str, Any]]] = {}
+
+    def collection_exists(self, collection_name: str) -> bool:
+        return collection_name in self.collections
+
+    def create_collection(self, collection_name: str, vectors_config: Any) -> bool:
+        self.collections[collection_name] = vectors_config
+        self.points.setdefault(collection_name, {})
+        return True
+
+    def create_payload_index(
+        self,
+        collection_name: str,
+        field_name: str,
+        field_schema: Any,
+    ) -> None:
+        self.payload_indexes.append((collection_name, field_name, field_schema))
+
+    def upsert(self, collection_name: str, points: list[Any]) -> None:
+        bucket = self.points.setdefault(collection_name, {})
+        for pt in points:
+            if isinstance(pt, dict):
+                pid, vec, payload = pt["id"], pt["vector"], pt["payload"]
+            else:
+                pid, vec, payload = pt.id, pt.vector, pt.payload
+            bucket[int(pid)] = {"id": int(pid), "vector": list(vec), "payload": dict(payload)}
+
+    def set_payload(
+        self,
+        collection_name: str,
+        payload: dict[str, Any],
+        points: list[int],
+    ) -> None:
+        bucket = self.points.setdefault(collection_name, {})
+        for pid in points:
+            entry = bucket.setdefault(int(pid), {"id": int(pid), "vector": [], "payload": {}})
+            entry["payload"].update(payload)
+
+
+def make_fake_stores() -> Any:
+    """Construct a StorageContext backed entirely by in-memory fakes."""
+    from pulsehub_worker.config import WorkerSettings
+    from pulsehub_worker.storage.stores import StorageContext
+
+    return StorageContext(
+        mongo_db=FakeMongoDb(),
+        redis=FakeRedis(),
+        qdrant=FakeQdrant(),
+        settings=WorkerSettings(_env_file=None),
+    )

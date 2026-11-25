@@ -28,6 +28,7 @@ class WorkerSettings(BaseSettings):
     mongo_database: str = Field(default="pulsehub", alias="MONGO_DATABASE")
     redis_url: str = Field(default="redis://127.0.0.1:6381/0", alias="REDIS_URL")
     qdrant_url: str = Field(default="http://127.0.0.1:6335", alias="QDRANT_URL")
+    qdrant_api_key: str | None = Field(default=None, alias="QDRANT_API_KEY")
 
     outbound_proxy_url: str | None = Field(default=None, alias="OUTBOUND_PROXY_URL")
     worker_poll_interval_seconds: int = Field(
@@ -35,7 +36,26 @@ class WorkerSettings(BaseSettings):
         alias="WORKER_POLL_INTERVAL_SECONDS",
     )
 
+    cluster_window_hours: int = Field(default=72, alias="CLUSTER_WINDOW_HOURS")
+    cluster_similarity_threshold: float = Field(
+        default=0.76,
+        alias="CLUSTER_SIMILARITY_THRESHOLD",
+    )
+    cluster_max_articles: int = Field(default=32, alias="CLUSTER_MAX_ARTICLES")
+    auto_summarize_top_n: int = Field(default=5, alias="AUTO_SUMMARIZE_TOP_N")
+
+    siliconflow_base_url: str = Field(
+        default="https://api.siliconflow.cn/v1",
+        alias="SILICONFLOW_BASE_URL",
+    )
+    siliconflow_api_key: str | None = Field(default=None, alias="SILICONFLOW_API_KEY")
     embedding_model: str = Field(default="BAAI/bge-m3", alias="EMBEDDING_MODEL")
+
+    deepseek_base_url: str = Field(
+        default="https://api.deepseek.com/v1",
+        alias="DEEPSEEK_BASE_URL",
+    )
+    deepseek_api_key: str | None = Field(default=None, alias="DEEPSEEK_API_KEY")
     stage1_model: str = Field(default="deepseek-chat", alias="STAGE1_MODEL")
     stage2_model: str = Field(default="deepseek-chat", alias="STAGE2_MODEL")
 

@@ -19,7 +19,14 @@ public record ChannelDocument(
         @Field("description") String description,
         @Field("sort_order") int sortOrder,
         @Field("enabled") boolean enabled,
+        @Field("compliance_policy") CompliancePolicy compliancePolicy,
         @Field("schema_version") String schemaVersion,
         @Field("updated_at") Instant updatedAt
 ) {
+
+    public record CompliancePolicy(
+            @Field("forbid_investment_advice") boolean forbidInvestmentAdvice,
+            @Field("forbid_stock_recommendation") boolean forbidStockRecommendation
+    ) {
+    }
 }

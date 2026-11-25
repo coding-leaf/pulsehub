@@ -32,7 +32,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("health", help="Print worker health status as JSON")
-    subparsers.add_parser("run", help="Run worker loop (skeleton placeholder)")
+    subparsers.add_parser("init-db", help="Idempotently initialize Mongo/Qdrant indexes and seeds")
+    subparsers.add_parser("run-once", help="Run one full ingestion, clustering, and AI cycle")
+    consume_parser = subparsers.add_parser("consume", help="Consume pulse:summary_requests stream")
+    consume_parser.add_argument("--consumer", default="worker-1", help="Redis consumer name")
+    consume_parser.add_argument(
+        "--max-iterations",
+        type=int,
+        default=None,
+        help="Optional iteration cap before exiting",
+    )
     return parser
 
 
@@ -45,17 +54,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(build_health_payload(settings), ensure_ascii=False))
         return 0
 
-    if args.command == "run":
-        print(
-            json.dumps(
-                {
-                    "service": "pulsehub-worker",
-                    "status": "NOT_IMPLEMENTED_PHASE_0",
-                    "message": "Ingestion and AI pipeline will be implemented in M3-M4.",
-                },
-                ensure_ascii=False,
-            )
+    from pulsehub_worker.storage.stores import StorageContext
+
+    stores = StorageContext.from_settings(settings)
+
+    if args.command == "init-db":
+        summary = stores.ensure_indexes_and_seeds()
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    from pulsehub_worker.ai.safety import DeepSeekLlmClient
+    from pulsehub_worker.bus.streams import consume_summary_requests
+    from pulsehub_worker.pipeline.clustering import SiliconFlowEmbedder
+    from pulsehub_worker.pipeline.runner import run_once
+
+    if args.command == "run-once":
+        embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        llm = DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
+        report = run_once(
+            stores,
+            settings,
+            trigger="cli",
+            embedder=embedder,
+            llm=llm,
         )
+        print(report.model_dump_json())
+        return 0
+
+    if args.command == "consume":
+        llm = DeepSeekLlmClient(settings)
+        stats = consume_summary_requests(
+            stores,
+            llm,
+            consumer_name=args.consumer,
+            max_iterations=args.max_iterations,
+        )
+        print(stats.model_dump_json())
         return 0
 
     return 1

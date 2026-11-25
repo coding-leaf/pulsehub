@@ -3,9 +3,9 @@ import { computed, ref } from 'vue';
 
 export type ThemeMode = 'light' | 'dark';
 
-const STORAGE_KEY = 'pulsehub-theme';
+const STORAGE_KEY = 'pulsehub-theme-v2';
 
-function detectInitialTheme(): ThemeMode {
+function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
@@ -15,31 +15,58 @@ function detectInitialTheme(): ThemeMode {
   } catch {
     // Ignore storage access errors in restricted environments.
   }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'light';
 }
 
-function applyThemeClass(mode: ThemeMode): void {
+let themeSwitchRaf: number | null = null;
+
+function applyTheme(next: ThemeMode, disableTransitions = false): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  root.classList.toggle('dark', mode === 'dark');
-  root.style.colorScheme = mode;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = next;
+  }
+  if (disableTransitions) {
+    if (themeSwitchRaf !== null) {
+      window.cancelAnimationFrame(themeSwitchRaf);
+      themeSwitchRaf = null;
+    }
+    root.classList.add('ph-theme-switching');
+  }
+  root.classList.toggle('dark', next === 'dark');
+  if (disableTransitions) {
+    void root.offsetHeight;
+    themeSwitchRaf = window.requestAnimationFrame(() => {
+      root.classList.remove('ph-theme-switching');
+      themeSwitchRaf = null;
+    });
+  }
 }
 
 export const useThemeStore = defineStore('theme', () => {
-  const mode = ref<ThemeMode>(detectInitialTheme());
-  const isDark = computed(() => mode.value === 'dark');
+  const mode = ref<ThemeMode>(readInitialTheme());
+  const isDark = computed<boolean>(() => mode.value === 'dark');
 
-  applyThemeClass(mode.value);
+  applyTheme(mode.value, false);
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (ev) => {
+      if (ev.key !== STORAGE_KEY) return;
+      const synced: ThemeMode = ev.newValue === 'dark' ? 'dark' : 'light';
+      mode.value = synced;
+      applyTheme(synced, true);
+    });
+  }
 
   function setTheme(next: ThemeMode): void {
     mode.value = next;
-    applyThemeClass(next);
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, next);
-      } catch {
-        // Ignore storage write errors.
-      }
+    applyTheme(next, true);
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors while keeping current page theme applied.
     }
   }
 

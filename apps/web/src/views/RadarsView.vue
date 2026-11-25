@@ -4,15 +4,14 @@ import ViewPlaceholder from '@/components/ViewPlaceholder.vue';
 
 <template>
   <ViewPlaceholder
-    title="我的个人主题雷达"
-    subtitle="配置关键词、实体与 bge-m3 跨语言语义描述，持续追踪关注话题。"
-    route-path="/radars"
-    milestone="M6"
-    :capabilities="[
-      '关键词 / 实体 + 语义向量混合匹配规则 CRUD',
-      '中文雷达描述跨语言命中海外英文一手科技/商业事件',
-      '匹配阈值与频道范围配置（受免费公测配额引擎保护）',
-      '关联 Redis Streams pulse:radar_matches 实时触发推送',
+    badge="即将开放"
+    title="我的主题雷达"
+    subtitle="订阅你长期关注的行业、企业或议题关键词，当多源报道形成新脉络时自动为你聚合追踪。"
+    :highlights="[
+      '按关键词、核心实体与自然语言描述创建个人追踪雷达',
+      '支持中文关注词跨语言匹配海外一手科技与产业动态',
+      '自定义频道范围与匹配灵敏度，过滤无关噪音',
+      '命中事件后自动汇总最新进展并关联原句溯源',
     ]"
   />
 </template>

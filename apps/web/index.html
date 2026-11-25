@@ -3,9 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('pulsehub-theme-v2');
+          var isDark = saved === 'dark';
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = isDark ? 'dark' : 'light';
+          document.documentElement.classList.toggle('dark', isDark);
+        } catch (e) {}
+      })();
+    </script>
     <title>PulseHub 脉络智汇 — 多源事件脉络与主题雷达平台</title>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased transition-colors dark:bg-slate-950 dark:text-slate-100">
+  <body class="antialiased">
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

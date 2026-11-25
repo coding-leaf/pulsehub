@@ -12,7 +12,7 @@ import {
   fetchEventDetail,
   requestEventSummary,
 } from '@/services/events';
-import type { ChannelItem, EventDetail } from '@/types/events';
+import type { ChannelItem, EventDetail, SummaryStatus } from '@/types/events';
 import { formatDateTime, resolveChannelLabel, SUMMARY_STATUS_META } from '@/utils/format';
 
 const POLL_INTERVAL_MS = 3000;
@@ -49,12 +49,19 @@ const statusMeta = computed(() =>
   detail.value ? SUMMARY_STATUS_META[detail.value.summary_status] : null,
 );
 
+const STATUS_PILL_STYLE: Record<SummaryStatus, string> = {
+  ready: 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+  generating: 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
+  pending: 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text-secondary)]',
+  failed: 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
+};
+
 const summarizeButtonLabel = computed(() => {
   const status = detail.value?.summary_status;
-  if (isRequestingSummary.value) return '正在派发综述任务...';
-  if (status === 'generating') return '多源综述生成中...';
-  if (status === 'failed') return '重试多源综述';
-  return '生成多源综述';
+  if (isRequestingSummary.value) return '正在提交生成请求...';
+  if (status === 'generating') return '深度摘要生成中...';
+  if (status === 'failed') return '重新生成摘要';
+  return '生成深度摘要';
 });
 
 function stopPolling(): void {
@@ -115,12 +122,11 @@ function startPolling(targetEventId: string): void {
         unclaimedPolls += 1;
         if (unclaimedPolls >= MAX_UNCLAIMED_POLLS || totalPolls >= MAX_TOTAL_POLLS) {
           detail.value = latest;
-          actionError.value = '综述任务等待超时，请确认 Worker 服务运行后重试。';
+          actionError.value = '综述任务等待超时，请确认后台服务运行后重试。';
           stopPolling();
           return;
         }
 
-        // Preserve optimistic 'generating' UI until worker-py claims the queued job.
         detail.value = { ...latest, summary_status: 'generating' };
         return;
       }
@@ -239,7 +245,11 @@ function handleSelectCite(citeId: string): void {
   activeCiteId.value = citeId;
   const targetEl = document.getElementById(`cite-${citeId}`);
   if (targetEl) {
-    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    targetEl.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'nearest',
+    });
   }
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer);
@@ -248,7 +258,7 @@ function handleSelectCite(citeId: string): void {
     if (activeCiteId.value === citeId) {
       activeCiteId.value = null;
     }
-  }, 5000);
+  }, 5500);
 }
 
 onMounted(async () => {
@@ -279,38 +289,50 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="mx-auto max-w-[1220px]">
     <!-- Loading Skeleton -->
-    <div v-if="loading" class="space-y-4 animate-pulse" aria-busy="true" aria-label="正在加载事件脉络详情">
-      <div class="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div class="h-4 w-28 rounded bg-slate-200 dark:bg-slate-800" />
-        <div class="mt-4 h-7 w-3/4 rounded bg-slate-200 dark:bg-slate-800" />
-        <div class="mt-3 flex gap-2">
-          <div class="h-5 w-20 rounded-full bg-slate-100 dark:bg-slate-800" />
-          <div class="h-5 w-24 rounded-full bg-slate-100 dark:bg-slate-800" />
+    <div v-if="loading" class="grid gap-10 lg:grid-cols-12" aria-busy="true" aria-label="正在加载事件脉络详情">
+      <div class="animate-pulse space-y-6 lg:col-span-8">
+        <div class="h-4 w-28 rounded bg-[var(--ph-surface-subtle)]" />
+        <div class="h-9 w-5/6 rounded bg-[var(--ph-surface-subtle)]" />
+        <div class="flex gap-2">
+          <div class="h-7 w-24 rounded-md bg-[var(--ph-surface-subtle)]" />
+          <div class="h-7 w-24 rounded-md bg-[var(--ph-surface-subtle)]" />
+        </div>
+        <div class="h-24 border-l-2 border-[var(--ph-border)] pl-4">
+          <div class="h-4 w-full rounded bg-[var(--ph-surface-subtle)]" />
+          <div class="mt-2 h-4 w-4/5 rounded bg-[var(--ph-surface-subtle)]" />
+        </div>
+        <div class="grid gap-3 sm:grid-cols-3">
+          <div class="h-24 rounded-lg bg-[var(--ph-surface-subtle)]" />
+          <div class="h-24 rounded-lg bg-[var(--ph-surface-subtle)]" />
+          <div class="h-24 rounded-lg bg-[var(--ph-surface-subtle)]" />
         </div>
       </div>
-      <div class="h-28 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
-      <div class="h-44 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+      <div class="animate-pulse space-y-4 lg:col-span-4 lg:border-l lg:border-[var(--ph-border)] lg:pl-6">
+        <div class="h-6 w-32 rounded bg-[var(--ph-surface-subtle)]" />
+        <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
+        <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
+      </div>
     </div>
 
     <!-- Clean 404 State -->
     <section
       v-else-if="notFound"
-      class="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-10 text-center"
     >
-      <p class="font-mono text-xs font-semibold tracking-wider text-slate-400 uppercase">404</p>
-      <h1 class="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+      <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase">404</p>
+      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">
         事件不存在或暂不可展示
       </h1>
-      <p class="mt-1 text-sm text-slate-600 dark:text-slate-400">
-        该事件可能尚未通过安全门控或已被归档，请返回公共事件广场浏览其他脉络。
+      <p class="mt-1.5 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
+        该事件可能尚未通过安全门控或已被归档，请返回探索广场浏览其他脉络。
       </p>
       <RouterLink
         to="/"
-        class="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200 dark:focus-visible:outline-slate-100"
+        class="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
       >
-        返回事件广场
+        ← 返回探索广场
       </RouterLink>
     </section>
 
@@ -318,157 +340,178 @@ onUnmounted(() => {
     <section
       v-else-if="errorMessage"
       role="alert"
-      class="rounded-xl border border-rose-200 bg-rose-50/70 p-8 text-center dark:border-rose-900/60 dark:bg-rose-950/30"
+      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] p-8 text-center"
     >
-      <p class="text-sm font-medium text-rose-800 dark:text-rose-200">
+      <p class="text-sm font-medium text-[var(--ph-danger)]">
         加载事件详情失败：{{ errorMessage }}
       </p>
       <div class="mt-4 flex items-center justify-center gap-3">
         <button
           type="button"
-          class="rounded-lg border border-rose-300 bg-white px-4 py-1.5 text-xs font-medium text-rose-800 hover:bg-rose-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-200 dark:hover:bg-slate-800"
+          class="rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text)] hover:border-[var(--ph-accent)]"
           @click="loadDetail()"
         >
           重试加载
         </button>
         <RouterLink
           to="/"
-          class="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]"
         >
-          返回事件广场
+          返回探索广场
         </RouterLink>
       </div>
     </section>
 
-    <!-- Event Detail Content -->
-    <template v-else-if="detail">
-      <header class="rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <RouterLink
-            to="/"
-            class="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:text-slate-400 dark:hover:text-white dark:focus-visible:outline-slate-100"
-          >
-            <span aria-hidden="true">←</span>
-            <span>返回事件广场</span>
-          </RouterLink>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <button
-              v-if="detail.summary_status !== 'ready'"
-              type="button"
-              :disabled="isRequestingSummary || detail.summary_status === 'generating'"
-              class="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-              @click="handleSummarize()"
+    <!-- Two-Column Perplexity Editorial Research Canvas -->
+    <div v-else-if="detail" class="grid gap-10 xl:grid-cols-12 xl:items-start">
+      <!-- Left Reading Canvas (8 cols, open borderless editorial flow) -->
+      <article class="space-y-8 xl:col-span-8">
+        <!-- Top Action Bar & Editorial Headline -->
+        <header class="space-y-4 border-b border-[var(--ph-border)] pb-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <RouterLink
+              to="/"
+              class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:text-[var(--ph-text)]"
             >
-              <span
-                v-if="isRequestingSummary || detail.summary_status === 'generating'"
-                class="h-2 w-2 animate-ping rounded-full bg-white"
-                aria-hidden="true"
-              />
-              <span>{{ summarizeButtonLabel }}</span>
-            </button>
+              <span aria-hidden="true">←</span>
+              <span>返回首页</span>
+            </RouterLink>
 
-            <button
-              type="button"
-              :disabled="isExporting"
-              class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:focus-visible:outline-slate-100"
-              @click="handleExportMarkdown()"
-            >
-              <span>{{ isExporting ? '正在导出...' : '导出 Markdown 简报' }}</span>
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="detail.summary_status !== 'ready'"
+                type="button"
+                :disabled="isRequestingSummary || detail.summary_status === 'generating'"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
+                @click="handleSummarize()"
+              >
+                <span
+                  v-if="isRequestingSummary || detail.summary_status === 'generating'"
+                  class="h-1.5 w-1.5 animate-ping rounded-full bg-current"
+                  aria-hidden="true"
+                />
+                <span>{{ summarizeButtonLabel }}</span>
+              </button>
+
+              <button
+                type="button"
+                :disabled="isExporting"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-text)] transition-colors hover:border-[var(--ph-border-strong)] hover:bg-[var(--ph-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-55"
+                @click="handleExportMarkdown()"
+              >
+                <svg class="h-3.5 w-3.5 text-[var(--ph-text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>{{ isExporting ? '正在导出...' : '导出 Markdown' }}</span>
+              </button>
+            </div>
           </div>
+
+          <div class="flex flex-wrap items-center gap-2.5 pt-1">
+            <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--ph-accent)]">
+              {{ channelLabel }}
+            </span>
+            <span
+              v-if="statusMeta && detail.summary_status !== 'ready'"
+              :class="['rounded-md px-2 py-0.5 text-xs font-medium', STATUS_PILL_STYLE[detail.summary_status]]"
+            >
+              {{ statusMeta.label }}
+            </span>
+            <time :datetime="detail.updated_at" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
+              更新于 {{ formatDateTime(detail.updated_at) }}
+            </time>
+          </div>
+
+          <h1 class="text-2xl font-semibold leading-snug tracking-[-0.02em] text-[var(--ph-text)] sm:text-[30px]">
+            {{ detail.title }}
+          </h1>
+
+          <!-- Perplexity-Style Horizontal Source Strip -->
+          <div class="pt-1">
+            <p class="ph-tabular mb-2 text-[11px] font-medium tracking-wide text-[var(--ph-text-muted)]">
+              共整合 {{ detail.distinct_sources }} 家媒体 · {{ detail.article_count }} 篇报道
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                v-for="src in detail.source_names"
+                :key="src"
+                class="inline-flex items-center gap-2 rounded-lg bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text)]"
+              >
+                <span
+                  class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-semibold text-[var(--ph-accent)]"
+                  aria-hidden="true"
+                >
+                  {{ src.slice(0, 1) }}
+                </span>
+                <span>{{ src }}</span>
+              </span>
+            </div>
+          </div>
+
+          <p
+            v-if="actionError"
+            role="alert"
+            class="rounded-lg border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] px-3.5 py-2 text-xs text-[var(--ph-danger)]"
+          >
+            {{ actionError }}
+          </p>
+        </header>
+
+        <!-- Borderless Objective Summary Lead -->
+        <section aria-labelledby="summary-lead-heading" class="space-y-3">
+          <h2 id="summary-lead-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+            核心摘要
+          </h2>
+          <p
+            v-if="detail.summary_lead"
+            class="max-w-[68ch] border-l-2 border-[var(--ph-accent)] pl-4 text-[15px] leading-[1.78] text-[var(--ph-text)]"
+          >
+            {{ detail.summary_lead }}
+          </p>
+          <p
+            v-else-if="statusMeta"
+            class="max-w-[68ch] text-sm leading-relaxed text-[var(--ph-text-secondary)]"
+          >
+            {{ statusMeta.hint }}
+          </p>
+        </section>
+
+        <div class="border-t border-[var(--ph-border)] pt-7">
+          <KeyMetricsGrid
+            :metrics="detail.key_metrics"
+            :active-cite-id="activeCiteId"
+            @select-cite="handleSelectCite"
+          />
         </div>
 
-        <div class="mt-4 flex flex-wrap items-center gap-2">
-          <span class="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-            {{ channelLabel }}
-          </span>
-          <span
-            v-if="statusMeta && detail.summary_status !== 'ready'"
-            :class="['rounded-full border px-2.5 py-0.5 text-xs font-medium', statusMeta.badgeClass]"
-          >
-            {{ statusMeta.label }}
-          </span>
-          <time
-            :datetime="detail.updated_at"
-            class="font-mono text-xs text-slate-500 dark:text-slate-400"
-          >
-            更新于 {{ formatDateTime(detail.updated_at) }}
-          </time>
+        <div class="border-t border-[var(--ph-border)] pt-7">
+          <SourceMosaicList
+            :items="detail.source_mosaic"
+            :active-cite-id="activeCiteId"
+            @select-cite="handleSelectCite"
+          />
         </div>
 
-        <h1 class="mt-3 text-xl font-bold leading-snug text-slate-900 sm:text-2xl dark:text-slate-100">
-          {{ detail.title }}
-        </h1>
-
-        <div class="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-          <span class="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            覆盖 {{ detail.distinct_sources }} 个信源 · {{ detail.article_count }} 篇报道
-          </span>
-          <span
-            v-for="src in detail.source_names"
-            :key="src"
-            class="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300"
-          >
-            {{ src }}
-          </span>
+        <div class="border-t border-[var(--ph-border)] pt-7">
+          <CitationTimeline
+            :nodes="detail.timeline"
+            :active-cite-id="activeCiteId"
+            @select-cite="handleSelectCite"
+          />
         </div>
+      </article>
 
-        <p
-          v-if="actionError"
-          role="alert"
-          class="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
-        >
-          {{ actionError }}
-        </p>
-      </header>
-
-      <!-- Objective Summary Lead -->
-      <section
-        aria-labelledby="summary-lead-heading"
-        class="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-      >
-        <h2 id="summary-lead-heading" class="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
-          客观综述导语
-        </h2>
-
-        <p
-          v-if="detail.summary_lead"
-          class="mt-2 text-sm leading-relaxed text-slate-800 sm:text-base dark:text-slate-200"
-        >
-          {{ detail.summary_lead }}
-        </p>
-
-        <p
-          v-else-if="statusMeta"
-          class="mt-2 text-sm text-slate-600 dark:text-slate-400"
-        >
-          {{ statusMeta.hint }}
-        </p>
-      </section>
-
-      <KeyMetricsGrid
-        :metrics="detail.key_metrics"
-        :active-cite-id="activeCiteId"
-        @select-cite="handleSelectCite"
-      />
-
-      <SourceMosaicList
-        :items="detail.source_mosaic"
-        :active-cite-id="activeCiteId"
-        @select-cite="handleSelectCite"
-      />
-
-      <CitationTimeline
-        :nodes="detail.timeline"
-        :active-cite-id="activeCiteId"
-        @select-cite="handleSelectCite"
-      />
-
-      <CitationSourceList
-        :citations="detail.citations"
-        :active-cite-id="activeCiteId"
-      />
-    </template>
+      <!-- Right Sticky Citations Rail (4 cols on xl, borderless open rail) -->
+      <aside class="xl:sticky xl:top-20 xl:col-span-4">
+        <div class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-6.5rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6">
+          <CitationSourceList
+            :citations="detail.citations"
+            :active-cite-id="activeCiteId"
+          />
+        </div>
+      </aside>
+    </div>
   </div>
 </template>

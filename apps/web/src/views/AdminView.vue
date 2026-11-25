@@ -4,15 +4,14 @@ import ViewPlaceholder from '@/components/ViewPlaceholder.vue';
 
 <template>
   <ViewPlaceholder
-    title="风控与可观测管理台"
-    subtitle="统一观测 Stage-1 安全/禁投顾拦截、信源采集健康度（含代理与熔断）及每日 AI 预算熔断。"
-    route-path="/admin"
-    milestone="M7"
-    :capabilities="[
-      'Fail-Closed 安全网关拦截统计与投顾红线审计',
-      '国内/海外信源采集延迟、代理使用与单源熔断状态',
-      '全局 ai_budget_daily Token 消耗与预算熔断开关',
-      'Redis Streams 积压与 DLQ 死信重放观测',
+    badge="运营管理台 · 建设中"
+    title="风控与运行观测后台"
+    subtitle="面向平台管理员提供内容安全合规审计、信源采集健康度与每日模型预算状态观测。"
+    :highlights="[
+      '内容安全拦截统计与合规红线审核记录',
+      '境内外信源采集延迟、连通状态与异常熔断监控',
+      '每日摘要生成调用量与成本预算熔断开关',
+      '后台异步任务队列积压与异常重试观测',
     ]"
   />
 </template>

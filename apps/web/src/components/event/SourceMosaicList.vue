@@ -13,27 +13,33 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section aria-labelledby="source-mosaic-heading" class="space-y-3">
-    <h2 id="source-mosaic-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
-      多源互补拼图
-    </h2>
+  <section aria-labelledby="source-mosaic-heading" class="space-y-3.5">
+    <div class="flex items-center justify-between">
+      <h2 id="source-mosaic-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+        各方报道视角
+      </h2>
+      <span v-if="items.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
+        {{ items.length }} 个信源视角
+      </span>
+    </div>
 
     <div
       v-if="items.length === 0"
-      class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400"
+      class="rounded-lg bg-[var(--ph-surface-subtle)]/70 px-4 py-4 text-sm text-[var(--ph-text-muted)]"
     >
-      暂无多源视角对比数据。
+      暂无多方视角补充。
     </div>
 
-    <div v-else class="grid gap-3 md:grid-cols-2">
-      <article
+    <ul v-else class="divide-y divide-[var(--ph-border)]">
+      <li
         v-for="(item, idx) in items"
         :key="`${item.source_id}-${item.cite_id}-${idx}`"
-        class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+        class="py-3.5 first:pt-1 last:pb-1"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-            {{ item.source_name }}
+          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ph-text)]">
+            <span class="h-1.5 w-1.5 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
+            <span>{{ item.source_name }}</span>
           </span>
           <CiteChip
             :cite-id="item.cite_id"
@@ -41,10 +47,10 @@ const emit = defineEmits<{
             @select="emit('selectCite', $event)"
           />
         </div>
-        <p class="mt-2.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+        <p class="mt-2 max-w-[68ch] text-sm leading-[1.7] text-[var(--ph-text-secondary)]">
           {{ item.angle }}
         </p>
-      </article>
-    </div>
+      </li>
+    </ul>
   </section>
 </template>

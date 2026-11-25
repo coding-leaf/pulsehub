@@ -13,45 +13,50 @@ const emit = defineEmits<{
 }>();
 
 const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
-  首发: 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/60 dark:text-sky-300',
-  权威发布: 'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-300',
-  跟进: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  补充细节: 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800/70 dark:bg-teal-950/60 dark:text-teal-300',
+  首发: 'bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]',
+  权威发布: 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+  跟进: 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text-secondary)]',
+  补充细节: 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text)]',
 };
 </script>
 
 <template>
-  <section aria-labelledby="timeline-heading" class="space-y-3">
-    <h2 id="timeline-heading" class="text-base font-semibold text-slate-900 dark:text-slate-100">
-      逐句溯源时间线
-    </h2>
+  <section aria-labelledby="timeline-heading" class="space-y-4">
+    <div class="flex items-center justify-between">
+      <h2 id="timeline-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+        事件进展
+      </h2>
+      <span v-if="nodes.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
+        {{ nodes.length }} 个节点
+      </span>
+    </div>
 
     <div
       v-if="nodes.length === 0"
-      class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400"
+      class="rounded-lg bg-[var(--ph-surface-subtle)]/70 px-4 py-4 text-sm text-[var(--ph-text-muted)]"
     >
-      暂无按时间排序的事件脉络节点。
+      暂无进展时间线。
     </div>
 
-    <ol v-else class="relative space-y-4 border-l-2 border-slate-200 pl-5 dark:border-slate-800">
+    <ol v-else class="relative ml-1.5 space-y-6 border-l border-[var(--ph-border)] pl-5">
       <li
         v-for="(node, idx) in nodes"
         :key="`${node.ts}-${node.cite_id}-${idx}`"
-        class="relative rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+        class="relative"
       >
         <span
-          class="absolute -left-[27px] top-5 h-2.5 w-2.5 rounded-full border-2 border-white bg-slate-400 dark:border-slate-950 dark:bg-slate-500"
+          class="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full border-2 border-[var(--ph-accent)] bg-[var(--ph-bg)]"
           aria-hidden="true"
         />
 
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <time :datetime="node.ts" class="font-mono text-xs text-slate-500 dark:text-slate-400">
+            <time :datetime="node.ts" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
               {{ formatDateTime(node.ts) }}
             </time>
             <span
               :class="[
-                'rounded-full border px-2 py-0.5 text-xs font-medium',
+                'rounded-md px-2 py-0.5 text-[11px] font-medium',
                 NODE_TYPE_STYLE[node.node_type] ?? NODE_TYPE_STYLE['跟进'],
               ]"
             >
@@ -66,7 +71,7 @@ const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
           />
         </div>
 
-        <p class="mt-2 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+        <p class="mt-2 max-w-[68ch] text-sm leading-[1.7] text-[var(--ph-text)]">
           {{ node.fact }}
         </p>
       </li>

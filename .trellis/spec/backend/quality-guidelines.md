@@ -29,6 +29,8 @@
 - **Swallowing Consumer Group Init Errors**: Never mark a Redis Stream consumer group initialized when `XGROUP CREATE` fails with a non-`BUSYGROUP` transient error; retry on subsequent polls and reset initialization on `NOGROUP`.
 - **Non-Atomic Cluster Rewrites**: Never run `delete_many({})` + `insert_many(...)` on `event_clusters`; use stable immutable `evt_{uuid}` IDs and atomic upserts.
 - **Online Dependencies in Unit Tests**: Never write unit tests that require Docker MongoDB, Redis, Qdrant, external network access, or live API keys.
+- **`@ConditionalOnBean` / `@ConditionalOnMissingBean` on User `@Component` / `@Configuration`**: Never place `@ConditionalOnBean(MongoTemplate.class | RedisConnectionFactory.class)` or same-package `@ConditionalOnMissingBean` on `@ComponentScan`-discovered classes. Spring Boot AutoConfiguration runs *after* user component scanning, causing pollers, index initializers, or default beans (like `DevLogMailSender`) to be silently skipped or fail wiring at runtime even when `@WebMvcTest` passes. Use `@ConditionalOnProperty` or an explicit `@Configuration` `@Bean` factory method instead.
+- **Charging Quotas Before Idempotency Deduplication**: Never deduct `quota_usage` before checking whether an incoming `pulse:radar_matches` delivery already exists in `delivery_logs` (replays or 72h backfills on radar edit would over-charge user quotas).
 
 ---
 
@@ -39,6 +41,8 @@
 - **Programmatic Citation Audit**: Strip any LLM-emitted `cite_id` not present in the numbered source corpus and back-hydrate `verbatim_quote` + `url` from source records (with `source_id` fallback from the cited article).
 - **Atomic Status Transition on Async Dispatch**: When `POST /api/v1/events/{cluster_id}/summarize` accepts a `pending` or `failed` cluster, atomically transition `event_clusters.summary_status` to `"generating"` alongside publishing `pulse:summary_requests` so immediate client polls observe consistent state.
 - **Graceful Overseas Degradation**: When `use_proxy=true` and `OUTBOUND_PROXY_URL` is absent or unreachable, record per-source failure stats in `pipeline_runs` and continue domestic ingestion without blocking.
+- **Double Fail-Closed Gate for Radars & RSS**: Both Python radar matching (`radar_matcher.py`) and Java delivery/RSS (`RadarMatchDeliveryService`, `PersonalRssService`) must independently enforce `safety_status == "passed"`; never trust upstream stream payloads alone.
+- **Credential Encryption & SSRF Whitelist**: Encrypt sensitive webhook/email targets at rest with AES-256-GCM (`SecretBox`), return only `target_masked` in APIs, enforce HTTPS + exact official host whitelist + private/loopback IP rejection (`WebhookUrlValidator`), and disable HTTP redirects on outbound webhook clients.
 
 ---
 

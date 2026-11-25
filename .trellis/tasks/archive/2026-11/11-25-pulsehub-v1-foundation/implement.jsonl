@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend guidelines entry"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Backend directory layering conventions"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend guidelines entry"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "Frontend directory structure conventions"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer contract alignment guide"}

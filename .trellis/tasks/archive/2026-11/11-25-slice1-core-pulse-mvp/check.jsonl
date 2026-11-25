@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Verify dual-service boundaries, snake_case discipline, and offline backend gates"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Verify pure 3-mode NoSQL consistency, irreversible blocked sink, and offline test isolation"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Verify public view cleanliness (no admin KPI leakage), WCAG a11y, and frontend gates"}
+{"file": "contracts/mongodb-schema.md", "reason": "Audit cross-language MongoDB field and index conformance"}
+{"file": "contracts/redis-streams.md", "reason": "Audit Redis Streams envelope, XACK/DLQ, and distributed lock conformance"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "Audit REST /api/v1 routes, status codes, and ApiResponseEnvelope conformance"}

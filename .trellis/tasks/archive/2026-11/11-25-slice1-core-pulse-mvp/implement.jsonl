@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend dual-service architecture, snake_case contract rules, and offline test gates"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Java api-java and Python worker-py directory layout and ownership boundaries"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB/Redis/Qdrant 3-mode NoSQL rules, indexing, and offline test isolation"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Vue 3 SPA conventions, WCAG navigation rules, and admin vs public view boundaries"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "apps/web directory layout, routes, stores, and API envelope conventions"}
+{"file": "contracts/mongodb-schema.md", "reason": "Authoritative MongoDB collections, snake_case fields, and safety state contracts"}
+{"file": "contracts/redis-streams.md", "reason": "Cross-language Redis Streams envelope, topics, and Consumer Group rules"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "REST /api/v1 contract and ApiResponseEnvelope codes"}
+{"file": "docs/archive/legacy-prototype/03-SOURCES-AND-PROMPTS.md", "reason": "Read-only historical reference for domestic source parsing quirks and site-specific cleaning regexes"}

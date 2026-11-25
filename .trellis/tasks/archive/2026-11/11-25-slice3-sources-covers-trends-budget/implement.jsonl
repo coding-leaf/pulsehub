@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend specification index"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Mandatory backend KISS, Deep Modules, Fail-Closed, no @ConditionalOnBean trap, SSRF, and testing rules"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend specification index"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend Vue 3 / TS / Pinia quality guidelines"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Mandatory Perplexity-style light-first clean design system, 64px rail, and natural Chinese copy rules"}
+{"file": "contracts/mongodb-schema.md", "reason": "Single Source of Truth for cover_image_url, sources circuit breaker, heat_timeseries, and ai_budget_daily"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "Single Source of Truth for Trends APIs, Event cover_image_url, and AdminOverview fields"}
+{"file": ".trellis/tasks/11-25-slice3-sources-covers-trends-budget/research/source-probe-summary.md", "reason": "Real connectivity probe results for the 26+ whitelisted domestic and overseas sources"}

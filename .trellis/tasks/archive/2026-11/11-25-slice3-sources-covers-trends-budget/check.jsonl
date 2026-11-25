@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify backend KISS, Fail-Closed, SSRF, budget circuit breaker, and no Spring @ConditionalOnBean traps"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify Vue 3 type safety and clean component architecture"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Verify light-first palette, zero glow/dark-void, zero broken images, and natural Chinese copy"}
+{"file": "contracts/mongodb-schema.md", "reason": "Verify schema fields and indexes for Slice 3"}
+{"file": "contracts/openapi-skeleton.yaml", "reason": "Verify Trends REST endpoints and cover_image_url DTOs"}

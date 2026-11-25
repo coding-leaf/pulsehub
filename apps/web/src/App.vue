@@ -24,7 +24,7 @@ interface NavItem {
 
 const primaryNav: NavItem[] = [
   { to: '/', label: '广场', matchPrefix: '/events', icon: 'compass' },
-  { to: '/radars', label: '雷达', icon: 'radar' },
+  { to: '/radars', label: '雷达', matchPrefix: '/radars', icon: 'radar' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 

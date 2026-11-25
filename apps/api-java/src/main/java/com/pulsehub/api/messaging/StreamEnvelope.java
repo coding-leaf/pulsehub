@@ -22,6 +22,7 @@ public record StreamEnvelope(
 
     public static final String SCHEMA_VERSION = "0.2";
     public static final String SCHEMA_VERSION_V03 = "0.3";
+    public static final String SCHEMA_VERSION_V05 = "0.5";
     public static final String SCHEMA_VERSION_V10 = "1.0";
     public static final String PRODUCER_API_JAVA = "api-java";
 
@@ -31,6 +32,10 @@ public record StreamEnvelope(
 
     public static StreamEnvelope radarSync(String eventType, String traceId, String payloadJson) {
         return create(eventType, SCHEMA_VERSION_V03, traceId, payloadJson);
+    }
+
+    public static StreamEnvelope aiRequest(String eventType, String traceId, String payloadJson) {
+        return create(eventType, SCHEMA_VERSION_V05, traceId, payloadJson);
     }
 
     public static StreamEnvelope opsCommand(String eventType, String traceId, String payloadJson) {

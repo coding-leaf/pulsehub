@@ -42,12 +42,16 @@ pulsehub:
       webhook-pushes: 50
       exports: 30
       api-requests: 500
+      ai-qa-per-day: 20
+      radar-digests-per-day: 10
     pro:
       radar-limit: 100
       radar-matches: 5000
       webhook-pushes: 1000
       exports: 500
       api-requests: 10000
+      ai-qa-per-day: 200
+      radar-digests-per-day: 100
   webhook:
     allow-custom-hosts: ${PULSEHUB_WEBHOOK_ALLOW_CUSTOM_HOSTS:false}
   smtp:

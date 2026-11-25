@@ -36,7 +36,7 @@ export class ApiError extends Error {
   }
 
   get isQuotaExceeded(): boolean {
-    return this.code === 40302;
+    return this.code === 40302 || this.code === 42902;
   }
 
   get isNotFound(): boolean {
@@ -44,7 +44,15 @@ export class ApiError extends Error {
   }
 
   get isRateLimited(): boolean {
-    return this.status === 429 || this.code === 42901;
+    return (this.status === 429 && this.code !== 42902) || this.code === 42901;
+  }
+
+  get isAiBudgetOrUnavailable(): boolean {
+    return this.status === 503 || this.code === 50301 || this.code === 50302;
+  }
+
+  get isTimeout(): boolean {
+    return this.status === 504 || this.code === 50401;
   }
 }
 
@@ -150,6 +158,12 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   }
   if (err.isQuotaExceeded) {
     return '今日配额已达上限，请明日再试或调整规则';
+  }
+  if (err.isTimeout) {
+    return 'AI 分析耗时较长，请稍后重试';
+  }
+  if (err.isAiBudgetOrUnavailable) {
+    return 'AI 服务当前忙碌或今日公共预算已达上限，请稍后再试';
   }
   if (err.isUnauthorized) {
     return '登录状态已失效，请重新登录';

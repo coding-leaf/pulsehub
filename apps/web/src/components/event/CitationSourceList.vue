@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import type { CitationItem } from '@/types/events';
 
-defineProps<{
-  citations: CitationItem[];
-  activeCiteId: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    citations: CitationItem[];
+    activeCiteId: string | null;
+    idPrefix?: string;
+  }>(),
+  {
+    idPrefix: 'cite',
+  },
+);
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   return /^https?:\/\//i.test(rawUrl.trim());
@@ -37,7 +43,7 @@ function isSafeHttpUrl(rawUrl: string): boolean {
     <ul v-else class="divide-y divide-[var(--ph-border)]">
       <li
         v-for="cite in citations"
-        :id="`cite-${cite.cite_id}`"
+        :id="`${props.idPrefix}-${cite.cite_id}`"
         :key="cite.cite_id"
         :class="[
           'scroll-mt-6 border-l-2 py-4 pr-2 pl-3 transition-colors duration-200',

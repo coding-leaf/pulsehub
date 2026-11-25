@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router';
 import PlazaView from '@/views/PlazaView.vue';
 import EventDetailView from '@/views/EventDetailView.vue';
 import RadarsView from '@/views/RadarsView.vue';
+import RadarWorkspaceView from '@/views/RadarWorkspaceView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
 import AdminView from '@/views/AdminView.vue';
 import LoginView from '@/views/LoginView.vue';
@@ -30,6 +31,12 @@ const router = createRouter({
       path: '/radars',
       name: 'radars',
       component: RadarsView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/radars/:id',
+      name: 'radar-workspace',
+      component: RadarWorkspaceView,
       meta: { requiresAuth: true },
     },
     {

@@ -400,14 +400,17 @@ onUnmounted(() => {
       <article
         v-for="radar in radars"
         :key="radar.radar_id"
-        class="ph-card rounded-xl p-5 transition-colors"
+        class="ph-card-interactive rounded-xl p-5 transition-colors"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-base font-semibold text-[var(--ph-text)]">
+              <RouterLink
+                :to="`/radars/${encodeURIComponent(radar.radar_id)}`"
+                class="text-base font-semibold text-[var(--ph-text)] transition-colors hover:text-[var(--ph-accent)]"
+              >
                 {{ radar.name }}
-              </h2>
+              </RouterLink>
               <span
                 :class="[
                   'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium',
@@ -418,15 +421,54 @@ onUnmounted(() => {
               >
                 {{ radar.enabled ? '运行中' : '已暂停' }}
               </span>
+              <span
+                v-if="(radar.unread_count ?? 0) > 0"
+                class="ph-tabular inline-flex items-center rounded-full bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]"
+              >
+                {{ radar.unread_count }} 条新进展
+              </span>
+              <span
+                v-if="radar.origin_cluster_id"
+                class="inline-flex items-center rounded-md border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ph-text-secondary)]"
+              >
+                事件追踪
+              </span>
             </div>
 
-            <p v-if="radar.semantic_query" class="mt-2 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
-              {{ radar.semantic_query }}
-            </p>
+            <RouterLink
+              :to="`/radars/${encodeURIComponent(radar.radar_id)}`"
+              class="mt-2 block space-y-2"
+            >
+              <p v-if="radar.semantic_query" class="text-sm leading-relaxed text-[var(--ph-text-secondary)]">
+                {{ radar.semantic_query }}
+              </p>
+
+              <div
+                v-if="radar.latest_digest_summary"
+                class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/65 px-3.5 py-2.5"
+              >
+                <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
+                  <span class="font-medium text-[var(--ph-accent)]">最新阶段综述</span>
+                  <span v-if="radar.latest_digest_at" class="ph-tabular font-mono">
+                    {{ formatDateTime(radar.latest_digest_at) }}
+                  </span>
+                </div>
+                <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+                  {{ radar.latest_digest_summary }}
+                </p>
+              </div>
+            </RouterLink>
           </div>
 
           <!-- Controls -->
-          <div class="flex shrink-0 items-center gap-2">
+          <div class="flex shrink-0 flex-wrap items-center gap-2">
+            <RouterLink
+              :to="`/radars/${encodeURIComponent(radar.radar_id)}`"
+              class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
+            >
+              进入追踪台
+            </RouterLink>
+
             <button
               type="button"
               role="switch"
@@ -513,6 +555,7 @@ onUnmounted(() => {
               {{ radar.channel_keys.map((key) => resolveChannelLabel(key, channels)).join(' · ') }}
             </template>
           </span>
+          <span class="ph-tabular">累计命中：{{ radar.total_matched_count ?? 0 }} 起</span>
           <span class="ph-tabular">灵敏度：{{ sensitivityText(radar.min_match_score) }}</span>
           <span class="ph-tabular">
             最后命中：{{ radar.last_matched_at ? formatDateTime(radar.last_matched_at) : '暂未命中' }}

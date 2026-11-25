@@ -31,6 +31,7 @@ import com.pulsehub.api.security.AuthInterceptor;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
 import com.pulsehub.api.service.RadarService;
+import com.pulsehub.api.service.RadarWorkspaceService;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,9 @@ class RadarAndNotificationControllerTest {
 
     @MockitoBean
     private RadarService radarService;
+
+    @MockitoBean
+    private RadarWorkspaceService radarWorkspaceService;
 
     @MockitoBean
     private NotificationChannelService channelService;

@@ -11,11 +11,14 @@ public final class StreamTopics {
     public static final String RADAR_SYNC = "pulse:radar_sync";
     public static final String RADAR_MATCHES = "pulse:radar_matches";
     public static final String OPS_COMMANDS = "pulse:ops_commands";
+    public static final String AI_REQUESTS = "pulse:ai_requests";
 
     public static final String CG_API_EVENTS = "cg-api-events";
     public static final String CG_API_NOTIFICATIONS = "cg-api-notifications";
     public static final String CG_WORKER_RADARS = "cg-worker-radars";
+    public static final String CG_WORKER_AI = "cg-worker-ai";
     public static final String CACHE_EVENTS_VER_PREFIX = "pulse:cache:events:ver:";
+    public static final String RPC_REPLY_PREFIX = "pulse:rpc:reply:";
     public static final long MAX_STREAM_LEN = 10_000L;
 
     private StreamTopics() {

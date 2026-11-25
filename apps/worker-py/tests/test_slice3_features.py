@@ -63,17 +63,18 @@ class _StaticEmbedder:
 
 
 def test_starter_sources_26_plus_coverage_and_non_destructive_upsert() -> None:
-    assert len(STARTER_SOURCES) >= 26
+    assert len(STARTER_SOURCES) >= 28
     channels = {}
     for src in STARTER_SOURCES:
         ch = src["default_channel_key"]
         channels[ch] = channels.get(ch, 0) + 1
-        assert src["max_items_per_run"] == 15
+        expected_cap = 10 if src["source_id"] == "qstheory" else 15
+        assert src["max_items_per_run"] == expected_cap
         assert src["circuit_open_until"] is None
 
     assert channels["ai_tech"] == 8
     assert channels["business_industry"] == 5
-    assert channels["policy_macro"] == 3
+    assert channels["policy_macro"] == 4
     assert channels["global_pulse"] >= 7
     assert channels["general_hot"] == 3
 

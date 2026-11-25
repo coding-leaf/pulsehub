@@ -165,11 +165,38 @@ class FakeRedis:
         self.kv: dict[str, Any] = {}
         self.sets: dict[str, set[str]] = {}
         self.hashes: dict[str, dict[str, int]] = {}
+        self.lists: dict[str, list[str]] = {}
         self.ttls: dict[str, int] = {}
         self.streams: dict[str, list[tuple[str, dict[str, str]]]] = {}
         self.groups: dict[tuple[str, str], dict[str, Any]] = {}
         self.acked: list[tuple[str, str, str]] = []
         self._seq = 0
+
+    def rpush(self, key: str, *values: str) -> int:
+        bucket = self.lists.setdefault(key, [])
+        for val in values:
+            bucket.append(str(val))
+        return len(bucket)
+
+    def lpop(self, key: str) -> str | None:
+        bucket = self.lists.get(key)
+        if not bucket:
+            return None
+        return bucket.pop(0)
+
+    def blpop(self, keys: str | list[str], timeout: int = 0) -> tuple[str, str] | None:
+        key_list = [keys] if isinstance(keys, str) else list(keys)
+        for key in key_list:
+            val = self.lpop(key)
+            if val is not None:
+                return (key, val)
+        return None
+
+    def lrange(self, key: str, start: int, end: int) -> list[str]:
+        bucket = self.lists.get(key, [])
+        if end == -1:
+            return list(bucket[start:])
+        return list(bucket[start : end + 1])
 
     def sadd(self, key: str, *values: str) -> int:
         bucket = self.sets.setdefault(key, set())

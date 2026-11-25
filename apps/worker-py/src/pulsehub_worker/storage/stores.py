@@ -16,6 +16,8 @@ QDRANT_RADARS_COLLECTION = "radars_vec"
 QDRANT_VECTOR_DIM = 1024
 PIPELINE_RUNS_TTL_SECONDS = 90 * 86400  # 90 days
 HEAT_TIMESERIES_TTL_SECONDS = 30 * 86400  # 30 days
+RADAR_DIGESTS_TTL_SECONDS = 90 * 86400  # 90 days
+QA_LOGS_TTL_SECONDS = 30 * 86400  # 30 days
 
 STARTER_CHANNELS: tuple[dict[str, Any], ...] = (
     {
@@ -182,7 +184,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "business_industry",
         use_proxy=True,
     ),
-    # policy_macro (3)
+    # policy_macro (4)
     _source(
         "eastmoney_policy",
         "东方财富政策",
@@ -208,6 +210,16 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "rss",
         "http://www.people.com.cn/rss/politics.xml",
         "policy_macro",
+    ),
+    _source(
+        "qstheory",
+        "求是网",
+        "domestic",
+        "qstheory_html",
+        "https://www.qstheory.cn/",
+        "policy_macro",
+        use_proxy=False,
+        max_items_per_run=10,
     ),
     # global_pulse (8)
     _source(
@@ -508,6 +520,75 @@ class QdrantStore:
             hits.append({"point_id": pid, "score": score, "payload": payload})
         return hits
 
+    def search_passed_articles(
+        self,
+        vector: list[float],
+        limit: int = 12,
+        channel_key: str | None = None,
+        cluster_ids: list[str] | None = None,
+        score_threshold: float = 0.35,
+    ) -> list[dict[str, Any]]:
+        """Search articles_vec with mandatory safety_status == 'passed' filter."""
+        if self.client is None or not vector:
+            return []
+        if cluster_ids is not None and len(cluster_ids) == 0:
+            return []
+
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+        must = [FieldCondition(key="safety_status", match=MatchValue(value="passed"))]
+        if channel_key:
+            must.append(FieldCondition(key="channel_key", match=MatchValue(value=channel_key)))
+        cluster_set = {str(cid) for cid in cluster_ids if cid} if cluster_ids is not None else None
+        should = (
+            [FieldCondition(key="cluster_id", match=MatchValue(value=cid)) for cid in sorted(cluster_set)]
+            if cluster_set
+            else None
+        )
+        q_filter = Filter(must=must, should=should)
+
+        if hasattr(self.client, "query_points"):
+            resp = self.client.query_points(
+                collection_name=self.articles_collection,
+                query=vector,
+                query_filter=q_filter,
+                limit=limit,
+                with_payload=True,
+            )
+            raw_points = getattr(resp, "points", resp) or []
+        else:
+            raw_points = (
+                self.client.search(
+                    collection_name=self.articles_collection,
+                    query_vector=vector,
+                    query_filter=q_filter,
+                    limit=limit,
+                    with_payload=True,
+                )
+                or []
+            )
+
+        hits: list[dict[str, Any]] = []
+        for pt in raw_points:
+            if isinstance(pt, dict):
+                pid = pt.get("id")
+                score = float(pt.get("score") or 0.0)
+                payload = dict(pt.get("payload") or {})
+            else:
+                pid = getattr(pt, "id", None)
+                score = float(getattr(pt, "score", 0.0) or 0.0)
+                payload = dict(getattr(pt, "payload", None) or {})
+            if payload.get("safety_status") != "passed":
+                continue
+            if channel_key and payload.get("channel_key") != channel_key:
+                continue
+            if cluster_set is not None and payload.get("cluster_id") not in cluster_set:
+                continue
+            if score < score_threshold:
+                continue
+            hits.append({"point_id": pid, "score": score, "payload": payload})
+        return hits
+
 
 @dataclass
 class MongoStore:
@@ -664,6 +745,146 @@ class MongoStore:
         eligible.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [item[2] for item in eligible[:limit]]
 
+    def ensure_slice5_indexes(self) -> None:
+        """Idempotently create Slice 5 indexes aligned with contracts/mongodb-schema.md v0.5."""
+        radar_rules = self.db["radar_rules"]
+        _safe_create_index(
+            radar_rules,
+            [("user_id", 1), ("origin_cluster_id", 1)],
+            name="idx_user_origin",
+        )
+
+        delivery_logs = self.db["delivery_logs"]
+        _safe_create_index(
+            delivery_logs,
+            [("user_id", 1), ("radar_id", 1), ("channel_type", 1), ("created_at", -1)],
+            name="idx_user_radar_inapp",
+        )
+
+        radar_digests = self.db["radar_digests"]
+        _safe_create_index(radar_digests, [("digest_id", 1)], name="uk_digest_id", unique=True)
+        _safe_create_index(
+            radar_digests,
+            [("radar_id", 1), ("created_at", -1)],
+            name="idx_radar_created",
+        )
+        _safe_create_index(
+            radar_digests,
+            [("created_at", 1)],
+            name="ttl_created_at",
+            expireAfterSeconds=RADAR_DIGESTS_TTL_SECONDS,
+        )
+
+        qa_logs = self.db["qa_logs"]
+        _safe_create_index(qa_logs, [("qa_id", 1)], name="uk_qa_id", unique=True)
+        _safe_create_index(
+            qa_logs,
+            [("user_id", 1), ("created_at", -1)],
+            name="idx_user_created",
+        )
+        _safe_create_index(
+            qa_logs,
+            [("created_at", 1)],
+            name="ttl_created_at",
+            expireAfterSeconds=QA_LOGS_TTL_SECONDS,
+        )
+
+    def insert_radar_digest(self, doc: dict[str, Any]) -> None:
+        """Persist a Radar AI stage digest audit record."""
+        self.db["radar_digests"].insert_one(dict(doc))
+
+    def update_radar_latest_digest(self, radar_id: str, latest_digest: dict[str, Any]) -> None:
+        """Atomically mirror the latest stage digest snapshot onto radar_rules."""
+        self.db["radar_rules"].update_one(
+            {"radar_id": radar_id},
+            {
+                "$set": {
+                    "latest_digest": dict(latest_digest),
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+
+    def insert_qa_log(self, doc: dict[str, Any]) -> None:
+        """Persist an in-corpus cited Q&A audit record."""
+        self.db["qa_logs"].insert_one(dict(doc))
+
+    def list_passed_articles_for_clusters(
+        self,
+        cluster_ids: list[str],
+        *,
+        limit: int = 24,
+    ) -> list[dict[str, Any]]:
+        """Load raw_articles with safety_status=='passed' whose parent cluster is also passed."""
+        clean_ids = [str(cid).strip() for cid in cluster_ids if str(cid).strip()]
+        if not clean_ids:
+            return []
+        passed_clusters = {
+            str(c.get("cluster_id"))
+            for c in self.db["event_clusters"].find(
+                {"cluster_id": {"$in": clean_ids}, "safety_status": "passed"}
+            )
+            if c.get("cluster_id")
+        }
+        if not passed_clusters:
+            return []
+        articles = list(
+            self.db["raw_articles"].find(
+                {"cluster_id": {"$in": sorted(passed_clusters)}, "safety_status": "passed"}
+            )
+        )
+        articles.sort(
+            key=lambda a: (
+                _ensure_utc_dt(a.get("published_at"))
+                or _ensure_utc_dt(a.get("fetched_at"))
+                or datetime.min.replace(tzinfo=timezone.utc),
+                int(a.get("content_len") or 0),
+            ),
+            reverse=True,
+        )
+        return articles[:limit]
+
+    def list_passed_articles_by_ids(
+        self,
+        article_ids: list[str],
+        *,
+        channel_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Load raw_articles by IDs enforcing both article and parent cluster safety_status=='passed'."""
+        clean_ids = [str(aid).strip() for aid in article_ids if str(aid).strip()]
+        if not clean_ids:
+            return []
+        query: dict[str, Any] = {
+            "article_id": {"$in": clean_ids},
+            "safety_status": "passed",
+        }
+        if channel_key:
+            query["channel_key"] = channel_key
+        raw_docs = list(self.db["raw_articles"].find(query))
+        if not raw_docs:
+            return []
+        cluster_ids = sorted(
+            {str(doc.get("cluster_id")) for doc in raw_docs if doc.get("cluster_id")}
+        )
+        passed_clusters = (
+            {
+                str(c.get("cluster_id"))
+                for c in self.db["event_clusters"].find(
+                    {"cluster_id": {"$in": cluster_ids}, "safety_status": "passed"}
+                )
+                if c.get("cluster_id")
+            }
+            if cluster_ids
+            else set()
+        )
+        by_id: dict[str, dict[str, Any]] = {}
+        for doc in raw_docs:
+            cid = doc.get("cluster_id")
+            if not cid or str(cid) not in passed_clusters:
+                continue
+            by_id[str(doc["article_id"])] = doc
+        return [by_id[aid] for aid in clean_ids if aid in by_id]
+
 
 @dataclass
 class StorageContext:
@@ -751,6 +972,14 @@ class StorageContext:
         return self.mongo_db["ai_budget_daily"]
 
     @property
+    def radar_digests(self) -> Any:
+        return self.mongo_db["radar_digests"]
+
+    @property
+    def qa_logs(self) -> Any:
+        return self.mongo_db["qa_logs"]
+
+    @property
     def mongo_store(self) -> MongoStore:
         return MongoStore(self.mongo_db)
 
@@ -766,6 +995,7 @@ class StorageContext:
         """Idempotently create MongoDB indexes, Qdrant collection/payload indexes, and starter seeds."""
         self._ensure_mongo_indexes()
         self.mongo_store.ensure_slice2_indexes()
+        self.mongo_store.ensure_slice5_indexes()
         self._ensure_qdrant_collection()
         self.qdrant_store.ensure_radars_collection()
         now = datetime.now(timezone.utc)

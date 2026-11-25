@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import QaAskPanel from '@/components/QaAskPanel.vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CitationTimeline from '@/components/event/CitationTimeline.vue';
 import KeyMetricsGrid from '@/components/event/KeyMetricsGrid.vue';
@@ -11,14 +12,16 @@ import type { SparklinePoint } from '@/components/trends/TrendSparklineChart.vue
 const TrendSparklineChart = defineAsyncComponent(
   () => import('@/components/trends/TrendSparklineChart.vue'),
 );
-import { ApiError } from '@/services/api';
+import { ApiError, formatApiErrorMessage } from '@/services/api';
 import {
   downloadEventMarkdown,
   fetchChannels,
   fetchEventDetail,
   requestEventSummary,
 } from '@/services/events';
+import { fetchRadars, trackRadarFromEvent } from '@/services/radars';
 import { fetchEventTrend } from '@/services/trends';
+import { useAuthStore } from '@/stores/auth';
 import type {
   ChannelItem,
   EventDetail,
@@ -32,6 +35,8 @@ const MAX_UNCLAIMED_POLLS = 20;
 const MAX_TOTAL_POLLS = 40;
 
 const route = useRoute();
+const router = useRouter();
+const authStore = useAuthStore();
 const eventId = computed(() => String(route.params.id ?? '').trim());
 
 const channels = ref<ChannelItem[]>([]);
@@ -43,6 +48,8 @@ const actionError = ref<string | null>(null);
 
 const isRequestingSummary = ref<boolean>(false);
 const isExporting = ref<boolean>(false);
+const isTracking = ref<boolean>(false);
+const trackedRadarId = ref<string | null>(null);
 const activeCiteId = ref<string | null>(null);
 const coverFailed = ref<boolean>(false);
 const trendPoints = ref<EventTrendPoint[]>([]);
@@ -215,6 +222,7 @@ async function loadDetail(): Promise<void> {
   errorMessage.value = null;
   actionError.value = null;
   coverFailed.value = false;
+  trackedRadarId.value = null;
   trendPoints.value = [];
 
   try {
@@ -222,6 +230,7 @@ async function loadDetail(): Promise<void> {
     if (eventId.value !== targetId) return;
     detail.value = data;
     void loadEventTrend(targetId);
+    void syncTrackedRadarState(data);
     if (data.summary_status === 'generating') {
       startPolling(targetId);
     } else {
@@ -275,6 +284,45 @@ async function handleSummarize(): Promise<void> {
     actionError.value = err instanceof Error ? err.message : '派发多源综述任务失败';
   } finally {
     isRequestingSummary.value = false;
+  }
+}
+
+async function syncTrackedRadarState(targetDetail: EventDetail): Promise<void> {
+  if (!authStore.isAuthenticated) {
+    trackedRadarId.value = null;
+    return;
+  }
+  try {
+    const radars = await fetchRadars();
+    if (eventId.value !== targetDetail.event_id) return;
+    const matched = radars.find(
+      (r) =>
+        r.origin_cluster_id === targetDetail.cluster_id ||
+        r.origin_cluster_id === targetDetail.event_id,
+    );
+    trackedRadarId.value = matched?.radar_id ?? null;
+  } catch {
+    // Silent best-effort check; button still works on click.
+  }
+}
+
+async function handleTrackEvent(): Promise<void> {
+  if (!detail.value || isTracking.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+
+  isTracking.value = true;
+  actionError.value = null;
+  try {
+    const payload = await trackRadarFromEvent(detail.value.event_id);
+    trackedRadarId.value = payload.radar.radar_id;
+    void authStore.refreshMe().catch(() => {});
+  } catch (err) {
+    actionError.value = formatApiErrorMessage(err, '创建持续追踪雷达失败，请稍后重试');
+  } finally {
+    isTracking.value = false;
   }
 }
 
@@ -416,7 +464,7 @@ onUnmounted(() => {
     <!-- Two-Column Perplexity Editorial Research Canvas -->
     <div v-else-if="detail" class="grid gap-10 xl:grid-cols-12 xl:items-start">
       <!-- Left Reading Canvas (8 cols, open borderless editorial flow) -->
-      <article class="space-y-8 xl:col-span-8">
+      <article class="min-w-0 space-y-8 xl:col-span-8">
         <!-- Top Action Bar & Editorial Headline -->
         <header class="space-y-4 border-b border-[var(--ph-border)] pb-6">
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -442,6 +490,29 @@ onUnmounted(() => {
                   aria-hidden="true"
                 />
                 <span>{{ summarizeButtonLabel }}</span>
+              </button>
+
+              <RouterLink
+                v-if="trackedRadarId"
+                :to="`/radars/${encodeURIComponent(trackedRadarId)}`"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
+              >
+                <span>已追踪 · 进入追踪台</span>
+                <span aria-hidden="true">→</span>
+              </RouterLink>
+              <button
+                v-else
+                type="button"
+                :disabled="isTracking"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-55"
+                @click="handleTrackEvent()"
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 12l4-4" />
+                </svg>
+                <span>{{ isTracking ? '加入追踪中...' : '持续追踪' }}</span>
               </button>
 
               <button
@@ -565,10 +636,24 @@ onUnmounted(() => {
             @select-cite="handleSelectCite"
           />
         </div>
+
+        <div class="border-t border-[var(--ph-border)] pt-7">
+          <QaAskPanel
+            scope-type="event"
+            :scope-id="detail.event_id"
+            title="针对该事件深入追问"
+            placeholder="围绕本事件已核验报道提问，例如时间节点、关键数据或各方表态…"
+            :starter-questions="[
+              '核心时间节点与关键数据有哪些？',
+              '不同信源的报道侧重点有什么区别？',
+              '目前有哪些已披露的后续安排？',
+            ]"
+          />
+        </div>
       </article>
 
       <!-- Right Sticky Citations Rail (4 cols on xl, borderless open rail) -->
-      <aside class="xl:sticky xl:top-20 xl:col-span-4">
+      <aside class="min-w-0 xl:sticky xl:top-20 xl:col-span-4">
         <div class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-6.5rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6">
           <CitationSourceList
             :citations="detail.citations"

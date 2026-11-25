@@ -82,9 +82,12 @@ public class RadarService {
                 request.minMatchScore() != null ? request.minMatchScore() : DEFAULT_MIN_SCORE,
                 request.enabled() == null || request.enabled(),
                 null,
+                null,
+                null,
+                null,
                 now,
                 now,
-                "0.3"
+                "0.5"
         );
         RadarRuleDocument saved = radarRuleRepository.save(doc);
         publishSyncEvent("radar.upserted", saved);
@@ -128,10 +131,13 @@ public class RadarService {
                 existing.qdrantPointId(),
                 minScore,
                 enabled,
+                existing.originClusterId(),
+                existing.lastViewedAt(),
                 existing.lastMatchedAt(),
+                existing.latestDigest(),
                 existing.createdAt(),
                 Instant.now(),
-                "0.3"
+                existing.schemaVersion() != null ? existing.schemaVersion() : "0.5"
         );
         RadarRuleDocument saved = radarRuleRepository.save(updated);
         publishSyncEvent("radar.upserted", saved);
@@ -180,7 +186,12 @@ public class RadarService {
         return items == null ? List.of() : items;
     }
 
-    private static RadarResponse toResponse(RadarRuleDocument doc) {
+    public static RadarResponse toResponse(RadarRuleDocument doc) {
+        return toResponse(doc, 0, 0);
+    }
+
+    public static RadarResponse toResponse(RadarRuleDocument doc, int unreadCount, int totalMatchedCount) {
+        RadarRuleDocument.RadarDigestSnapshot digest = doc.latestDigest();
         return new RadarResponse(
                 doc.radarId(),
                 doc.name(),
@@ -190,7 +201,13 @@ public class RadarService {
                 safeList(doc.channelKeys()),
                 doc.minMatchScore(),
                 doc.enabled(),
+                doc.originClusterId(),
+                doc.lastViewedAt(),
                 doc.lastMatchedAt(),
+                unreadCount,
+                totalMatchedCount,
+                digest != null ? digest.summary() : null,
+                digest != null ? digest.generatedAt() : null,
                 doc.createdAt(),
                 doc.updatedAt()
         );

@@ -1,5 +1,12 @@
 import { requestApi, requestVoid } from '@/services/api';
-import type { RadarItem, RadarPatchRequest, RadarUpsertRequest } from '@/types/radars';
+import type {
+  RadarDigestPayload,
+  RadarItem,
+  RadarPatchRequest,
+  RadarTrackFromEventPayload,
+  RadarUpsertRequest,
+  RadarWorkspacePayload,
+} from '@/types/radars';
 
 export async function fetchRadars(): Promise<RadarItem[]> {
   return requestApi<RadarItem[]>('/api/v1/radars');
@@ -23,4 +30,42 @@ export async function deleteRadar(radarId: string): Promise<void> {
   return requestVoid(`/api/v1/radars/${encodeURIComponent(radarId)}`, {
     method: 'DELETE',
   });
+}
+
+export async function trackRadarFromEvent(eventId: string): Promise<RadarTrackFromEventPayload> {
+  return requestApi<RadarTrackFromEventPayload>(
+    `/api/v1/radars/from-event/${encodeURIComponent(eventId)}`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export async function getRadarWorkspace(
+  radarId: string,
+  limit?: number,
+): Promise<RadarWorkspacePayload> {
+  const qs = typeof limit === 'number' && limit > 0 ? `?limit=${limit}` : '';
+  return requestApi<RadarWorkspacePayload>(
+    `/api/v1/radars/${encodeURIComponent(radarId)}/workspace${qs}`,
+  );
+}
+
+export async function markRadarViewed(radarId: string): Promise<void> {
+  return requestVoid(`/api/v1/radars/${encodeURIComponent(radarId)}/mark-viewed`, {
+    method: 'POST',
+  });
+}
+
+export async function generateRadarDigest(
+  radarId: string,
+  force = false,
+): Promise<RadarDigestPayload> {
+  return requestApi<RadarDigestPayload>(
+    `/api/v1/radars/${encodeURIComponent(radarId)}/digest`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    },
+  );
 }

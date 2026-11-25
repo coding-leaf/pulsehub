@@ -3,21 +3,35 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from datetime import datetime
 from html import unescape
 from typing import Any, Literal
+from urllib.parse import urljoin
 
 import httpx
+from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, Field
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from pulsehub_worker.pipeline.cover_image import (
     extract_eastmoney_cover_image,
     extract_rss_cover_image,
+    sanitize_image_url,
 )
+
+logger = logging.getLogger(__name__)
+
+_QSTHEORY_ARTICLE_RE = re.compile(
+    r"(?:https?:)?//(?:www\.)?qstheory\.cn/(\d{8})/([0-9a-fA-F]{6,64})/c\.html"
+    r"|(?<![\w/])/(\d{8})/([0-9a-fA-F]{6,64})/c\.html"
+)
+_QSTHEORY_TITLE_SUFFIX_RE = re.compile(r"\s*[-_|—–]\s*求是网\s*$")
+QSTHEORY_ARTICLE_TIMEOUT_SECONDS = 10.0
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -36,7 +50,7 @@ class SourceConfig(BaseModel):
     source_id: str
     name: str
     region: Literal["domestic", "overseas"] = "domestic"
-    connector_type: Literal["rss", "eastmoney_json"] = "rss"
+    connector_type: Literal["rss", "eastmoney_json", "qstheory_html"] = "rss"
     base_url: str
     use_proxy: bool = False
     default_channel_key: str = "general_hot"
@@ -255,6 +269,163 @@ def _parse_eastmoney_json(raw_bytes: bytes, source: SourceConfig) -> list[RawCan
     return items
 
 
+def _decode_html_bytes(raw_bytes: bytes) -> str:
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("gb18030", errors="replace")
+
+
+def _extract_qstheory_links(homepage_html: str, base_url: str) -> list[tuple[str, str]]:
+    """Extract deduplicated (YYYYMMDD, canonical_https_url) pairs sorted newest-first."""
+    seen_keys: set[tuple[str, str]] = set()
+    ordered: list[tuple[str, str]] = []
+
+    def _add(date_str: str, hex_id: str) -> None:
+        key = (date_str, hex_id.lower())
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        ordered.append((date_str, f"https://www.qstheory.cn/{date_str}/{hex_id}/c.html"))
+
+    try:
+        soup = BeautifulSoup(homepage_html, "html.parser")
+        for anchor in soup.find_all("a", href=True):
+            href = urljoin(base_url, str(anchor["href"]).strip())
+            m = _QSTHEORY_ARTICLE_RE.search(href)
+            if m:
+                date_str = m.group(1) or m.group(3)
+                hex_id = m.group(2) or m.group(4)
+                if date_str and hex_id:
+                    _add(date_str, hex_id)
+    except Exception:
+        pass
+
+    for m in _QSTHEORY_ARTICLE_RE.finditer(homepage_html):
+        date_str = m.group(1) or m.group(3)
+        hex_id = m.group(2) or m.group(4)
+        if date_str and hex_id:
+            _add(date_str, hex_id)
+
+    ordered.sort(key=lambda pair: pair[0], reverse=True)
+    return ordered
+
+
+def _extract_meta_content(soup: BeautifulSoup, *names: str) -> str:
+    wanted = {n.lower() for n in names}
+    for meta in soup.find_all("meta"):
+        key = str(meta.get("name") or meta.get("property") or "").strip().lower()
+        if key in wanted:
+            content = str(meta.get("content") or "").strip()
+            if content:
+                return unescape(content)
+    return ""
+
+
+def _parse_qstheory_article_html(
+    article_html: str,
+    article_url: str,
+    date_str: str,
+    source: SourceConfig,
+) -> RawCandidate | None:
+    from pulsehub_worker.pipeline.cleaner import _QSTHEORY_TAIL_RE, _extract_html_text
+
+    soup = BeautifulSoup(article_html, "html.parser")
+    h1 = soup.find("h1")
+    title = (
+        _extract_meta_content(soup, "title", "og:title")
+        or (h1.get_text(" ", strip=True) if h1 else "")
+        or (soup.title.get_text(" ", strip=True) if soup.title else "")
+    )
+    title = _QSTHEORY_TITLE_SUFFIX_RE.sub("", re.sub(r"\s+", " ", title).strip()).strip()
+    if not title:
+        return None
+
+    published_raw = _extract_meta_content(
+        soup, "publishdate", "pubdate", "article:published_time"
+    )
+    if not published_raw:
+        published_raw = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]} 08:00:00"
+
+    meta_desc = _extract_meta_content(soup, "description", "og:description")
+
+    cover_raw = _extract_meta_content(soup, "og:image", "twitter:image")
+    cover_url = sanitize_image_url(cover_raw, base_url=article_url)
+    if not cover_url:
+        content_node = soup.find(attrs={"class": re.compile(r"highlight|content|article|main", re.I)})
+        cover_url = extract_rss_cover_image(
+            None,
+            str(content_node) if content_node is not None else article_html,
+            base_url=article_url,
+        )
+
+    body_text = _extract_html_text(article_html)
+    body_text = _QSTHEORY_TAIL_RE.sub("", body_text).strip()
+    if not body_text:
+        body_text = meta_desc or title
+
+    return RawCandidate(
+        source_id=source.source_id,
+        source_name=source.name,
+        url=article_url,
+        title=title,
+        summary=meta_desc or body_text[:240],
+        content_html=body_text,
+        cover_image_url=cover_url,
+        published_at_raw=published_raw,
+        channel_key=source.default_channel_key,
+        language="zh",
+    )
+
+
+def _fetch_qstheory_html(
+    homepage_bytes: bytes,
+    source: SourceConfig,
+    *,
+    proxy_url: str | None = None,
+    client: httpx.Client | None = None,
+) -> list[RawCandidate]:
+    """Two-step direct HTML scraper for qstheory.cn isolating single-article failures."""
+    homepage_html = _decode_html_bytes(homepage_bytes)
+    links = _extract_qstheory_links(homepage_html, source.base_url)[: source.effective_max_items()]
+    if not links:
+        return []
+
+    article_timeout = min(QSTHEORY_ARTICLE_TIMEOUT_SECONDS, float(source.timeout_seconds))
+    items: list[RawCandidate] = []
+
+    def _fetch_all(active_client: httpx.Client | None) -> None:
+        for date_str, article_url in links:
+            try:
+                resp = _http_get_with_retry(
+                    article_url,
+                    proxy_url=proxy_url,
+                    timeout_seconds=article_timeout,
+                    max_attempts=min(2, source.retry_attempts),
+                    retry_wait_seconds=source.retry_wait_seconds,
+                    client=active_client,
+                )
+                article_html = _decode_html_bytes(resp.content)
+                candidate = _parse_qstheory_article_html(article_html, article_url, date_str, source)
+                if candidate is not None:
+                    items.append(candidate)
+            except Exception as exc:
+                logger.warning("qstheory article fetch failed url=%s err=%s", article_url, exc)
+                continue
+
+    if client is not None:
+        _fetch_all(client)
+    else:
+        with httpx.Client(
+            proxy=proxy_url,
+            timeout=article_timeout,
+            follow_redirects=True,
+            trust_env=False,
+        ) as owned_client:
+            _fetch_all(owned_client)
+    return items
+
+
 class _TransientHttpError(Exception):
     """Retryable upstream 5xx response."""
 
@@ -347,6 +518,13 @@ def fetch_source(
         )
         if cfg.connector_type == "eastmoney_json":
             items = _parse_eastmoney_json(response.content, cfg)
+        elif cfg.connector_type == "qstheory_html":
+            items = _fetch_qstheory_html(
+                response.content,
+                cfg,
+                proxy_url=effective_proxy,
+                client=client,
+            )
         else:
             items = _parse_rss(response.content, cfg)
         elapsed_ms = int((time.perf_counter() - started) * 1000)

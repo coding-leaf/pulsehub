@@ -102,6 +102,8 @@ public class QuotaService {
             case WEBHOOK_PUSHES -> tierQuota.webhookPushes();
             case EXPORTS -> tierQuota.exports();
             case API_REQUESTS -> tierQuota.apiRequests();
+            case AI_QA -> tierQuota.aiQaPerDay();
+            case RADAR_DIGESTS -> tierQuota.radarDigestsPerDay();
         };
     }
 

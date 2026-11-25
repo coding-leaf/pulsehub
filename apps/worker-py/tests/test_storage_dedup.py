@@ -25,9 +25,11 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
     assert biz["compliance_policy"]["forbid_stock_recommendation"] is True
 
     sources = stores.sources.find({})
-    assert len(sources) >= 26
+    assert len(sources) >= 28
     source_ids = {s["source_id"] for s in sources}
-    assert {"ithome", "qbitai", "eastmoney", "hackernews", "techcrunch"}.issubset(source_ids)
+    assert {"ithome", "qbitai", "eastmoney", "hackernews", "techcrunch", "qstheory"}.issubset(
+        source_ids
+    )
     assert {s["default_channel_key"] for s in sources} == {
         "ai_tech",
         "business_industry",
@@ -40,7 +42,9 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
         {s["source_id"] for s in overseas}
     )
     assert all(s["use_proxy"] is True for s in overseas)
-    assert all(s["max_items_per_run"] == 15 for s in sources)
+    assert all(
+        s["max_items_per_run"] == (10 if s["source_id"] == "qstheory" else 15) for s in sources
+    )
     assert all("circuit_open_until" in s for s in sources)
 
     # heat_timeseries native Time-Series collection & ai_budget_daily uk_day index

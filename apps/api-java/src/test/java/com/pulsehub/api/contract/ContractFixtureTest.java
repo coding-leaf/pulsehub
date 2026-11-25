@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.messaging.OpsCommandPayload;
 import com.pulsehub.api.messaging.RadarMatchPayload;
 import com.pulsehub.api.messaging.RadarSyncPayload;
@@ -119,6 +120,31 @@ class ContractFixtureTest {
         assertThat(reserialized.get("source_id").asText()).isEqualTo("ithome");
         assertThat(reserialized.get("days").asInt()).isEqualTo(7);
         assertThat(reserialized.get("operator_id").asText()).isEqualTo("usr_admin_01");
+    }
+
+    @Test
+    void slice5AiRequestAndQaAnswerFixturesRoundtripSnakeCaseCleanly() throws IOException {
+        JsonNode aiReqNode = objectMapper.readTree(Files.readString(resolveFixture("stream_ai_request.json")));
+        assertThat(aiReqNode.get("schema_version").asText()).isEqualTo("0.5");
+        assertThat(aiReqNode.get("event_type").asText()).isEqualTo("qa.ask");
+        assertThat(aiReqNode.get("producer").asText()).isEqualTo("api-java");
+        assertThat(aiReqNode.get("payload").get("reply_key").asText())
+                .isEqualTo("pulse:rpc:reply:air_01j9xqa01");
+
+        String qaRaw = Files.readString(resolveFixture("qa_answer_sample.json"));
+        QaAskResponse qaResponse = objectMapper.readValue(qaRaw, QaAskResponse.class);
+        assertThat(qaResponse.qaId()).isEqualTo("qa_01j9xsample01");
+        assertThat(qaResponse.scopeType()).isEqualTo("event");
+        assertThat(qaResponse.insufficientEvidence()).isFalse();
+        assertThat(qaResponse.safetyStatus()).isEqualTo("passed");
+        assertThat(qaResponse.keyPoints()).hasSize(1);
+        assertThat(qaResponse.citations()).hasSize(1);
+
+        JsonNode qaReserialized = objectMapper.readTree(objectMapper.writeValueAsString(qaResponse));
+        assertThat(qaReserialized.has("qa_id")).isTrue();
+        assertThat(qaReserialized.has("key_points")).isTrue();
+        assertThat(qaReserialized.has("insufficient_evidence")).isTrue();
+        assertThat(qaReserialized.has("safety_status")).isTrue();
     }
 
     private static Path resolveFixture(String filename) {

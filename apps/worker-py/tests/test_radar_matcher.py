@@ -572,6 +572,7 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
     assert {idx["name"] for idx in stores.radar_rules.indexes} == {
         "uk_radar_id",
         "idx_user_enabled",
+        "idx_user_origin",
     }
     assert {idx["name"] for idx in stores.notification_channels.indexes} == {
         "uk_channel_config_id",
@@ -581,6 +582,17 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
         "uk_idempotency_key",
         "idx_user_created",
         "idx_user_inapp_read",
+        "idx_user_radar_inapp",
+    }
+    assert {idx["name"] for idx in stores.radar_digests.indexes} == {
+        "uk_digest_id",
+        "idx_radar_created",
+        "ttl_created_at",
+    }
+    assert {idx["name"] for idx in stores.qa_logs.indexes} == {
+        "uk_qa_id",
+        "idx_user_created",
+        "ttl_created_at",
     }
     assert {idx["name"] for idx in stores.quota_usage.indexes} == {"uk_user_day_metric"}
 

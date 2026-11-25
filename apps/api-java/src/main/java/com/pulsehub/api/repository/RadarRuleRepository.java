@@ -14,6 +14,8 @@ public interface RadarRuleRepository extends MongoRepository<RadarRuleDocument, 
 
     Optional<RadarRuleDocument> findByRadarIdAndUserId(String radarId, String userId);
 
+    Optional<RadarRuleDocument> findByUserIdAndOriginClusterId(String userId, String originClusterId);
+
     long countByUserId(String userId);
 
     long countByEnabledTrue();

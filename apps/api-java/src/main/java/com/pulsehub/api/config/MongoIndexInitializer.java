@@ -1,5 +1,6 @@
 package com.pulsehub.api.config;
 
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -39,6 +40,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureSlice1Indexes();
         ensureSlice2Indexes();
         ensureSlice3Indexes();
+        ensureSlice5Indexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -119,5 +121,43 @@ public class MongoIndexInitializer implements ApplicationRunner {
     private void ensureSlice3Indexes() {
         IndexOperations aiBudgetDaily = mongoTemplate.indexOps("ai_budget_daily");
         aiBudgetDaily.ensureIndex(new Index().on("day", Sort.Direction.ASC).named("uk_day").unique());
+    }
+
+    private void ensureSlice5Indexes() {
+        IndexOperations radars = mongoTemplate.indexOps("radar_rules");
+        radars.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("origin_cluster_id", Sort.Direction.ASC)
+                .named("idx_user_origin"));
+
+        IndexOperations deliveries = mongoTemplate.indexOps("delivery_logs");
+        deliveries.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("radar_id", Sort.Direction.ASC)
+                .on("channel_type", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_radar_inapp"));
+
+        IndexOperations radarDigests = mongoTemplate.indexOps("radar_digests");
+        radarDigests.ensureIndex(new Index().on("digest_id", Sort.Direction.ASC).named("uk_digest_id").unique());
+        radarDigests.ensureIndex(new Index()
+                .on("radar_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_radar_created"));
+        radarDigests.ensureIndex(new Index()
+                .on("created_at", Sort.Direction.ASC)
+                .named("ttl_created_at")
+                .expire(Duration.ofDays(90)));
+
+        IndexOperations qaLogs = mongoTemplate.indexOps("qa_logs");
+        qaLogs.ensureIndex(new Index().on("qa_id", Sort.Direction.ASC).named("uk_qa_id").unique());
+        qaLogs.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_created"));
+        qaLogs.ensureIndex(new Index()
+                .on("created_at", Sort.Direction.ASC)
+                .named("ttl_created_at")
+                .expire(Duration.ofDays(30)));
     }
 }

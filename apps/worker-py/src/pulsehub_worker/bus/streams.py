@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -18,11 +20,15 @@ STREAM_SUMMARY_COMPLETED = "pulse:summary_completed"
 STREAM_RADAR_SYNC = "pulse:radar_sync"
 STREAM_RADAR_MATCHES = "pulse:radar_matches"
 STREAM_OPS_COMMANDS = "pulse:ops_commands"
+STREAM_AI_REQUESTS = "pulse:ai_requests"
 STREAM_DLQ = "pulse:dlq"
 
 CONSUMER_GROUP_SYNTHESIS = "cg-worker-synthesis"
 CONSUMER_GROUP_RADARS = "cg-worker-radars"
 CONSUMER_GROUP_OPS = "cg-worker-ops"
+GROUP_AI_REQUESTS = "cg-worker-ai"
+CONSUMER_GROUP_AI = GROUP_AI_REQUESTS
+AI_RPC_REPLY_TTL_SECONDS = 60
 MAX_STREAM_LEN = 10_000
 MAX_DELIVERY_ATTEMPTS = 3
 
@@ -230,6 +236,7 @@ def _poll_stream_once(
     block_ms: int,
     min_idle_ms: int,
     stats: ConsumeStats,
+    max_delivery_attempts: int = MAX_DELIVERY_ATTEMPTS,
 ) -> None:
     entries = _read_pending_and_new(
         redis_client,
@@ -255,7 +262,7 @@ def _poll_stream_once(
             stats.acked += 1
         except Exception as exc:
             attempts = _record_failure_attempts(redis_client, stream, group, entry_id)
-            if attempts >= MAX_DELIVERY_ATTEMPTS:
+            if attempts >= max_delivery_attempts:
                 decoded_raw = {
                     (k.decode("utf-8") if isinstance(k, bytes) else str(k)): (
                         v.decode("utf-8") if isinstance(v, bytes) else str(v)
@@ -507,3 +514,125 @@ def consume_worker_streams(
     if ops_handler is not None:
         results["ops_commands"] = ops_stats
     return results
+
+
+def handle_ai_request(
+    stores: Any,
+    envelope: StreamEnvelope,
+    *,
+    llm: Any = None,
+    embedder: Any = None,
+) -> dict[str, Any]:
+    """Process a single pulse:ai_requests envelope and RPUSH+EXPIRE the JSON reply."""
+    from pulsehub_worker.ai.digest_engine import RadarDigestRequest, generate_radar_digest
+    from pulsehub_worker.ai.qa_engine import QaRequest, answer_question
+
+    payload = envelope.payload_dict()
+    reply_key = str(payload.get("reply_key") or "").strip()
+
+    try:
+        if envelope.event_type == "qa.ask":
+            req = QaRequest.model_validate(payload)
+            result = answer_question(stores, req, llm=llm, embedder=embedder)
+        elif envelope.event_type == "radar.digest":
+            digest_req = RadarDigestRequest.model_validate(payload)
+            result = generate_radar_digest(stores, digest_req, llm=llm)
+        else:
+            result = {
+                "ok": False,
+                "error_code": "INTERNAL_ERROR",
+                "message": f"Unsupported AI request event_type: {envelope.event_type}",
+            }
+    except Exception as exc:
+        logger.exception(
+            "AI RPC request failed event_type=%s trace_id=%s err=%s",
+            envelope.event_type,
+            envelope.trace_id,
+            exc,
+        )
+        result = {
+            "ok": False,
+            "error_code": "INTERNAL_ERROR",
+            "message": "AI 服务处理异常，请稍后重试",
+        }
+
+    if reply_key:
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        stores.redis.rpush(reply_key, encoded)
+        stores.redis.expire(reply_key, AI_RPC_REPLY_TTL_SECONDS)
+    return result
+
+
+def consume_ai_requests_once(
+    stores: Any,
+    llm: Any = None,
+    *,
+    embedder: Any = None,
+    consumer_name: str = "worker-ai-1",
+    count: int = 10,
+    block_ms: int = 0,
+    min_idle_ms: int = 60_000,
+) -> ConsumeStats:
+    """Poll pulse:ai_requests once via cg-worker-ai, RPUSH reply, and XACK."""
+    _ensure_consumer_group(stores.redis, STREAM_AI_REQUESTS, GROUP_AI_REQUESTS)
+    stats = ConsumeStats()
+    _poll_stream_once(
+        stores.redis,
+        STREAM_AI_REQUESTS,
+        GROUP_AI_REQUESTS,
+        lambda env: handle_ai_request(stores, env, llm=llm, embedder=embedder),
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+        stats=stats,
+        max_delivery_attempts=1,
+    )
+    return stats
+
+
+def consume_ai_requests_forever(
+    stores: Any,
+    llm: Any = None,
+    *,
+    embedder: Any = None,
+    stop_event: threading.Event | None = None,
+    consumer_name: str = "worker-ai-1",
+    count: int = 10,
+    block_ms: int = 500,
+    min_idle_ms: int = 60_000,
+    max_iterations: int | None = None,
+) -> ConsumeStats:
+    """Dedicated consumer loop for pulse:ai_requests (runs in its own daemon thread)."""
+    stats = ConsumeStats()
+    group_ready = False
+    iteration = 0
+    while (stop_event is None or not stop_event.is_set()) and (
+        max_iterations is None or iteration < max_iterations
+    ):
+        iteration += 1
+        try:
+            if not group_ready:
+                _ensure_consumer_group(stores.redis, STREAM_AI_REQUESTS, GROUP_AI_REQUESTS)
+                group_ready = True
+            _poll_stream_once(
+                stores.redis,
+                STREAM_AI_REQUESTS,
+                GROUP_AI_REQUESTS,
+                lambda env: handle_ai_request(stores, env, llm=llm, embedder=embedder),
+                consumer_name=consumer_name,
+                count=count,
+                block_ms=block_ms,
+                min_idle_ms=min_idle_ms,
+                stats=stats,
+                max_delivery_attempts=1,
+            )
+        except Exception as exc:
+            if "NOGROUP" in str(exc) or not group_ready:
+                group_ready = False
+            logger.warning("AI requests consumer loop error: %s", exc)
+            if stop_event is not None:
+                stop_event.wait(timeout=0.5)
+            else:
+                time.sleep(0.5)
+    return stats

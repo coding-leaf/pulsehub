@@ -2,7 +2,13 @@ export type UserRole = 'user' | 'admin';
 
 export type PlanTier = 'beta_free' | 'pro';
 
-export type QuotaMetric = 'radar_matches' | 'webhook_pushes' | 'exports' | 'api_requests';
+export type QuotaMetric =
+  | 'radar_matches'
+  | 'webhook_pushes'
+  | 'exports'
+  | 'api_requests'
+  | 'ai_qa'
+  | 'radar_digests';
 
 export interface UserProfile {
   user_id: string;

@@ -69,7 +69,7 @@ class QuotaAndRateLimitTest {
         QuotaService quotaService = new QuotaService(mongoTemplate, repo, PROPS);
         List<QuotaItemResponse> quotas = quotaService.getTodayQuotas("usr_1", "beta_free");
 
-        assertThat(quotas).hasSize(4);
+        assertThat(quotas).hasSize(6);
         assertThat(quotas).anySatisfy(q -> {
             assertThat(q.metric()).isEqualTo("radar_matches");
             assertThat(q.used()).isZero();
@@ -79,6 +79,16 @@ class QuotaAndRateLimitTest {
             assertThat(q.metric()).isEqualTo("exports");
             assertThat(q.used()).isEqualTo(7);
             assertThat(q.limit()).isEqualTo(30);
+        });
+        assertThat(quotas).anySatisfy(q -> {
+            assertThat(q.metric()).isEqualTo("ai_qa");
+            assertThat(q.used()).isZero();
+            assertThat(q.limit()).isEqualTo(20);
+        });
+        assertThat(quotas).anySatisfy(q -> {
+            assertThat(q.metric()).isEqualTo("radar_digests");
+            assertThat(q.used()).isZero();
+            assertThat(q.limit()).isEqualTo(10);
         });
     }
 

@@ -3,12 +3,13 @@ package com.pulsehub.api.domain;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.PersistenceCreator;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 /**
- * Personal topic radar rule document aligned with contracts/mongodb-schema.md (v0.3).
+ * Personal topic radar rule document aligned with contracts/mongodb-schema.md (v0.5).
  */
 @Document(collection = "radar_rules")
 public record RadarRuleDocument(
@@ -24,9 +25,61 @@ public record RadarRuleDocument(
         @Field("qdrant_point_id") Long qdrantPointId,
         @Field("min_match_score") double minMatchScore,
         @Field("enabled") boolean enabled,
+        @Field("origin_cluster_id") String originClusterId,
+        @Field("last_viewed_at") Instant lastViewedAt,
         @Field("last_matched_at") Instant lastMatchedAt,
+        @Field("latest_digest") RadarDigestSnapshot latestDigest,
         @Field("created_at") Instant createdAt,
         @Field("updated_at") Instant updatedAt,
         @Field("schema_version") String schemaVersion
 ) {
+
+    @PersistenceCreator
+    public RadarRuleDocument {
+    }
+
+    /**
+     * Backward-compatible 16-arg constructor for pre-Slice-5 callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            Instant lastMatchedAt,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities, semanticQuery, channelKeys,
+                qdrantPointId, minMatchScore, enabled, null, null, lastMatchedAt, null,
+                createdAt, updatedAt, schemaVersion
+        );
+    }
+
+    public record RadarDigestSnapshot(
+            @Field("digest_id") String digestId,
+            @Field("summary") String summary,
+            @Field("key_changes") List<DigestKeyChange> keyChanges,
+            @Field("citations") List<EventDocument.Citation> citations,
+            @Field("covered_event_count") int coveredEventCount,
+            @Field("source_event_ids") List<String> sourceEventIds,
+            @Field("generated_at") Instant generatedAt
+    ) {
+        public record DigestKeyChange(
+                @Field("fact") String fact,
+                @Field("event_id") String eventId,
+                @Field("cite_id") String citeId
+        ) {
+        }
+    }
 }

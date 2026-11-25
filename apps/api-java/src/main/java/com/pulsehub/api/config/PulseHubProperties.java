@@ -53,8 +53,8 @@ public record PulseHubProperties(
             TierQuota pro
     ) {
         public QuotasProperties {
-            betaFree = betaFree != null ? betaFree : new TierQuota(10, 100, 50, 30, 500);
-            pro = pro != null ? pro : new TierQuota(100, 5000, 1000, 500, 10000);
+            betaFree = betaFree != null ? betaFree : new TierQuota(10, 100, 50, 30, 500, 20, 10);
+            pro = pro != null ? pro : new TierQuota(100, 5000, 1000, 500, 10000, 200, 100);
         }
 
         public TierQuota forPlan(String planTier) {
@@ -67,7 +67,9 @@ public record PulseHubProperties(
             int radarMatches,
             int webhookPushes,
             int exports,
-            int apiRequests
+            int apiRequests,
+            int aiQaPerDay,
+            int radarDigestsPerDay
     ) {
         public TierQuota {
             radarLimit = radarLimit > 0 ? radarLimit : 10;
@@ -75,6 +77,18 @@ public record PulseHubProperties(
             webhookPushes = webhookPushes > 0 ? webhookPushes : 50;
             exports = exports > 0 ? exports : 30;
             apiRequests = apiRequests > 0 ? apiRequests : 500;
+            aiQaPerDay = aiQaPerDay > 0 ? aiQaPerDay : 20;
+            radarDigestsPerDay = radarDigestsPerDay > 0 ? radarDigestsPerDay : 10;
+        }
+
+        public TierQuota(
+                int radarLimit,
+                int radarMatches,
+                int webhookPushes,
+                int exports,
+                int apiRequests
+        ) {
+            this(radarLimit, radarMatches, webhookPushes, exports, apiRequests, 20, 10);
         }
     }
 

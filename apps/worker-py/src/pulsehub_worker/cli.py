@@ -114,7 +114,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     from pulsehub_worker.ai.safety import DeepSeekLlmClient
-    from pulsehub_worker.bus.streams import consume_worker_streams
+    from pulsehub_worker.bus.streams import (
+        consume_ai_requests_forever,
+        consume_ai_requests_once,
+        consume_worker_streams,
+    )
     from pulsehub_worker.pipeline.clustering import SiliconFlowEmbedder
     from pulsehub_worker.pipeline.ops_handler import handle_ops_command
     from pulsehub_worker.pipeline.runner import run_pipeline_once
@@ -138,21 +142,72 @@ def main(argv: Sequence[str] | None = None) -> int:
         ops_llm = llm if settings.deepseek_api_key else None
         max_iter = 1 if args.once else args.max_iterations
         block_ms = 0 if args.once else 500
-        stats = consume_worker_streams(
-            stores,
-            llm,
-            embedder=embedder,
-            ops_handler=lambda envelope: handle_ops_command(
+
+        ai_stores = StorageContext.from_settings(settings)
+        ai_llm = DeepSeekLlmClient(settings)
+        ai_embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+
+        if args.once:
+            consume_ai_requests_once(
+                ai_stores,
+                ai_llm,
+                embedder=ai_embedder,
+                consumer_name=f"{args.consumer}-ai",
+                block_ms=0,
+            )
+            stats = consume_worker_streams(
                 stores,
-                settings,
-                envelope,
+                llm,
                 embedder=embedder,
-                llm=ops_llm,
-            ),
-            consumer_name=args.consumer,
-            block_ms=block_ms,
-            max_iterations=max_iter,
-        )
+                ops_handler=lambda envelope: handle_ops_command(
+                    stores,
+                    settings,
+                    envelope,
+                    embedder=embedder,
+                    llm=ops_llm,
+                ),
+                consumer_name=args.consumer,
+                block_ms=block_ms,
+                max_iterations=max_iter,
+            )
+        else:
+            stop_event = threading.Event()
+            ai_thread = threading.Thread(
+                target=consume_ai_requests_forever,
+                args=(ai_stores, ai_llm),
+                kwargs={
+                    "embedder": ai_embedder,
+                    "stop_event": stop_event,
+                    "consumer_name": f"{args.consumer}-ai",
+                    "block_ms": block_ms,
+                    "max_iterations": max_iter,
+                },
+                name="pulse-ai-requests-consumer",
+                daemon=True,
+            )
+            ai_thread.start()
+            try:
+                stats = consume_worker_streams(
+                    stores,
+                    llm,
+                    embedder=embedder,
+                    ops_handler=lambda envelope: handle_ops_command(
+                        stores,
+                        settings,
+                        envelope,
+                        embedder=embedder,
+                        llm=ops_llm,
+                    ),
+                    consumer_name=args.consumer,
+                    block_ms=block_ms,
+                    max_iterations=max_iter,
+                )
+            finally:
+                if max_iter is None:
+                    stop_event.set()
+                ai_thread.join(timeout=5.0)
+                stop_event.set()
+
         payload = {k: v.model_dump() for k, v in stats.items()}
         print(json.dumps(payload, ensure_ascii=False))
         return 0

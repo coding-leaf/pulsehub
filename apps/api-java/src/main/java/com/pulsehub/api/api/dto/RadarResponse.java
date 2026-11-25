@@ -16,8 +16,37 @@ public record RadarResponse(
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") double minMatchScore,
         @JsonProperty("enabled") boolean enabled,
+        @JsonProperty("origin_cluster_id") String originClusterId,
+        @JsonProperty("last_viewed_at") Instant lastViewedAt,
         @JsonProperty("last_matched_at") Instant lastMatchedAt,
+        @JsonProperty("unread_count") int unreadCount,
+        @JsonProperty("total_matched_count") int totalMatchedCount,
+        @JsonProperty("latest_digest_summary") String latestDigestSummary,
+        @JsonProperty("latest_digest_at") Instant latestDigestAt,
         @JsonProperty("created_at") Instant createdAt,
         @JsonProperty("updated_at") Instant updatedAt
 ) {
+
+    /**
+     * Backward-compatible 11-arg constructor for pre-Slice-5 callers and tests.
+     */
+    public RadarResponse(
+            String radarId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled,
+            Instant lastMatchedAt,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(
+                radarId, name, semanticQuery, keywords, entities, channelKeys,
+                minMatchScore, enabled, null, null, lastMatchedAt, 0, 0,
+                null, null, createdAt, updatedAt
+        );
+    }
 }

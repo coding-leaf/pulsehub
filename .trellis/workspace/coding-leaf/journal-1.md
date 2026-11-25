@@ -53,3 +53,27 @@ Archived legacy handover docs and obsolete tasks, upgraded contracts to v0.2 wit
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: UI Design System Redesign & Stage-2 Depth Polish
+<!-- trellis-session: v=2 fp=b0153c88d7a1d522 -->
+
+**Date**: 2026-11-25
+**Task**: UI Design System Redesign & Stage-2 Depth Polish
+**Branch**: `main`
+
+### Summary
+
+Established .trellis/spec/frontend/design-system.md, redesigned apps/web into a Perplexity-style 64px slim icon-rail light-first editorial canvas (zero glow, natural Chinese copy, borderless Event Detail with adaptive metrics and instant cite highlighting, ready-only plaza feed), upgraded worker-py Stage-2 summary depth and configurable max_tokens (2048/4096) with live verification, and passed all web/worker gates.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2e76051` | docs(spec): add frontend visual design system specification |
+| `95227ad` | feat(web): redesign UI into Perplexity 64px icon-rail light-first editorial canvas |
+| `f97ab5b` | feat(worker): deepen Stage-2 summary prompt, context window, and configurable max_tokens |
+
+### Status
+
+[OK] **Completed**

@@ -20,6 +20,37 @@ def _get_nested(doc: dict[str, Any], key: str) -> Any:
     return cur
 
 
+def _set_nested(doc: dict[str, Any], key: str, value: Any) -> None:
+    if "." not in key:
+        doc[key] = value
+        return
+    parts = key.split(".")
+    cur = doc
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            cur[part] = nxt
+        cur = nxt
+    cur[parts[-1]] = value
+
+
+def _inc_nested(doc: dict[str, Any], key: str, delta: Any) -> None:
+    if "." not in key:
+        doc[key] = (doc.get(key) or 0) + delta
+        return
+    parts = key.split(".")
+    cur = doc
+    for part in parts[:-1]:
+        nxt = cur.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            cur[part] = nxt
+        cur = nxt
+    leaf = parts[-1]
+    cur[leaf] = (cur.get(leaf) or 0) + delta
+
+
 def _cmp_dt(val: Any) -> Any:
     if isinstance(val, datetime) and val.tzinfo is None:
         return val.replace(tzinfo=timezone.utc)
@@ -103,10 +134,10 @@ class FakeCollection:
             if _match_filter(d, query):
                 if "$set" in update:
                     for k, v in update["$set"].items():
-                        d[k] = copy.deepcopy(v)
+                        _set_nested(d, k, copy.deepcopy(v))
                 if "$inc" in update:
                     for k, v in update["$inc"].items():
-                        d[k] = (d.get(k) or 0) + v
+                        _inc_nested(d, k, v)
                 self.docs[idx] = d
                 return FakeUpdateResult(upserted_id=None, modified_count=1)
 
@@ -116,16 +147,16 @@ class FakeCollection:
         new_doc: dict[str, Any] = {}
         for k, v in query.items():
             if not k.startswith("$") and not isinstance(v, dict):
-                new_doc[k] = copy.deepcopy(v)
+                _set_nested(new_doc, k, copy.deepcopy(v))
         if "$setOnInsert" in update:
             for k, v in update["$setOnInsert"].items():
-                new_doc[k] = copy.deepcopy(v)
+                _set_nested(new_doc, k, copy.deepcopy(v))
         if "$set" in update:
             for k, v in update["$set"].items():
-                new_doc[k] = copy.deepcopy(v)
+                _set_nested(new_doc, k, copy.deepcopy(v))
         if "$inc" in update:
             for k, v in update["$inc"].items():
-                new_doc[k] = (new_doc.get(k) or 0) + v
+                _inc_nested(new_doc, k, v)
         self.docs.append(new_doc)
         return FakeUpdateResult(upserted_id=f"fake_{len(self.docs)}", modified_count=0)
 

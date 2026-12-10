@@ -389,5 +389,21 @@ class AdminOpsServiceTest {
         AdminAiBudgetPayload emptyPayload = service.resetAiBudgetCircuit();
         assertThat(emptyPayload.circuitOpen()).isFalse();
         assertThat(emptyPayload.budgetLimitUsd()).isEqualTo(5.0);
+        assertThat(emptyPayload.emergencyStop()).isFalse();
+
+        Document activeEmergencyConfig = new Document("_id", "global")
+                .append("daily_budget_usd", 12.0)
+                .append("emergency_stop", true);
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_config")))
+                .thenReturn(activeEmergencyConfig);
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(Document.class), eq("ai_budget_daily"))).thenReturn(updated);
+        AdminAiBudgetPayload emergencyPayload = service.resetAiBudgetCircuit();
+        assertThat(emergencyPayload.circuitOpen()).isFalse();
+        assertThat(emergencyPayload.budgetLimitUsd()).isEqualTo(12.0);
+        assertThat(emergencyPayload.emergencyStop()).isTrue();
+        verify(mongoTemplate, never()).findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(Document.class), eq("ai_budget_config"));
+        verify(mongoTemplate, never()).updateFirst(any(Query.class), any(Update.class), eq("ai_budget_config"));
     }
 }

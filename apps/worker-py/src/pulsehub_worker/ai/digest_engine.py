@@ -208,6 +208,7 @@ def generate_radar_digest(
             settings,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
+            operation="radar_digest",
             now=ref_now,
         )
         parsed = parse_json_object(raw_resp)

@@ -107,5 +107,35 @@ class AdminOverviewServiceTest {
         assertThat(overview.sourcesOpenCircuitTotal()).isEqualTo(0L);
         assertThat(overview.dlqCount()).isEqualTo(0L);
         assertThat(overview.recentRunsFailed24h()).isEqualTo(0L);
+        assertThat(overview.aiTokensUsedToday()).isZero();
+        assertThat(overview.aiTokenLimitToday()).isEqualTo(2_000_000L);
+        assertThat(overview.aiEmergencyStop()).isFalse();
+    }
+
+    @Test
+    void readsDynamicBudgetConfigAndTokensUsedTodayWhenConfigExists() {
+        Document configDoc = new Document("_id", "global")
+                .append("daily_budget_usd", 15.0)
+                .append("daily_token_limit", 4_500_000L)
+                .append("emergency_stop", true);
+        Document budgetDoc = new Document("day", "2026-11-27")
+                .append("total_cost_usd", 1.5)
+                .append("total_tokens", 123_456L)
+                .append("budget_limit_usd", 5.0)
+                .append("circuit_open", false);
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_config")))
+                .thenReturn(configDoc);
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_daily")))
+                .thenReturn(budgetDoc);
+        when(mongoTemplate.count(any(Query.class), eq("sources"))).thenReturn(0L);
+        when(mongoTemplate.count(any(Query.class), eq("pipeline_runs"))).thenReturn(0L);
+        when(streamOps.size(StreamTopics.DLQ)).thenReturn(0L);
+
+        AdminOverviewResponse overview = service.getOverview();
+
+        assertThat(overview.aiBudgetLimitUsd()).isEqualTo(15.0);
+        assertThat(overview.aiTokensUsedToday()).isEqualTo(123_456L);
+        assertThat(overview.aiTokenLimitToday()).isEqualTo(4_500_000L);
+        assertThat(overview.aiEmergencyStop()).isTrue();
     }
 }

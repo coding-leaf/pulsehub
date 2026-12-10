@@ -68,6 +68,9 @@ export interface AdminOverviewPayload {
   ai_budget_used_usd?: number;
   ai_budget_limit_usd?: number;
   ai_circuit_open?: boolean;
+  ai_tokens_used_today?: number;
+  ai_token_limit_today?: number;
+  ai_emergency_stop?: boolean;
   sources_enabled_total?: number;
   sources_open_circuit_total?: number;
   dlq_count?: number;

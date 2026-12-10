@@ -515,7 +515,7 @@ def test_ai_budget_daily_circuit_breaker_fail_closed() -> None:
             "updated_at": now,
         }
     )
-    outcome = summarize_cluster(stores, spy_llm, "evt_pass_budget")
+    outcome = summarize_cluster(stores, spy_llm, "evt_pass_budget", now=now)
     assert spy_llm.calls == 0
     assert outcome.status == "failed"
     assert outcome.reason == "ai_budget_circuit_open"

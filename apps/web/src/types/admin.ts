@@ -106,4 +106,84 @@ export interface AdminAiBudgetPayload {
   circuit_open: boolean;
   total_cost_usd: number;
   budget_limit_usd: number;
+  emergency_stop?: boolean;
+}
+
+export type AdminAiOperationKey =
+  | 'stage1_screen'
+  | 'stage2_summary'
+  | 'ai_qa'
+  | 'radar_digest'
+  | 'other';
+
+export interface AdminAiBudgetConfigPayload {
+  daily_budget_usd: number;
+  daily_token_limit: number;
+  prompt_usd_per_1m: number;
+  completion_usd_per_1m: number;
+  usd_to_cny_rate: number;
+  emergency_stop: boolean;
+  emergency_stop_reason?: string | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AdminAiBudgetConfigUpdateRequest {
+  daily_budget_usd: number;
+  daily_token_limit: number;
+  prompt_usd_per_1m: number;
+  completion_usd_per_1m: number;
+  usd_to_cny_rate: number;
+}
+
+export interface AdminAiEmergencyStopRequest {
+  enabled: boolean;
+  reason?: string | null;
+}
+
+export interface AdminAiOperationBreakdownItem {
+  operation: AdminAiOperationKey;
+  label: string;
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_cny: number;
+  share_pct: number;
+}
+
+export interface AdminAiDailyBillingItem {
+  day: string;
+  call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  total_cost_cny: number;
+  budget_limit_usd: number;
+  token_limit: number;
+  circuit_open: boolean;
+  effective_blocked: boolean;
+  blocked_count: number;
+  breakdown: AdminAiOperationBreakdownItem[];
+}
+
+export interface AdminAiBillingPeriodSummary {
+  call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  total_cost_cny: number;
+  blocked_count: number;
+  breakdown: AdminAiOperationBreakdownItem[];
+}
+
+export interface AdminAiBillingPayload {
+  config: AdminAiBudgetConfigPayload;
+  today: AdminAiDailyBillingItem;
+  period_days: number;
+  period_summary: AdminAiBillingPeriodSummary;
+  daily: AdminAiDailyBillingItem[];
 }

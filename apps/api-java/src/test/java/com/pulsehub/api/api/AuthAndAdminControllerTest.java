@@ -9,11 +9,19 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.pulsehub.api.api.dto.AdminAiBillingPeriodSummaryDto;
+import com.pulsehub.api.api.dto.AdminAiBillingResponse;
+import com.pulsehub.api.api.dto.AdminAiBudgetConfigPayload;
+import com.pulsehub.api.api.dto.AdminAiBudgetConfigUpdateRequest;
 import com.pulsehub.api.api.dto.AdminAiBudgetPayload;
+import com.pulsehub.api.api.dto.AdminAiDailyBillingItemDto;
+import com.pulsehub.api.api.dto.AdminAiEmergencyStopRequest;
+import com.pulsehub.api.api.dto.AdminAiOperationBreakdownDto;
 import com.pulsehub.api.api.dto.AdminDlqItem;
 import com.pulsehub.api.api.dto.AdminDlqListPayload;
 import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
@@ -42,6 +50,7 @@ import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.security.AuthInterceptor;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
+import com.pulsehub.api.service.AdminAiBillingService;
 import com.pulsehub.api.service.AdminOpsService;
 import com.pulsehub.api.service.AdminOverviewService;
 import com.pulsehub.api.service.AuthService;
@@ -82,6 +91,9 @@ class AuthAndAdminControllerTest {
 
     @MockitoBean
     private AdminOpsService adminOpsService;
+
+    @MockitoBean
+    private AdminAiBillingService adminAiBillingService;
 
     @MockitoBean
     private EventQueryService eventQueryService;
@@ -183,7 +195,14 @@ class AuthAndAdminControllerTest {
                 get("/api/v1/admin/safety-stats"),
                 get("/api/v1/admin/dlq"),
                 post("/api/v1/admin/dlq/1732548000-0/replay"),
-                post("/api/v1/admin/ai-budget/reset-circuit")
+                post("/api/v1/admin/ai-budget/reset-circuit"),
+                get("/api/v1/admin/ai-budget/billing?days=7"),
+                put("/api/v1/admin/ai-budget/config")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"daily_budget_usd\":10.0,\"daily_token_limit\":3000000,\"prompt_usd_per_1m\":0.27,\"completion_usd_per_1m\":1.10,\"usd_to_cny_rate\":7.2}"),
+                post("/api/v1/admin/ai-budget/emergency-stop")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}")
         );
 
         for (var builder : requests) {
@@ -208,7 +227,16 @@ class AuthAndAdminControllerTest {
                 get("/api/v1/admin/safety-stats").header("Authorization", "Bearer " + userToken),
                 get("/api/v1/admin/dlq").header("Authorization", "Bearer " + userToken),
                 post("/api/v1/admin/dlq/1732548000-0/replay").header("Authorization", "Bearer " + userToken),
-                post("/api/v1/admin/ai-budget/reset-circuit").header("Authorization", "Bearer " + userToken)
+                post("/api/v1/admin/ai-budget/reset-circuit").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/ai-budget/billing?days=7").header("Authorization", "Bearer " + userToken),
+                put("/api/v1/admin/ai-budget/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"daily_budget_usd\":10.0,\"daily_token_limit\":3000000,\"prompt_usd_per_1m\":0.27,\"completion_usd_per_1m\":1.10,\"usd_to_cny_rate\":7.2}"),
+                post("/api/v1/admin/ai-budget/emergency-stop")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}")
         );
 
         for (var builder : userRequests) {
@@ -319,6 +347,55 @@ class AuthAndAdminControllerTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.circuit_open").value(false));
+
+        AdminAiBudgetConfigPayload cfg = new AdminAiBudgetConfigPayload(
+                12.0, 3_500_000L, 0.27, 1.10, 7.20, false, null, "admin@pulsehub.local",
+                Instant.parse("2026-11-27T12:00:00Z")
+        );
+        List<AdminAiOperationBreakdownDto> breakdown = List.of(
+                new AdminAiOperationBreakdownDto("stage1_screen", "Stage-1 合规审校", 10L, 1000L, 500L, 1500L, 0.0008, 0.0058, 100.0)
+        );
+        AdminAiDailyBillingItemDto todayItem = new AdminAiDailyBillingItemDto(
+                "2026-11-27", 10L, 1000L, 500L, 1500L, 0.0008, 0.0058, 12.0, 3_500_000L, false, false, 0L, breakdown
+        );
+        when(adminAiBillingService.getBilling(7)).thenReturn(new AdminAiBillingResponse(
+                cfg,
+                todayItem,
+                7,
+                new AdminAiBillingPeriodSummaryDto(10L, 1000L, 500L, 1500L, 0.0008, 0.0058, 0L, breakdown),
+                List.of(todayItem)
+        ));
+        when(adminAiBillingService.updateConfig(any(), any(AdminAiBudgetConfigUpdateRequest.class))).thenReturn(cfg);
+        when(adminAiBillingService.setEmergencyStop(any(), any(AdminAiEmergencyStopRequest.class))).thenReturn(
+                new AdminAiBudgetConfigPayload(
+                        12.0, 3_500_000L, 0.27, 1.10, 7.20, true, "cost audit", "admin@pulsehub.local",
+                        Instant.parse("2026-11-27T12:05:00Z")
+                )
+        );
+
+        mockMvc.perform(get("/api/v1/admin/ai-budget/billing?days=7")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.period_days").value(7))
+                .andExpect(jsonPath("$.data.config.daily_budget_usd").value(12.0))
+                .andExpect(jsonPath("$.data.today.breakdown[0].operation").value("stage1_screen"))
+                .andExpect(jsonPath("$.data.period_summary.total_tokens").value(1500));
+
+        mockMvc.perform(put("/api/v1/admin/ai-budget/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"daily_budget_usd\":12.0,\"daily_token_limit\":3500000,\"prompt_usd_per_1m\":0.27,\"completion_usd_per_1m\":1.10,\"usd_to_cny_rate\":7.20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.daily_token_limit").value(3500000));
+
+        mockMvc.perform(post("/api/v1/admin/ai-budget/emergency-stop")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true,\"reason\":\"cost audit\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.emergency_stop").value(true))
+                .andExpect(jsonPath("$.data.emergency_stop_reason").value("cost audit"));
     }
 
     @Test

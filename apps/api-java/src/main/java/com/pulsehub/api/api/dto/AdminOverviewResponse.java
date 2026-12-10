@@ -14,6 +14,9 @@ public record AdminOverviewResponse(
         @JsonProperty("ai_budget_used_usd") double aiBudgetUsedUsd,
         @JsonProperty("ai_budget_limit_usd") double aiBudgetLimitUsd,
         @JsonProperty("ai_circuit_open") boolean aiCircuitOpen,
+        @JsonProperty("ai_tokens_used_today") long aiTokensUsedToday,
+        @JsonProperty("ai_token_limit_today") long aiTokenLimitToday,
+        @JsonProperty("ai_emergency_stop") boolean aiEmergencyStop,
         @JsonProperty("sources_enabled_total") long sourcesEnabledTotal,
         @JsonProperty("sources_open_circuit_total") long sourcesOpenCircuitTotal,
         @JsonProperty("dlq_count") long dlqCount,
@@ -35,6 +38,9 @@ public record AdminOverviewResponse(
                 blockedClustersTotal,
                 0.0,
                 5.0,
+                false,
+                0L,
+                2_000_000L,
                 false,
                 0L,
                 0L,
@@ -64,10 +70,46 @@ public record AdminOverviewResponse(
                 aiBudgetUsedUsd,
                 aiBudgetLimitUsd,
                 aiCircuitOpen,
+                0L,
+                2_000_000L,
+                false,
                 sourcesEnabledTotal,
                 sourcesOpenCircuitTotal,
                 0L,
                 0L
+        );
+    }
+
+    public AdminOverviewResponse(
+            long usersTotal,
+            long activeRadarsTotal,
+            long deliveries24h,
+            long passedEventsTotal,
+            long blockedClustersTotal,
+            double aiBudgetUsedUsd,
+            double aiBudgetLimitUsd,
+            boolean aiCircuitOpen,
+            long sourcesEnabledTotal,
+            long sourcesOpenCircuitTotal,
+            long dlqCount,
+            long recentRunsFailed24h
+    ) {
+        this(
+                usersTotal,
+                activeRadarsTotal,
+                deliveries24h,
+                passedEventsTotal,
+                blockedClustersTotal,
+                aiBudgetUsedUsd,
+                aiBudgetLimitUsd,
+                aiCircuitOpen,
+                0L,
+                2_000_000L,
+                false,
+                sourcesEnabledTotal,
+                sourcesOpenCircuitTotal,
+                dlqCount,
+                recentRunsFailed24h
         );
     }
 }

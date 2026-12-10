@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, field_validator
+from redis import exceptions as redis_exceptions
 
 logger = logging.getLogger(__name__)
 
@@ -169,9 +170,26 @@ def _read_pending_and_new(
             claimed_msgs = claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
             for entry_id, fields in claimed_msgs:
                 entries.append((_decode_entry_id(entry_id), fields))
+        except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as exc:
+            logger.warning(
+                "Transient Redis error auto-claiming stream=%s group=%s: %s",
+                stream,
+                group,
+                exc,
+            )
+            return entries
         except Exception as exc:
             if "NOGROUP" in str(exc):
-                _ensure_consumer_group(redis_client, stream, group)
+                try:
+                    _ensure_consumer_group(redis_client, stream, group)
+                except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as ensure_exc:
+                    logger.warning(
+                        "Transient Redis error ensuring group during autoclaim stream=%s group=%s: %s",
+                        stream,
+                        group,
+                        ensure_exc,
+                    )
+                    return entries
 
     if len(entries) < count:
         try:
@@ -182,17 +200,34 @@ def _read_pending_and_new(
                 count=count - len(entries),
                 block=block_ms,
             )
+        except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as exc:
+            logger.warning(
+                "Transient Redis error reading stream=%s group=%s: %s",
+                stream,
+                group,
+                exc,
+            )
+            return entries
         except Exception as exc:
             if "NOGROUP" not in str(exc):
                 raise
-            _ensure_consumer_group(redis_client, stream, group)
-            resp = redis_client.xreadgroup(
-                group,
-                consumer_name,
-                {stream: ">"},
-                count=count - len(entries),
-                block=block_ms,
-            )
+            try:
+                _ensure_consumer_group(redis_client, stream, group)
+                resp = redis_client.xreadgroup(
+                    group,
+                    consumer_name,
+                    {stream: ">"},
+                    count=count - len(entries),
+                    block=block_ms,
+                )
+            except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as retry_exc:
+                logger.warning(
+                    "Transient Redis error after group ensure stream=%s group=%s: %s",
+                    stream,
+                    group,
+                    retry_exc,
+                )
+                return entries
         for _stream_name, msgs in resp or []:
             for entry_id, fields in msgs:
                 entries.append((_decode_entry_id(entry_id), fields))

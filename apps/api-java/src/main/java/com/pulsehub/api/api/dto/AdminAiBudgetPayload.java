@@ -9,6 +9,16 @@ public record AdminAiBudgetPayload(
         @JsonProperty("day") String day,
         @JsonProperty("circuit_open") boolean circuitOpen,
         @JsonProperty("total_cost_usd") double totalCostUsd,
-        @JsonProperty("budget_limit_usd") double budgetLimitUsd
+        @JsonProperty("budget_limit_usd") double budgetLimitUsd,
+        @JsonProperty("emergency_stop") boolean emergencyStop
 ) {
+
+    public AdminAiBudgetPayload(
+            String day,
+            boolean circuitOpen,
+            double totalCostUsd,
+            double budgetLimitUsd
+    ) {
+        this(day, circuitOpen, totalCostUsd, budgetLimitUsd, false);
+    }
 }

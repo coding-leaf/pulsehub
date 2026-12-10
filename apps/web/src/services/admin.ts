@@ -1,6 +1,10 @@
 import { requestApi } from '@/services/api';
 import type {
+  AdminAiBillingPayload,
+  AdminAiBudgetConfigPayload,
+  AdminAiBudgetConfigUpdateRequest,
   AdminAiBudgetPayload,
+  AdminAiEmergencyStopRequest,
   AdminCrawlTriggerRequest,
   AdminDlqListPayload,
   AdminDlqReplayPayload,
@@ -71,5 +75,28 @@ export async function replayAdminDlqEntry(entryId: string): Promise<AdminDlqRepl
 export async function resetAdminAiBudgetCircuit(): Promise<AdminAiBudgetPayload> {
   return requestApi<AdminAiBudgetPayload>('/api/v1/admin/ai-budget/reset-circuit', {
     method: 'POST',
+  });
+}
+
+export async function fetchAdminAiBilling(days = 7): Promise<AdminAiBillingPayload> {
+  const params = new URLSearchParams({ days: String(days) });
+  return requestApi<AdminAiBillingPayload>(`/api/v1/admin/ai-budget/billing?${params.toString()}`);
+}
+
+export async function updateAdminAiBudgetConfig(
+  payload: AdminAiBudgetConfigUpdateRequest,
+): Promise<AdminAiBudgetConfigPayload> {
+  return requestApi<AdminAiBudgetConfigPayload>('/api/v1/admin/ai-budget/config', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function setAdminAiEmergencyStop(
+  payload: AdminAiEmergencyStopRequest,
+): Promise<AdminAiBudgetConfigPayload> {
+  return requestApi<AdminAiBudgetConfigPayload>('/api/v1/admin/ai-budget/emergency-stop', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }

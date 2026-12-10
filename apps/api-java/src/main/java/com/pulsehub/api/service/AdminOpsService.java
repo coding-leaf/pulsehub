@@ -316,6 +316,18 @@ public class AdminOpsService {
 
     public AdminAiBudgetPayload resetAiBudgetCircuit() {
         String todayUtc = LocalDate.ofInstant(Instant.now(), ZoneOffset.UTC).toString();
+        Document configDoc = mongoTemplate.findOne(
+                Query.query(Criteria.where("_id").is(AdminAiBillingService.GLOBAL_CONFIG_ID)),
+                Document.class,
+                AdminAiBillingService.COLLECTION_CONFIG
+        );
+        boolean emergencyStop = configDoc != null && Boolean.TRUE.equals(configDoc.get("emergency_stop"));
+        double configuredLimit = configDoc != null
+                ? toDouble(configDoc.get("daily_budget_usd"), 0.0)
+                : 0.0;
+        boolean hasConfiguredLimit = configuredLimit > 0.0;
+        double fallbackLimit = hasConfiguredLimit ? configuredLimit : DEFAULT_BUDGET_LIMIT_USD;
+
         Document updated = mongoTemplate.findAndModify(
                 Query.query(Criteria.where("day").is(todayUtc)),
                 new Update()
@@ -326,16 +338,19 @@ public class AdminOpsService {
                 "ai_budget_daily"
         );
         if (updated == null) {
-            return new AdminAiBudgetPayload(todayUtc, false, 0.0, DEFAULT_BUDGET_LIMIT_USD);
+            return new AdminAiBudgetPayload(todayUtc, false, 0.0, fallbackLimit, emergencyStop);
         }
         double totalCost = toDouble(updated.get("total_cost_usd"), 0.0);
-        double limit = toDouble(updated.get("budget_limit_usd"), DEFAULT_BUDGET_LIMIT_USD);
-        double resolvedLimit = limit > 0.0 ? limit : DEFAULT_BUDGET_LIMIT_USD;
+        double docLimit = toDouble(updated.get("budget_limit_usd"), 0.0);
+        double resolvedLimit = hasConfiguredLimit
+                ? configuredLimit
+                : (docLimit > 0.0 ? docLimit : DEFAULT_BUDGET_LIMIT_USD);
         return new AdminAiBudgetPayload(
                 asString(updated.get("day"), todayUtc),
                 Boolean.TRUE.equals(updated.get("circuit_open")),
                 totalCost,
-                resolvedLimit
+                resolvedLimit,
+                emergencyStop
         );
     }
 

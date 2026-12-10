@@ -140,9 +140,14 @@ def summarize_cluster(
     *,
     trace_id: str | None = None,
     og_fetcher: Callable[[str], str | None] | None = None,
+    now: datetime | None = None,
 ) -> SummaryOutcome:
     """Acquire distributed lock, run Stage-2 safety + summary + cite_id audit, and persist."""
-    ref_now = datetime.now(timezone.utc)
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    else:
+        ref_now = ref_now.astimezone(timezone.utc)
     eff_trace = trace_id or f"tr_{uuid.uuid4().hex[:12]}"
 
     cluster = stores.event_clusters.find_one({"cluster_id": cluster_id})
@@ -280,6 +285,7 @@ def summarize_cluster(
                 settings,
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
+                operation="stage2_summary",
                 now=ref_now,
             )
             parsed = parse_json_object(raw_resp)

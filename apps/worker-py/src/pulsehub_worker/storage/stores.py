@@ -972,6 +972,10 @@ class StorageContext:
         return self.mongo_db["ai_budget_daily"]
 
     @property
+    def ai_budget_config(self) -> Any:
+        return self.mongo_db["ai_budget_config"]
+
+    @property
     def radar_digests(self) -> Any:
         return self.mongo_db["radar_digests"]
 

@@ -1,6 +1,10 @@
 package com.pulsehub.api.api;
 
+import com.pulsehub.api.api.dto.AdminAiBillingResponse;
+import com.pulsehub.api.api.dto.AdminAiBudgetConfigPayload;
+import com.pulsehub.api.api.dto.AdminAiBudgetConfigUpdateRequest;
 import com.pulsehub.api.api.dto.AdminAiBudgetPayload;
+import com.pulsehub.api.api.dto.AdminAiEmergencyStopRequest;
 import com.pulsehub.api.api.dto.AdminCrawlTriggerRequest;
 import com.pulsehub.api.api.dto.AdminDlqListPayload;
 import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
@@ -14,6 +18,7 @@ import com.pulsehub.api.common.ApiResponse;
 import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.RequireAuth;
+import com.pulsehub.api.service.AdminAiBillingService;
 import com.pulsehub.api.service.AdminOpsService;
 import com.pulsehub.api.service.AdminOverviewService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,6 +31,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,19 +48,30 @@ public class AdminController {
 
     private final AdminOverviewService adminOverviewService;
     private final AdminOpsService adminOpsService;
+    private final AdminAiBillingService adminAiBillingService;
 
     public AdminController(AdminOverviewService adminOverviewService) {
-        this.adminOverviewService = adminOverviewService;
-        this.adminOpsService = null;
+        this(adminOverviewService, null, null);
+    }
+
+    public AdminController(
+            AdminOverviewService adminOverviewService,
+            ObjectProvider<AdminOpsService> adminOpsServiceProvider
+    ) {
+        this(adminOverviewService, adminOpsServiceProvider, null);
     }
 
     @Autowired
     public AdminController(
             AdminOverviewService adminOverviewService,
-            ObjectProvider<AdminOpsService> adminOpsServiceProvider
+            ObjectProvider<AdminOpsService> adminOpsServiceProvider,
+            ObjectProvider<AdminAiBillingService> adminAiBillingServiceProvider
     ) {
         this.adminOverviewService = adminOverviewService;
         this.adminOpsService = adminOpsServiceProvider != null ? adminOpsServiceProvider.getIfAvailable() : null;
+        this.adminAiBillingService = adminAiBillingServiceProvider != null
+                ? adminAiBillingServiceProvider.getIfAvailable()
+                : null;
     }
 
     @GetMapping("/overview")
@@ -126,5 +143,30 @@ public class AdminController {
     @PostMapping("/ai-budget/reset-circuit")
     public ApiResponse<AdminAiBudgetPayload> resetAiBudgetCircuit() {
         return ApiResponse.ok(adminOpsService.resetAiBudgetCircuit());
+    }
+
+    @GetMapping("/ai-budget/billing")
+    public ApiResponse<AdminAiBillingResponse> getAiBilling(
+            @RequestParam(name = "days", defaultValue = "7") int days
+    ) {
+        return ApiResponse.ok(adminAiBillingService.getBilling(days));
+    }
+
+    @PutMapping("/ai-budget/config")
+    public ApiResponse<AdminAiBudgetConfigPayload> updateAiBudgetConfig(
+            @Valid @RequestBody AdminAiBudgetConfigUpdateRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        AuthenticatedUser admin = AuthContext.requireUser(httpRequest);
+        return ApiResponse.ok(adminAiBillingService.updateConfig(admin, request));
+    }
+
+    @PostMapping("/ai-budget/emergency-stop")
+    public ApiResponse<AdminAiBudgetConfigPayload> setAiEmergencyStop(
+            @Valid @RequestBody AdminAiEmergencyStopRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        AuthenticatedUser admin = AuthContext.requireUser(httpRequest);
+        return ApiResponse.ok(adminAiBillingService.setEmergencyStop(admin, request));
     }
 }

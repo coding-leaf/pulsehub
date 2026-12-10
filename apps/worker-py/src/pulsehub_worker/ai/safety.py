@@ -284,6 +284,7 @@ def screen_clusters(
             settings,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
+            operation="stage1_screen",
             now=ref_now,
         )
         parsed = parse_json_object(raw_resp)

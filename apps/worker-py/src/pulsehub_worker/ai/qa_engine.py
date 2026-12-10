@@ -399,6 +399,7 @@ def answer_question(
             settings,
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
+            operation="ai_qa",
             now=ref_now,
         )
         parsed = parse_json_object(raw_resp)

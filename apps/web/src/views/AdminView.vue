@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import AdminAiBillingPanel from '@/components/admin/AdminAiBillingPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
   fetchAdminDlq,
@@ -24,7 +25,7 @@ import type {
 import type { AdminOverviewPayload } from '@/types/auth';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
-type AdminTab = 'overview' | 'sources' | 'runs' | 'dlq';
+type AdminTab = 'overview' | 'billing' | 'sources' | 'runs' | 'dlq';
 type SourceFilter = 'all' | 'domestic' | 'overseas' | 'abnormal';
 
 interface StatusBadgeMeta {
@@ -85,6 +86,7 @@ const overviewLoading = ref(true);
 const overviewError = ref<string | null>(null);
 
 const activeTab = ref<AdminTab>('overview');
+const billingPanelRef = ref<InstanceType<typeof AdminAiBillingPanel> | null>(null);
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 const globalCrawling = ref(false);
 const resettingAiCircuit = ref(false);
@@ -131,12 +133,22 @@ const isRefreshing = computed(() => {
 const aiBudgetUsed = computed(() => overview.value?.ai_budget_used_usd ?? null);
 const aiBudgetLimit = computed(() => overview.value?.ai_budget_limit_usd ?? null);
 const aiCircuitOpen = computed(() => Boolean(overview.value?.ai_circuit_open));
+const aiEmergencyStop = computed(() => Boolean(overview.value?.ai_emergency_stop));
+const aiTokensUsed = computed(() => overview.value?.ai_tokens_used_today ?? null);
+const aiTokenLimit = computed(() => overview.value?.ai_token_limit_today ?? null);
 
 const aiBudgetPercent = computed(() => {
   if (aiBudgetUsed.value === null || aiBudgetLimit.value === null || aiBudgetLimit.value <= 0) {
     return 0;
   }
   return Math.min(100, Math.round((aiBudgetUsed.value / aiBudgetLimit.value) * 100));
+});
+
+const aiTokenPercent = computed(() => {
+  if (aiTokensUsed.value === null || aiTokenLimit.value === null || aiTokenLimit.value <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((aiTokensUsed.value / aiTokenLimit.value) * 100));
 });
 
 const sourcesEnabledTotal = computed(() => overview.value?.sources_enabled_total ?? null);
@@ -191,6 +203,11 @@ function formatUsd(amount: number | null): string {
   if (amount === null) return '—';
   if (amount > 0 && amount < 0.01) return `$${amount.toFixed(4)}`;
   return `$${amount.toFixed(2)}`;
+}
+
+function formatTokens(amount: number | null): string {
+  if (amount === null) return '—';
+  return amount.toLocaleString('zh-CN');
 }
 
 function formatDurationMs(ms: number | null | undefined): string {
@@ -363,6 +380,10 @@ async function refreshActive(): Promise<void> {
   const tasks: Promise<void>[] = [loadOverview()];
   if (activeTab.value === 'overview') {
     tasks.push(loadSafetyStats());
+  } else if (activeTab.value === 'billing') {
+    if (billingPanelRef.value) {
+      tasks.push(billingPanelRef.value.reload());
+    }
   } else if (activeTab.value === 'sources') {
     tasks.push(loadSources());
   } else if (activeTab.value === 'runs') {
@@ -401,6 +422,7 @@ async function handleResetAiBudgetCircuit(): Promise<void> {
         ai_circuit_open: res.circuit_open,
         ai_budget_used_usd: res.total_cost_usd,
         ai_budget_limit_usd: res.budget_limit_usd,
+        ai_emergency_stop: res.emergency_stop ?? overview.value.ai_emergency_stop,
       };
     }
     showFeedback('success', `已解除 ${res.day} 的 AI 预算熔断开关，综述生成能力已恢复`);
@@ -655,7 +677,7 @@ onMounted(() => {
       </article>
     </section>
 
-    <!-- 4 Segmented Tabs -->
+    <!-- 5 Segmented Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div
         role="tablist"
@@ -675,6 +697,33 @@ onMounted(() => {
           @click="switchTab('overview')"
         >
           总览与安全
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'billing'"
+          :class="[
+            'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
+            activeTab === 'billing'
+              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
+              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+          ]"
+          @click="switchTab('billing')"
+        >
+          <span>AI 计费与上限</span>
+          <span
+            v-if="aiEmergencyStop"
+            class="rounded-full bg-[var(--ph-danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-danger)]"
+          >
+            急停
+          </span>
+          <span
+            v-else-if="aiCircuitOpen"
+            class="rounded-full bg-[var(--ph-warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-warning)]"
+          >
+            熔断
+          </span>
         </button>
 
         <button
@@ -741,18 +790,26 @@ onMounted(() => {
       <!-- AI Daily Budget Card -->
       <article class="ph-card rounded-xl p-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div class="flex items-center gap-2.5">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2.5">
               <h2 class="text-sm font-semibold text-[var(--ph-text)]">AI 今日预算</h2>
               <span
                 :class="[
                   'rounded-md px-2 py-0.5 text-[11px] font-medium',
-                  aiCircuitOpen
-                    ? 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]'
-                    : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+                  aiEmergencyStop
+                    ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    : aiCircuitOpen
+                      ? 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]'
+                      : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
                 ]"
               >
-                {{ aiCircuitOpen ? '已触发熔断' : '额度正常' }}
+                {{
+                  aiEmergencyStop
+                    ? '手动急停中'
+                    : aiCircuitOpen
+                      ? '已触发熔断'
+                      : '额度正常'
+                }}
               </span>
             </div>
             <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
@@ -760,37 +817,75 @@ onMounted(() => {
             </p>
           </div>
 
-          <button
-            v-if="aiCircuitOpen"
-            type="button"
-            :disabled="resettingAiCircuit"
-            class="rounded-xl border border-[var(--ph-danger)]/40 bg-[var(--ph-danger-soft)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-danger)] transition-colors hover:border-[var(--ph-danger)] disabled:opacity-50"
-            @click="handleResetAiBudgetCircuit"
-          >
-            {{ resettingAiCircuit ? '解除中...' : '解除当日熔断' }}
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="aiCircuitOpen && !aiEmergencyStop"
+              type="button"
+              :disabled="resettingAiCircuit"
+              class="rounded-xl border border-[var(--ph-danger)]/40 bg-[var(--ph-danger-soft)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-danger)] transition-colors hover:border-[var(--ph-danger)] disabled:opacity-50"
+              @click="handleResetAiBudgetCircuit"
+            >
+              {{ resettingAiCircuit ? '解除中...' : '解除当日熔断' }}
+            </button>
+
+            <button
+              type="button"
+              class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
+              @click="switchTab('billing')"
+            >
+              管理计费与上限 →
+            </button>
+          </div>
         </div>
 
-        <div class="mt-4 flex flex-wrap items-baseline justify-between gap-2">
-          <p class="ph-tabular text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
-            {{ formatUsd(aiBudgetUsed) }}
-            <span class="text-sm font-normal text-[var(--ph-text-muted)]">
-              / {{ formatUsd(aiBudgetLimit) }}
-            </span>
-          </p>
-          <span class="ph-tabular text-xs font-medium text-[var(--ph-text-secondary)]">
-            已使用 {{ aiBudgetPercent }}%
-          </span>
-        </div>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <p class="ph-tabular text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
+                {{ formatUsd(aiBudgetUsed) }}
+                <span class="text-sm font-normal text-[var(--ph-text-muted)]">
+                  / {{ formatUsd(aiBudgetLimit) }}
+                </span>
+              </p>
+              <span class="ph-tabular text-xs font-medium text-[var(--ph-text-secondary)]">
+                费用 {{ aiBudgetPercent }}%
+              </span>
+            </div>
 
-        <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
-          <div
-            :class="[
-              'h-full rounded-full transition-all',
-              aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
-            ]"
-            :style="{ width: `${aiBudgetPercent}%` }"
-          />
+            <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+              <div
+                :class="[
+                  'h-full rounded-full transition-all',
+                  aiEmergencyStop || aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
+                ]"
+                :style="{ width: `${aiBudgetPercent}%` }"
+              />
+            </div>
+          </div>
+
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <p class="ph-tabular text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
+                {{ formatTokens(aiTokensUsed) }}
+                <span class="text-sm font-normal text-[var(--ph-text-muted)]">
+                  / {{ formatTokens(aiTokenLimit) }} Tokens
+                </span>
+              </p>
+              <span class="ph-tabular text-xs font-medium text-[var(--ph-text-secondary)]">
+                Token {{ aiTokenPercent }}%
+              </span>
+            </div>
+
+            <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+              <div
+                :class="[
+                  'h-full rounded-full transition-all',
+                  aiEmergencyStop || aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
+                ]"
+                :style="{ width: `${aiTokenPercent}%` }"
+              />
+            </div>
+          </div>
         </div>
       </article>
 
@@ -934,7 +1029,12 @@ onMounted(() => {
       </article>
     </section>
 
-    <!-- Tab 2: Sources Matrix -->
+    <!-- Tab 2: AI Billing & Caps -->
+    <section v-else-if="activeTab === 'billing'" role="tabpanel" class="min-w-0">
+      <AdminAiBillingPanel ref="billingPanelRef" @updated="loadOverview" />
+    </section>
+
+    <!-- Tab 3: Sources Matrix -->
     <section v-else-if="activeTab === 'sources'" role="tabpanel" class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="信源筛选">

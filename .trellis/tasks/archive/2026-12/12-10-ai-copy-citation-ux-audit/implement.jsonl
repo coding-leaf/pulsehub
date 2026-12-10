@@ -1,0 +1,7 @@
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/01-py-ai-prompts-audit.md", "reason": "Full Python AI prompt, citation pipeline, fallback copy, and live DB sample findings"}
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/02-web-ai-ux-copy-audit.md", "reason": "Full Web AI rendering surfaces, raw cite_id leakage, missing jump links, and component blueprint"}
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/03-fullstack-product-copy-audit.md", "reason": "Full Java email/export/RSS/error and Web global product copy findings"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend fail-closed safety invariants, citation audit, snake_case, and offline testing standards"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Quiet Editorial visual language, light/dark tokens, and layout consistency"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend copy rules (no banned legacy words), accessibility, and error handling standards"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer contract alignment across contracts, worker-py, api-java, and web"}

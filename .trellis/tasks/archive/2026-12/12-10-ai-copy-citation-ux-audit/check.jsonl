@@ -1,0 +1,5 @@
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/01-py-ai-prompts-audit.md", "reason": "Verify all Python P0/P1 prompt, Chinese splitter, published_at, event_id, and max_tokens fixes"}
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/02-web-ai-ux-copy-audit.md", "reason": "Verify all 12 Web AI surfaces eliminate raw [Ax-Sy], add top SourceChipStrip, and support dual links"}
+{"file": ".trellis/tasks/12-10-ai-copy-citation-ux-audit/research/03-fullstack-product-copy-audit.md", "reason": "Verify Java emails/exports/RSS/channel tests and Web global copy eliminate raw English and jargon"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify fail-closed safety invariants and offline unit tests remain intact"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify zero banned legacy words, zero v-html XSS, and strict TypeScript build"}

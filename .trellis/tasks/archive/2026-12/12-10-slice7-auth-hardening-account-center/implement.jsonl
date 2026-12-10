@@ -1,0 +1,7 @@
+{"file": ".trellis/tasks/12-10-slice7-auth-hardening-account-center/research/auth-stack-audit.md", "reason": "Complete read-only baseline of existing Java auth/mail/ratelimit/quota, Vue login/nav, and OpenAPI/MongoDB contracts"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend forbidden/required patterns including no @ConditionalOnBean, snake_case, and offline test rules"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Backend ErrorCode and PulseHubException response envelope conventions"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB document schema evolution and Redis StringRedisTemplate key conventions"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Quiet Editorial light/dark design tokens and component visual consistency"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend API contract, error feedback, and accessibility conventions"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer contract alignment checklist across contracts, Java API, and Vue web"}

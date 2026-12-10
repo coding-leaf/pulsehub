@@ -1,0 +1,5 @@
+{"file": ".trellis/tasks/12-10-slice7-auth-hardening-account-center/research/auth-stack-audit.md", "reason": "Verify backward compatibility, ObjectProvider WebMvcTest safety, and api.ts 401 trap"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Audit backend invariants, security rules, and offline unit test coverage"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Verify error codes (40001 on wrong old password, 40101 on revoked token, 42901 on cooldown/rate limit)"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Verify frontend UX, accessibility, and strict TypeScript compliance"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify 1:1 field and enum alignment between OpenAPI v1.3.0, Java DTOs, and Vue types"}

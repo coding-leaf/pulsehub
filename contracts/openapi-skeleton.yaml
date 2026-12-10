@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.3.1
+  version: 1.4.0
   description: |
-    PulseHub REST API 完整契约（v1.3.1 — Slice 1–7 冻结，Slice 8 向后兼容增补 CitationItem 可选 event_id 以支持站内事件脉络直链：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心）。
+    PulseHub REST API 完整契约（v1.4.0 — Slice 1–10：公共广场、账号/雷达追踪台与定时每日简报/阶段综述、28+ 源含求是网、趋势/预算、Admin AI Token 计费与动态上限/一键急停、库内有据 AI 追问与按作用域历史、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心、外部推送失败可见性与自助重试）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
     公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
@@ -625,6 +625,27 @@ paths:
               schema:
                 $ref: "#/components/schemas/RadarDigestApiResponse"
 
+  /api/v1/radars/{radar_id}/digest/deliver:
+    post:
+      tags: [Radars]
+      summary: 立即生成并推送雷达阶段综述至已启用的外部通知渠道
+      operationId: deliverRadarDigest
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 简报推送结果与综述内容
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarDigestDeliverApiResponse"
+
   /api/v1/qa/ask:
     post:
       tags: [QA]
@@ -646,10 +667,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/QaAskApiResponse"
 
+  /api/v1/qa/history:
+    get:
+      tags: [QA]
+      summary: 获取当前用户按作用域过滤的近期库内 AI 追问历史
+      operationId: listQaHistory
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: scope_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [global, channel, event, radar]
+            default: global
+        - name: scope_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        "200":
+          description: 近期库内 AI 追问历史列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QaHistoryApiResponse"
+
   /api/v1/notifications:
     get:
       tags: [Notifications]
-      summary: 获取当前用户站内雷达命中消息分页列表与未读计数
+      summary: 获取当前用户雷达命中与投递记录分页列表及站内未读计数
       operationId: listNotifications
       security:
         - BearerAuth: []
@@ -665,6 +722,19 @@ paths:
           required: false
           schema:
             type: string
+        - name: channel_scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [in_app, external, all]
+            default: in_app
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, retrying, sent, failed, skipped]
         - name: page
           in: query
           required: false
@@ -682,11 +752,32 @@ paths:
             default: 20
       responses:
         "200":
-          description: 站内命中消息分页列表
+          description: 命中消息与投递记录分页列表
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/NotificationPageApiResponse"
+
+  /api/v1/notifications/{delivery_id}/retry:
+    post:
+      tags: [Notifications]
+      summary: 重试当前用户失败的外部渠道通知投递
+      operationId: retryNotificationDelivery
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 重试后的投递记录状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationItemApiResponse"
 
   /api/v1/notifications/{delivery_id}/read:
     post:
@@ -1512,6 +1603,11 @@ components:
           items: { type: string }
         min_match_score: { type: number, minimum: 0.4, maximum: 0.95, default: 0.62 }
         enabled: { type: boolean, default: true }
+        digest_schedule_enabled: { type: boolean, default: false }
+        digest_schedule_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          default: "08:00"
 
     RadarPatchRequest:
       type: object
@@ -1529,6 +1625,10 @@ components:
           items: { type: string }
         min_match_score: { type: number, minimum: 0.4, maximum: 0.95 }
         enabled: { type: boolean }
+        digest_schedule_enabled: { type: boolean }
+        digest_schedule_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
 
     RadarItem:
       type: object
@@ -1549,6 +1649,9 @@ components:
         min_match_score: { type: number }
         enabled: { type: boolean }
         origin_cluster_id: { type: string, nullable: true }
+        digest_schedule_enabled: { type: boolean, default: false }
+        digest_schedule_time: { type: string, default: "08:00" }
+        last_scheduled_digest_day: { type: string, nullable: true }
         last_viewed_at: { type: string, format: date-time, nullable: true }
         last_matched_at: { type: string, format: date-time, nullable: true }
         unread_count: { type: integer, default: 0 }
@@ -1606,11 +1709,14 @@ components:
         event_title: { type: string }
         event_summary_lead: { type: string, nullable: true }
         channel_key: { type: string }
+        channel_type: { type: string, enum: [in_app, feishu, dingtalk, wecom, email, rss] }
         match_score: { type: number }
         matched_terms:
           type: array
           items: { type: string }
-        status: { type: string, enum: [queued, sent, failed, skipped] }
+        status: { type: string, enum: [queued, retrying, sent, failed, skipped] }
+        attempt_count: { type: integer, default: 0 }
+        error_message: { type: string, nullable: true }
         is_read: { type: boolean }
         read_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
@@ -2018,6 +2124,13 @@ components:
           properties:
             data: { $ref: "#/components/schemas/NotificationPagePayload" }
 
+    NotificationItemApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/NotificationItem" }
+
     AdminOverviewApiResponse:
       allOf:
         - $ref: "#/components/schemas/ApiResponseEnvelope"
@@ -2181,6 +2294,36 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/QaAskPayload" }
+
+    QaHistoryPayload:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/QaAskPayload" }
+
+    QaHistoryApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/QaHistoryPayload" }
+
+    RadarDigestDeliverPayload:
+      type: object
+      required: [delivered_channels, skipped_channels, digest]
+      properties:
+        delivered_channels: { type: integer }
+        skipped_channels: { type: integer }
+        digest: { $ref: "#/components/schemas/RadarDigestPayload" }
+
+    RadarDigestDeliverApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarDigestDeliverPayload" }
 
     AdminAiBudgetConfigPayload:
       type: object

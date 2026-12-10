@@ -1,6 +1,6 @@
-# PulseHub Cross-Language Contracts (`v1.3.1`)
+# PulseHub Cross-Language Contracts (`v1.4.0`)
 
-> **状态**：`v1.3.1`（Slice 1–7 契约冻结，Slice 8 向后兼容增补 `CitationItem.event_id`：广场脉络 + 账号/雷达追踪台/阶段综述 + 28 源含求是网 + 趋势/预算 + Admin AI Token 计费与动态上限/急停 + `pulse:ai_requests` 库内有据 AI 追问 + Slice 7 邮箱 OTP 注册/找回与修改密码/会话吊销与账号中心）  
+> **状态**：`v1.4.0`（Slice 1–10 契约：广场脉络 + 账号/雷达追踪台与定时每日简报/阶段综述 + 28+ 源含求是网 + 趋势/预算 + Admin AI Token 计费与动态上限/急停 + `pulse:ai_requests` 库内有据 AI 追问与按作用域历史 + 邮箱 OTP 注册/找回与修改密码/会话吊销与账号中心 + 外部推送失败可见性与自助重试）  
 > **适用范围**：`apps/api-java`（Java 控制面）、`apps/worker-py`（Python 计算面）、`apps/web`（Vue 3 前端）
 
 本目录是 PulseHub 多语言架构的**单一契约真相源（Single Source of Truth）**，用于防止跨边界字段漂移、格式假设不一致与状态机语义分歧。
@@ -27,7 +27,7 @@
 
 | 文件 | 覆盖边界 | 版本 |
 | :--- | :--- | :--- |
-| [`mongodb-schema.md`](./mongodb-schema.md) | 16 个核心 MongoDB 集合（含 Slice 6 `ai_budget_config`/`ai_budget_daily.breakdown` 与 Slice 7 `users` 邮箱验证/会话版本字段及 Redis `pulse:auth:*` 安全键）、唯一索引、不可逆 `blocked` 下沉规则 | `v0.7` |
+| [`mongodb-schema.md`](./mongodb-schema.md) | 16 个核心 MongoDB 集合（含 Slice 6 `ai_budget_config`/`ai_budget_daily.breakdown`、Slice 7 `users` 邮箱验证/会话版本字段、Redis `pulse:auth:*` 安全键及 Slice 10 `radar_rules` 定时简报与 `delivery_logs.channel_config_id`/`retrying`）、唯一索引、不可逆 `blocked` 下沉规则 | `v0.8` |
 | [`redis-streams.md`](./redis-streams.md) | 7 条跨语言 Redis Streams 主题（含 `pulse:ai_requests` RPC 通道与 `pulse:rpc:reply:{request_id}`）、统一封套、ACK/DLQ 与滑窗限流 | `v1.1` |
-| [`openapi-skeleton.yaml`](./openapi-skeleton.yaml) | `/api/v1` REST 路由域（冻结 Slice 1–7 全部接口，Slice 8 向后兼容增补可选 `CitationItem.event_id` 支持 `/events/{event_id}` 站内直链） | `v1.3.1` |
+| [`openapi-skeleton.yaml`](./openapi-skeleton.yaml) | `/api/v1` REST 路由域（Slice 1–10 完整契约，含 `GET /api/v1/qa/history`、雷达定时简报与 `POST /api/v1/radars/{radar_id}/digest/deliver`、外部通知筛选与 `POST /api/v1/notifications/{delivery_id}/retry`） | `v1.4.0` |
 | [`fixtures/`](./fixtures/) | 跨语言共享 JSON Fixture 样本（含 `stream_ai_request.json` 与 `qa_answer_sample.json`） | `v1.1` |

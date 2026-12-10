@@ -10,10 +10,17 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
+import httpx
 from pydantic import BaseModel
 
 from pulsehub_worker.connectors.fetcher import RawCandidate
-from pulsehub_worker.pipeline.cover_image import extract_rss_cover_image, sanitize_image_url
+from pulsehub_worker.pipeline.cover_image import (
+    _FETCH_HEADERS,
+    _parse_og_image_from_html,
+    _validate_public_fetch_url,
+    extract_rss_cover_image,
+    sanitize_image_url,
+)
 
 CST = timezone(timedelta(hours=8))
 
@@ -274,6 +281,96 @@ def _denoise_text(title: str, body: str, source_id: str) -> tuple[str, str]:
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in clean_body.splitlines()]
     clean_body = "\n".join(ln for ln in lines if ln)
     return clean_title, clean_body
+
+
+def needs_full_article_hydration(clean_text: str) -> bool:
+    """Return True when cleaned RSS body is empty, a short teaser, or a stub marker."""
+    text = (clean_text or "").strip()
+    if not text:
+        return True
+    if len(text) < 200 and ("点击查看原文" in text or "阅读原文" in text):
+        return True
+    compact_len = len(re.sub(r"\s+", "", text))
+    return compact_len < 100
+
+
+def _decode_article_html(raw_bytes: bytes, declared_encoding: str | None) -> str:
+    if declared_encoding:
+        try:
+            return raw_bytes.decode(declared_encoding)
+        except (LookupError, UnicodeDecodeError):
+            pass
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("gb18030", errors="replace")
+
+
+def _read_html_from_stream(resp: httpx.Response, max_bytes: int) -> str | None:
+    if resp.status_code < 200 or resp.status_code >= 300:
+        return None
+    content_type = (resp.headers.get("content-type") or "").lower()
+    if content_type and "html" not in content_type:
+        return None
+
+    raw_chunks: list[bytes] = []
+    total_bytes = 0
+    for chunk in resp.iter_bytes():
+        remaining = max_bytes - total_bytes
+        if remaining <= 0:
+            break
+        raw_chunks.append(chunk[:remaining])
+        total_bytes += min(len(chunk), remaining)
+        if total_bytes >= max_bytes:
+            break
+    if not raw_chunks:
+        return None
+    return _decode_article_html(b"".join(raw_chunks), resp.encoding)
+
+
+def fetch_article_html_safe(
+    url: str,
+    *,
+    proxy_url: str | None = None,
+    timeout_seconds: float = 10.0,
+    max_bytes: int = 1_048_576,
+    client: httpx.Client | None = None,
+) -> tuple[str, str | None]:
+    """Fetch public article HTML with SSRF guard, proxy isolation, and 1MB streaming cap."""
+    try:
+        eff_check_dns = (client is None) and (not bool(proxy_url))
+        if not _validate_public_fetch_url(url, check_dns=eff_check_dns):
+            return "", None
+
+        html_text: str | None = None
+        if client is not None:
+            with client.stream(
+                "GET",
+                url,
+                headers=_FETCH_HEADERS,
+                timeout=timeout_seconds,
+                follow_redirects=False,
+            ) as resp:
+                html_text = _read_html_from_stream(resp, max_bytes)
+        else:
+            with httpx.Client(
+                proxy=proxy_url,
+                follow_redirects=False,
+                trust_env=False,
+                timeout=timeout_seconds,
+            ) as owned_client:
+                with owned_client.stream("GET", url, headers=_FETCH_HEADERS) as resp:
+                    html_text = _read_html_from_stream(resp, max_bytes)
+
+        if not html_text:
+            return "", None
+
+        extracted = _extract_html_text(html_text)
+        _, clean_body = _denoise_text("", extracted, "")
+        og_image = _parse_og_image_from_html(html_text, url)
+        return clean_body, og_image
+    except Exception:
+        return "", None
 
 
 def clean_article(raw: RawCandidate, *, now: datetime | None = None) -> CleanArticle:

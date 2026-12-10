@@ -14,7 +14,15 @@ from pulsehub_worker.ai.safety import LlmClient, screen_clusters
 from pulsehub_worker.ai.summarizer import summarize_cluster
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult, SourceConfig, fetch_source
-from pulsehub_worker.pipeline.cleaner import clean_article, upsert_article_mongo_first
+from pulsehub_worker.pipeline.cleaner import (
+    _denoise_text,
+    canonicalize_url,
+    clean_article,
+    compute_fingerprint,
+    fetch_article_html_safe,
+    needs_full_article_hydration,
+    upsert_article_mongo_first,
+)
 from pulsehub_worker.pipeline.clustering import Embedder, cluster_new_articles
 from pulsehub_worker.pipeline.radar_matcher import match_event_against_radars
 from pulsehub_worker.pipeline.trends import compute_and_cache_trends, record_heat_snapshots
@@ -23,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE_CIRCUIT_FAILURE_THRESHOLD = 3
 SOURCE_CIRCUIT_COOLDOWN = timedelta(minutes=30)
+MAX_HYDRATIONS_PER_SOURCE = 10
 
 
 def _ensure_utc_dt(value: Any) -> datetime | None:
@@ -121,8 +130,39 @@ def run_once(
         inserted_count = 0
 
         if result.ok:
+            hydrated_count = 0
             for raw_item in capped_items:
+                fingerprint = compute_fingerprint(canonicalize_url(raw_item.url))
+                if stores.raw_articles.find_one({"fingerprint": fingerprint}) is not None:
+                    continue
+
                 cleaned = clean_article(raw_item)
+                if (
+                    needs_full_article_hydration(cleaned.content_clean)
+                    and hydrated_count < MAX_HYDRATIONS_PER_SOURCE
+                ):
+                    hydrated_count += 1
+                    hydrated_text, og_image = fetch_article_html_safe(
+                        raw_item.url,
+                        proxy_url=proxy_url,
+                    )
+                    update_fields: dict[str, Any] = {}
+                    if hydrated_text:
+                        _, denoised_hydrated = _denoise_text(
+                            cleaned.title,
+                            hydrated_text,
+                            cleaned.source_id,
+                        )
+                        if len(denoised_hydrated) > len(cleaned.content_clean):
+                            update_fields["content_clean"] = denoised_hydrated
+                            update_fields["content_len"] = len(denoised_hydrated)
+                            if not cleaned.summary or needs_full_article_hydration(cleaned.summary):
+                                update_fields["summary"] = denoised_hydrated[:240]
+                    if not cleaned.cover_image_url and og_image:
+                        update_fields["cover_image_url"] = og_image
+                    if update_fields:
+                        cleaned = cleaned.model_copy(update=update_fields)
+
                 outcome = upsert_article_mongo_first(stores, cleaned)
                 if outcome.inserted:
                     inserted_count += 1

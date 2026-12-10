@@ -24,8 +24,8 @@ const emit = defineEmits<{
 const OPERATION_DEFAULTS: Array<{ operation: AdminAiOperationKey; label: string }> = [
   { operation: 'stage1_screen', label: 'Stage-1 合规审校' },
   { operation: 'stage2_summary', label: 'Stage-2 事件综述' },
-  { operation: 'ai_qa', label: '库内 AI 追问' },
-  { operation: 'radar_digest', label: '雷达阶段综述' },
+  { operation: 'ai_qa', label: 'AI 问答' },
+  { operation: 'radar_digest', label: '主题简报' },
 ];
 
 const billing = ref<AdminAiBillingPayload | null>(null);

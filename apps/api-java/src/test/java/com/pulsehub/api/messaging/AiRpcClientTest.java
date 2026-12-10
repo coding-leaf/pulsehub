@@ -55,7 +55,10 @@ class AiRpcClientTest {
                     "question": "核心时间节点是什么？",
                     "answer": "项目于 2026 年启动 [A1-S1]。",
                     "key_points": [{"text": "2026年启动", "cite_id": "A1-S1"}],
-                    "citations": [{"cite_id": "A1-S1", "article_id": "art_1", "url": "https://www.qstheory.cn/1/c.html", "source_name": "求是网", "title": "报道", "verbatim_quote": "2026年启动"}],
+                    "citations": [
+                      {"cite_id": "A1-S1", "article_id": "art_1", "url": "https://www.qstheory.cn/1/c.html", "source_name": "求是网", "title": "报道", "verbatim_quote": "2026年启动", "event_id": "evt_1"},
+                      {"cite_id": "A2-S1", "article_id": "art_2", "url": "https://www.qstheory.cn/2/c.html", "source_name": "新华社", "title": "报道2", "verbatim_quote": "进展顺利", "cluster_id": "evt_2"}
+                    ],
                     "insufficient_evidence": false,
                     "safety_status": "passed",
                     "created_at": "2026-11-26T00:30:05Z"
@@ -70,7 +73,9 @@ class AiRpcClientTest {
         ));
 
         assertThat(result.qaId()).isEqualTo("qa_001");
-        assertThat(result.citations()).hasSize(1);
+        assertThat(result.citations()).hasSize(2);
+        assertThat(result.citations().get(0).eventId()).isEqualTo("evt_1");
+        assertThat(result.citations().get(1).eventId()).isEqualTo("evt_2");
         assertThat(result.insufficientEvidence()).isFalse();
 
         ArgumentCaptor<MapRecord<String, String, String>> recordCaptor = ArgumentCaptor.forClass(MapRecord.class);

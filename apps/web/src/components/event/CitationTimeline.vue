@@ -1,16 +1,32 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+
 import CiteChip from '@/components/event/CiteChip.vue';
-import type { TimelineNodeItem, TimelineNodeType } from '@/types/events';
+import CitedText from '@/components/event/CitedText.vue';
+import type { CitationItem, TimelineNodeItem, TimelineNodeType } from '@/types/events';
+import { buildCitationIndex, lookupCitation } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
-defineProps<{
-  nodes: TimelineNodeItem[];
-  activeCiteId: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    nodes: TimelineNodeItem[];
+    citations?: CitationItem[];
+    activeCiteId: string | null;
+  }>(),
+  {
+    citations: () => [],
+  },
+);
 
 const emit = defineEmits<{
   selectCite: [citeId: string];
 }>();
+
+const citationIndex = computed(() => buildCitationIndex(props.citations));
+
+function resolveCite(citeId?: string | null) {
+  return lookupCitation(citationIndex.value, citeId);
+}
 
 const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
   首发: 'bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]',
@@ -65,14 +81,24 @@ const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
           </div>
 
           <CiteChip
-            :cite-id="node.cite_id"
-            :active="activeCiteId === node.cite_id"
+            v-if="resolveCite(node.cite_id)"
+            :cite-id="resolveCite(node.cite_id)!.item.cite_id"
+            :display-number="resolveCite(node.cite_id)!.index"
+            :source-name="resolveCite(node.cite_id)!.item.source_name"
+            :source-title="resolveCite(node.cite_id)!.item.title"
+            :active="activeCiteId === resolveCite(node.cite_id)!.item.cite_id"
             @select="emit('selectCite', $event)"
           />
         </div>
 
         <p class="mt-2 max-w-[68ch] text-sm leading-[1.7] text-[var(--ph-text)]">
-          {{ node.fact }}
+          <CitedText
+            :text="node.fact"
+            :citations="citations"
+            :active-cite-id="activeCiteId"
+            inline
+            @select-cite="emit('selectCite', $event)"
+          />
         </p>
       </li>
     </ol>

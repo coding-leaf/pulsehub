@@ -588,7 +588,7 @@ def handle_ai_request(
         result = {
             "ok": False,
             "error_code": "INTERNAL_ERROR",
-            "message": "AI 服务处理异常，请稍后重试",
+            "message": "AI 响应暂时异常，请稍后重试",
         }
 
     if reply_key:

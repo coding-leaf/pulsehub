@@ -1,15 +1,31 @@
 <script setup lang="ts">
-import CiteChip from '@/components/event/CiteChip.vue';
-import type { SourceMosaicItem } from '@/types/events';
+import { computed } from 'vue';
 
-defineProps<{
-  items: SourceMosaicItem[];
-  activeCiteId: string | null;
-}>();
+import CiteChip from '@/components/event/CiteChip.vue';
+import CitedText from '@/components/event/CitedText.vue';
+import type { CitationItem, SourceMosaicItem } from '@/types/events';
+import { buildCitationIndex, lookupCitation } from '@/utils/citations';
+
+const props = withDefaults(
+  defineProps<{
+    items: SourceMosaicItem[];
+    citations?: CitationItem[];
+    activeCiteId: string | null;
+  }>(),
+  {
+    citations: () => [],
+  },
+);
 
 const emit = defineEmits<{
   selectCite: [citeId: string];
 }>();
+
+const citationIndex = computed(() => buildCitationIndex(props.citations));
+
+function resolveCite(citeId?: string | null) {
+  return lookupCitation(citationIndex.value, citeId);
+}
 </script>
 
 <template>
@@ -19,7 +35,7 @@ const emit = defineEmits<{
         各方报道视角
       </h2>
       <span v-if="items.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
-        {{ items.length }} 个信源视角
+        {{ items.length }} 家媒体视角
       </span>
     </div>
 
@@ -42,13 +58,23 @@ const emit = defineEmits<{
             <span>{{ item.source_name }}</span>
           </span>
           <CiteChip
-            :cite-id="item.cite_id"
-            :active="activeCiteId === item.cite_id"
+            v-if="resolveCite(item.cite_id)"
+            :cite-id="resolveCite(item.cite_id)!.item.cite_id"
+            :display-number="resolveCite(item.cite_id)!.index"
+            :source-name="resolveCite(item.cite_id)!.item.source_name"
+            :source-title="resolveCite(item.cite_id)!.item.title"
+            :active="activeCiteId === resolveCite(item.cite_id)!.item.cite_id"
             @select="emit('selectCite', $event)"
           />
         </div>
         <p class="mt-2 max-w-[68ch] text-sm leading-[1.7] text-[var(--ph-text-secondary)]">
-          {{ item.angle }}
+          <CitedText
+            :text="item.angle"
+            :citations="citations"
+            :active-cite-id="activeCiteId"
+            inline
+            @select-cite="emit('selectCite', $event)"
+          />
         </p>
       </li>
     </ul>

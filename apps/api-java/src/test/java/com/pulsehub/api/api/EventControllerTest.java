@@ -2,6 +2,7 @@ package com.pulsehub.api.api;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -147,8 +148,10 @@ class EventControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", containsString("text/markdown")))
                 .andExpect(content().string(containsString("# 开源多语言嵌入模型发布")))
-                .andExpect(content().string(containsString("[A1-S1]")))
-                .andExpect(content().string(containsString("https://www.ithome.com/0/800/001.htm")))
+                .andExpect(content().string(containsString("AI 与科技")))
+                .andExpect(content().string(containsString("[1](https://www.ithome.com/0/800/001.htm)")))
+                .andExpect(content().string(containsString("## 参考来源")))
+                .andExpect(content().string(not(containsString("[A1-S1]"))))
                 .andExpect(content().string(containsString("> 原句摘录内容。")));
     }
 

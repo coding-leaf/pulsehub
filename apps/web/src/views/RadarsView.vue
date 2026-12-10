@@ -6,6 +6,7 @@ import { createRadar, deleteRadar, fetchRadars, updateRadar } from '@/services/r
 import { useAuthStore } from '@/stores/auth';
 import type { ChannelItem } from '@/types/events';
 import type { RadarItem } from '@/types/radars';
+import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 const authStore = useAuthStore();
@@ -39,9 +40,9 @@ const form = reactive({
 });
 
 const PRESET_SCORES = [
-  { label: '宽松', value: 0.52, hint: '覆盖更广' },
-  { label: '均衡', value: 0.62, hint: '推荐默认' },
-  { label: '精准', value: 0.74, hint: '严格聚焦' },
+  { label: '宽泛发现', value: 0.52, hint: '覆盖更广' },
+  { label: '均衡覆盖', value: 0.62, hint: '推荐默认' },
+  { label: '精准匹配', value: 0.74, hint: '严格聚焦' },
 ] as const;
 
 const enabledCount = computed(() => radars.value.filter((item) => item.enabled).length);
@@ -54,10 +55,10 @@ const radarCountDisplay = computed(() => Math.max(radars.value.length, authStore
 const radarLimitDisplay = computed(() => authStore.radarLimit || 10);
 const atRadarLimit = computed(() => radarCountDisplay.value >= radarLimitDisplay.value);
 
-function sensitivityText(score: number): string {
-  if (score <= 0.55) return `宽松 (${score.toFixed(2)})`;
-  if (score <= 0.68) return `均衡 (${score.toFixed(2)})`;
-  return `精准 (${score.toFixed(2)})`;
+function matchStrategyLabel(score: number): string {
+  if (score <= 0.55) return '宽泛发现';
+  if (score <= 0.68) return '均衡覆盖';
+  return '精准匹配';
 }
 
 function showFeedback(type: 'success' | 'error', text: string): void {
@@ -191,7 +192,7 @@ async function handleSaveRadar(): Promise<void> {
     return;
   }
   if (!semanticQuery && form.keywords.length === 0 && form.entities.length === 0) {
-    formError.value = '请至少填写关注方向描述、关键词或核心实体之一';
+    formError.value = '请至少填写关注方向、关键词或关注对象之一';
     return;
   }
 
@@ -384,7 +385,7 @@ onUnmounted(() => {
     <section v-else-if="radars.length === 0" class="ph-card rounded-2xl p-10 text-center">
       <h2 class="text-base font-semibold text-[var(--ph-text)]">还没有设置追踪雷达</h2>
       <p class="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        添加你关注的行业方向、公司实体或关键词后，PulseHub 会在新事件形成多源综述时自动为你匹配提醒。
+        添加你关注的行业方向、公司机构或关键词后，有相关新事件更新时 PulseHub 会自动为你匹配并提醒。
       </p>
       <button
         type="button"
@@ -448,13 +449,13 @@ onUnmounted(() => {
                 class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/65 px-3.5 py-2.5"
               >
                 <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
-                  <span class="font-medium text-[var(--ph-accent)]">最新阶段综述</span>
+                  <span class="font-medium text-[var(--ph-accent)]">最新主题简报</span>
                   <span v-if="radar.latest_digest_at" class="ph-tabular font-mono">
                     {{ formatDateTime(radar.latest_digest_at) }}
                   </span>
                 </div>
                 <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-                  {{ radar.latest_digest_summary }}
+                  {{ stripInlineCiteTags(radar.latest_digest_summary) }}
                 </p>
               </div>
             </RouterLink>
@@ -556,7 +557,9 @@ onUnmounted(() => {
             </template>
           </span>
           <span class="ph-tabular">累计命中：{{ radar.total_matched_count ?? 0 }} 起</span>
-          <span class="ph-tabular">灵敏度：{{ sensitivityText(radar.min_match_score) }}</span>
+          <span class="ph-tabular" :title="`匹配阈值 ${radar.min_match_score.toFixed(2)}`">
+            匹配策略：{{ matchStrategyLabel(radar.min_match_score) }}
+          </span>
           <span class="ph-tabular">
             最后命中：{{ radar.last_matched_at ? formatDateTime(radar.last_matched_at) : '暂未命中' }}
           </span>
@@ -620,7 +623,7 @@ onUnmounted(() => {
           <div>
             <div class="flex items-center justify-between">
               <label for="radar-semantic" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-                自然语言关注描述
+                关注方向
               </label>
               <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
                 {{ form.semantic_query.length }} / 300
@@ -631,7 +634,7 @@ onUnmounted(() => {
               v-model="form.semantic_query"
               rows="3"
               maxlength="300"
-              placeholder="用一句话描述你希望追踪的事件方向，支持跨语言语义匹配"
+              placeholder="用一句话描述你想追踪的话题，支持中英文智能匹配"
               class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
             />
           </div>
@@ -682,7 +685,7 @@ onUnmounted(() => {
           <!-- Entities -->
           <div>
             <label for="radar-entities" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-              核心实体 <span class="font-normal text-[var(--ph-text-muted)]">(企业、机构或产品名)</span>
+              关注对象 <span class="font-normal text-[var(--ph-text-muted)]">(公司、机构或产品名)</span>
             </label>
             <div class="mt-1.5 flex gap-2">
               <input
@@ -690,7 +693,7 @@ onUnmounted(() => {
                 v-model="entityInput"
                 type="text"
                 maxlength="32"
-                placeholder="输入实体名称后按 Enter"
+                placeholder="输入公司、机构或产品名后按 Enter"
                 class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
                 @keydown="handleTagKeydown($event, 'entities')"
                 @blur="commitEntityInput"
@@ -757,12 +760,15 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Sensitivity -->
+          <!-- Match Strategy -->
           <div>
             <div class="flex items-center justify-between">
-              <span class="text-xs font-medium text-[var(--ph-text-secondary)]">匹配灵敏度</span>
+              <span class="text-xs font-medium text-[var(--ph-text-secondary)]">匹配策略</span>
               <span class="ph-tabular text-xs font-semibold text-[var(--ph-accent)]">
-                {{ form.min_match_score.toFixed(2) }}
+                {{ matchStrategyLabel(form.min_match_score) }}
+                <span class="ml-1 font-normal text-[var(--ph-text-muted)]">
+                  (阈值 {{ form.min_match_score.toFixed(2) }})
+                </span>
               </span>
             </div>
 
@@ -779,7 +785,7 @@ onUnmounted(() => {
                 ]"
                 @click="form.min_match_score = preset.value"
               >
-                <div class="ph-tabular text-xs font-semibold">{{ preset.label }} {{ preset.value }}</div>
+                <div class="text-xs font-semibold">{{ preset.label }}</div>
                 <div class="mt-0.5 text-[10px] opacity-80">{{ preset.hint }}</div>
               </button>
             </div>
@@ -790,9 +796,12 @@ onUnmounted(() => {
               min="0.4"
               max="0.95"
               step="0.01"
-              aria-label="自定义匹配灵敏度"
+              aria-label="微调匹配阈值"
               class="mt-3 w-full accent-[var(--ph-accent)]"
             />
+            <p class="mt-1 text-[10px] text-[var(--ph-text-muted)]">
+              阈值越高匹配越严格，推荐默认「均衡覆盖」。
+            </p>
           </div>
 
           <!-- Enable Toggle -->

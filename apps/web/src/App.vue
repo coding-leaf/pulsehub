@@ -48,7 +48,7 @@ const userInitial = computed(() => {
 });
 
 const userPlanLabel = computed(() => {
-  return authStore.user?.plan_tier === 'pro' ? '专业版' : '公测版';
+  return authStore.user?.plan_tier === 'pro' ? '专业版' : '公测免费版';
 });
 
 const healthDotClass = computed(() => {
@@ -66,12 +66,12 @@ const healthDotClass = computed(() => {
 
 const healthTitle = computed(() => {
   if (healthStore.state === 'online') {
-    return `后端服务在线 (${healthStore.payload?.version ?? 'v0.3'}) · 点击刷新`;
+    return '服务运行正常 · 点击刷新';
   }
   if (healthStore.state === 'offline') {
-    return `后端服务离线 (${healthStore.errorMessage ?? 'unreachable'}) · 点击重试`;
+    return '服务暂时离线 · 点击重试';
   }
-  return '点击探测服务状态';
+  return '点击检查服务状态';
 });
 
 function toggleAccountMenu(): void {
@@ -496,7 +496,7 @@ onUnmounted(() => {
 
       <footer class="border-t border-[var(--ph-border)] px-6 py-4">
         <div class="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]">
-          <p>PulseHub 脉络智汇 · 客观热点摘要与主题追踪，不做真伪裁定，严禁任何证券投顾与个股推荐。</p>
+          <p>PulseHub 脉络智汇 · 基于公开报道整理事件脉络与主题追踪，仅供参考，不构成投资建议。</p>
 
           <button
             type="button"

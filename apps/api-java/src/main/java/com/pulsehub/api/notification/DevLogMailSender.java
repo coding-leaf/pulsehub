@@ -19,6 +19,6 @@ public class DevLogMailSender implements MailSender {
                 maskedRecipient,
                 message.subject(),
                 message.textBody() != null ? message.textBody().length() : 0);
-        return new MailSendResult(true, "delivered via DevLogMailSender (SMTP not configured)");
+        return new MailSendResult(true, "本地演示模式：测试邮件已记录（当前未配置 SMTP）");
     }
 }

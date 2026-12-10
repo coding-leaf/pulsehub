@@ -12,7 +12,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from pulsehub_worker.ai.budget import BudgetGuard, estimate_usage_tokens
-from pulsehub_worker.ai.citations import audit_cited_text_and_items, build_numbered_corpus
+from pulsehub_worker.ai.citations import (
+    audit_cited_text_and_items,
+    build_numbered_corpus,
+    sync_used_citations,
+)
 from pulsehub_worker.ai.safety import (
     DeepSeekLlmClient,
     LlmClient,
@@ -25,32 +29,40 @@ from pulsehub_worker.pipeline.clustering import Embedder, SiliconFlowEmbedder
 logger = logging.getLogger(__name__)
 
 MAX_QA_ARTICLES = 8
+MAX_QA_KEY_POINTS = 5
 QA_QDRANT_SCORE_THRESHOLD = 0.38
 RADAR_QDRANT_SCORE_THRESHOLD = 0.35
 
 INSUFFICIENT_EVIDENCE_ANSWER = (
-    "当前站内已审核信源中暂无足够相关资料回答该问题，请尝试更换关键词或等待后续采集更新。"
+    "目前收录的报道中暂时没有足够信息回答这个问题，可以换个关键词试试，或稍后再来看看最新进展。"
 )
-BUDGET_EXCEEDED_MESSAGE = "今日全局 AI 预算已达上限，请明日再试"
+BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
 SAFETY_REFUSED_ANSWER = (
-    "根据平台合规规范，本系统仅提供基于站内已审核资讯的客观事实梳理，不提供投资建议、个股推荐或主观推测。"
+    "当前问题超出资讯客观整理范围，暂不支持提供投资建议、个股推荐或价格预测。如需了解相关公司的公开财报、公告或行业动态，欢迎换个角度提问。"
 )
 
 _STOP_CHARS = set("的是在了和与及有为对把被让给向从到这那哪什么如何怎样为什么吗呢啊呀吧")
 _ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9_-]{2,}")
 _CJK_SPAN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 
-_QA_SYSTEM_PROMPT = """你是 PulseHub 库内有据 AI 追问助手。
+_QA_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑助手，负责基于参考报道素材直接、客观地回答读者提问。
 你必须严格遵守以下规则：
-1. 仅根据用户提供的【编号站内已审核语料】客观作答，严禁引用外部知识、严禁主观臆测或编造数据。
-2. 严禁提供任何证券投顾、个股推荐、买卖评级、目标价预测或真伪裁定；若问题诱导此类内容或语料不足以回答，分别设 safety_status="refused" 或 insufficient_evidence=true。
-3. 每个核心事实句子必须在句内附带 [A{i}-S{j}] 引用标记，并在 key_points 中对应填写来自输入语料的 cite_id，严禁编造不存在的编号。
-4. 仅输出严格 JSON 对象：
+1. 严格基于用户提供的【参考报道素材】作答，不引入外部知识、不主观臆测、不编造数据。
+2. 严禁提供任何证券投顾、个股推荐、买卖评级、目标价预测或真伪裁定；若问题诱导此类内容，将 safety_status 设为 "refused"；若素材不足以回答，将 insufficient_evidence 设为 true。
+3. 写作风格要求自然、克制、开门见山：
+   - 直接给出结论和核心事实，严禁以“根据已审核语料”“从已审核语料看”“站内已审核信源”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
+   - 正文和要点中严禁出现“语料”“系统编号”“首篇报道”“第二篇报道”或裸露编号（如“（A1、A2）”“与A1一致”）；需要点名媒体时直接使用媒体原名。
+   - 使用自然流畅的简体中文，避免机械复读。
+4. 引用规范：
+   - 仅使用 `[A{i}-S{j}]` 作为句末引用标记，放在句末标点前（例如 `……[A1-S1]。`），每句最多 1–2 个最核心引用，避免在句中打断阅读或堆叠 3 个以上标记。
+   - `key_points` 提炼 2–5 条互不重复的高价值事实要点，每条简洁一句话并填写准确的 `cite_id`，不要逐字复述 `answer`。
+   - 所有引用编号必须严格来自输入素材，严禁编造。
+5. 仅输出严格 JSON 对象：
 {
   "insufficient_evidence": false,
   "safety_status": "passed|refused",
   "contains_investment_advice": false,
-  "answer": "客观中立、结构清晰的中文回答，关键事实句附带 [A1-S1] 引用。",
+  "answer": "开门见山、自然流畅的中文新闻回答，关键事实句末附带 [A1-S1] 引用。",
   "key_points": [
     {"text": "提炼的关键事实要点", "cite_id": "A1-S1"}
   ]
@@ -283,7 +295,7 @@ def _persist_and_build_reply(
     request: QaRequest,
     answer: str,
     key_points: list[dict[str, Any]],
-    citations: list[dict[str, str]],
+    citations: list[dict[str, Any]],
     insufficient_evidence: bool,
     safety_status: str,
     model: str | None,
@@ -380,8 +392,8 @@ def answer_question(
     eff_llm = llm or DeepSeekLlmClient(settings)
     user_prompt = (
         f"scope_type={request.scope_type} | scope_id={request.scope_id or ''}\n"
-        f"用户追问：{request.question}\n\n"
-        f"编号站内已审核语料：\n{corpus}"
+        f"读者提问：{request.question}\n\n"
+        f"参考报道素材：\n{corpus}"
     )
 
     try:
@@ -390,6 +402,7 @@ def answer_question(
             user_prompt,
             model=settings.stage2_model,
             temperature=0.1,
+            max_tokens=settings.stage2_max_tokens,
         )
         p_tok, c_tok = estimate_usage_tokens(
             eff_llm, f"{_QA_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
@@ -408,7 +421,7 @@ def answer_question(
         return {
             "ok": False,
             "error_code": "INTERNAL_ERROR",
-            "message": "AI 追问服务暂时不可用，请稍后重试",
+            "message": "AI 问答暂时不可用，请稍后重试",
         }
 
     llm_safety = str(parsed.get("safety_status") or "passed").strip().lower()
@@ -438,6 +451,23 @@ def answer_question(
         lookup=lookup,
         item_text_key="text",
     )
+
+    dedup_kps: list[dict[str, Any]] = []
+    seen_kp_texts: set[str] = set()
+    for kp in audited_kps:
+        norm = re.sub(r"\s+", " ", str(kp.get("text") or "")).strip()
+        if not norm or norm in seen_kp_texts:
+            continue
+        seen_kp_texts.add(norm)
+        dedup_kps.append(kp)
+        if len(dedup_kps) >= MAX_QA_KEY_POINTS:
+            break
+    audited_kps = dedup_kps
+    citations = sync_used_citations(audited_answer, audited_kps, citations)
+    if request.scope_type == "event" and request.scope_id:
+        for cite in citations:
+            if not cite.get("event_id"):
+                cite["event_id"] = request.scope_id
 
     combined_output = f"{audited_answer}\n" + "\n".join(kp["text"] for kp in audited_kps)
     if has_investment_advice_signal(combined_output):

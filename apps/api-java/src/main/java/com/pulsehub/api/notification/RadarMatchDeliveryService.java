@@ -1,6 +1,7 @@
 package com.pulsehub.api.notification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
@@ -228,7 +229,7 @@ public class RadarMatchDeliveryService {
         if ("email".equals(channel.channelType())) {
             MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
                     rawTarget,
-                    "[PulseHub 雷达命中] " + event.title(),
+                    "【PulseHub 追踪进展】" + radar.name() + "：" + event.title(),
                     messageText
             ));
             delivered = result.delivered();
@@ -323,17 +324,18 @@ public class RadarMatchDeliveryService {
         String eventUrl = properties.webBaseUrl() + "/events/" + event.eventId();
         String terms = (match.matchedTerms() != null && !match.matchedTerms().isEmpty())
                 ? String.join("、", match.matchedTerms())
-                : "语义匹配";
+                : "语义关联";
+        String cleanSummary = EditorialTextUtils.stripInlineCitations(event.summaryLead());
         StringBuilder sb = new StringBuilder();
-        sb.append("【PulseHub 主题雷达命中】\n");
-        sb.append("雷达：").append(radar.name()).append("\n");
-        sb.append("事件：").append(event.title()).append("\n");
-        if (!isBlank(event.summaryLead())) {
-            sb.append("导语：").append(event.summaryLead()).append("\n");
+        sb.append("【PulseHub 脉络智汇 · 追踪进展】\n");
+        sb.append("关注雷达：").append(radar.name()).append("\n");
+        sb.append("最新事件：").append(event.title()).append("\n");
+        if (!isBlank(cleanSummary)) {
+            sb.append("摘要：").append(cleanSummary).append("\n");
         }
-        sb.append("匹配词：").append(terms)
-                .append("（匹配度 ").append(Math.round(match.matchScore() * 100)).append("%）\n");
-        sb.append("详情：").append(eventUrl);
+        sb.append("关联线索：").append(terms)
+                .append("（相关度 ").append(Math.round(match.matchScore() * 100)).append("%）\n");
+        sb.append("查看完整脉络：").append(eventUrl);
         return sb.toString();
     }
 

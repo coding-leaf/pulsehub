@@ -83,10 +83,10 @@ public class SmtpMailSender implements MailSender {
             sendCommand(writer, reader, "QUIT", 221);
 
             log.info("SMTP email delivered to={}", maskedTo);
-            return new MailSendResult(true, "delivered via SMTP");
+            return new MailSendResult(true, "测试邮件已通过 SMTP 发送");
         } catch (Exception ex) {
             log.warn("SMTP email delivery failed to={}: {}", maskedTo, ex.getMessage());
-            return new MailSendResult(false, "smtp delivery failed: " + ex.getMessage());
+            return new MailSendResult(false, "邮件发送失败，请检查邮箱地址或稍后重试");
         } finally {
             if (socket != null) {
                 try {

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import QaAskPanel from '@/components/QaAskPanel.vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CitationTimeline from '@/components/event/CitationTimeline.vue';
+import CitedText from '@/components/event/CitedText.vue';
 import KeyMetricsGrid from '@/components/event/KeyMetricsGrid.vue';
 import SourceMosaicList from '@/components/event/SourceMosaicList.vue';
 import SafeCoverImage from '@/components/common/SafeCoverImage.vue';
@@ -145,7 +146,7 @@ function startPolling(targetEventId: string): void {
         unclaimedPolls = 0;
         detail.value = latest;
         if (totalPolls >= MAX_TOTAL_POLLS) {
-          actionError.value = '多源综述生成耗时较长，请稍后刷新页面或重试。';
+          actionError.value = '脉络仍在后台整理中，稍后刷新即可查看。';
           stopPolling();
         }
         return;
@@ -164,7 +165,7 @@ function startPolling(targetEventId: string): void {
         unclaimedPolls += 1;
         if (unclaimedPolls >= MAX_UNCLAIMED_POLLS || totalPolls >= MAX_TOTAL_POLLS) {
           detail.value = latest;
-          actionError.value = '综述任务等待超时，请确认后台服务运行后重试。';
+          actionError.value = '脉络仍在后台整理中，稍后刷新即可查看。';
           stopPolling();
           return;
         }
@@ -176,7 +177,7 @@ function startPolling(targetEventId: string): void {
       detail.value = latest;
       if (latest.summary_status === 'failed' || totalPolls >= MAX_TOTAL_POLLS) {
         if (totalPolls >= MAX_TOTAL_POLLS && latest.summary_status !== 'failed') {
-          actionError.value = '综述任务等待超时，请稍后刷新重试。';
+          actionError.value = '脉络仍在后台整理中，稍后刷新即可查看。';
         }
         stopPolling();
       }
@@ -188,7 +189,7 @@ function startPolling(targetEventId: string): void {
         return;
       }
       if (totalPolls >= MAX_TOTAL_POLLS) {
-        actionError.value = '轮询综述状态超时，请稍后刷新重试。';
+        actionError.value = '脉络仍在后台整理中，稍后刷新即可查看。';
         stopPolling();
       }
     }
@@ -243,7 +244,7 @@ async function loadDetail(): Promise<void> {
     if (err instanceof ApiError && err.isNotFound) {
       notFound.value = true;
     } else {
-      errorMessage.value = err instanceof Error ? err.message : '加载事件详情失败';
+      errorMessage.value = formatApiErrorMessage(err, '加载事件详情失败，请稍后重试');
     }
   } finally {
     if (eventId.value === targetId) {
@@ -281,7 +282,7 @@ async function handleSummarize(): Promise<void> {
       startPolling(targetEventId);
     }
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : '派发多源综述任务失败';
+    actionError.value = formatApiErrorMessage(err, '脉络生成请求未能提交，请稍后重试');
   } finally {
     isRequestingSummary.value = false;
   }
@@ -334,10 +335,27 @@ async function handleExportMarkdown(): Promise<void> {
   try {
     await downloadEventMarkdown(detail.value.event_id, detail.value.title);
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : '导出 Markdown 简报失败';
+    actionError.value = formatApiErrorMessage(err, '导出简报失败，请稍后重试');
   } finally {
     isExporting.value = false;
   }
+}
+
+function findCiteIdBySourceName(sourceName: string): string | null {
+  const cites = detail.value?.citations ?? [];
+  const normalized = sourceName.trim().toLowerCase();
+  const matched = cites.find(
+    (item) => item.source_name.trim().toLowerCase() === normalized,
+  );
+  return matched?.cite_id ?? null;
+}
+
+function isSourcePillActive(sourceName: string): boolean {
+  if (!activeCiteId.value) return false;
+  const cites = detail.value?.citations ?? [];
+  const active = cites.find((item) => item.cite_id === activeCiteId.value);
+  if (!active) return false;
+  return active.source_name.trim().toLowerCase() === sourceName.trim().toLowerCase();
 }
 
 function handleSelectCite(citeId: string): void {
@@ -425,13 +443,13 @@ onUnmounted(() => {
         事件不存在或暂不可展示
       </h1>
       <p class="mt-1.5 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
-        该事件可能尚未通过安全门控或已被归档，请返回探索广场浏览其他脉络。
+        该事件可能已下线或暂未公开，请返回热点广场浏览其他事件。
       </p>
       <RouterLink
         to="/"
         class="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
       >
-        ← 返回探索广场
+        ← 返回热点广场
       </RouterLink>
     </section>
 
@@ -456,7 +474,7 @@ onUnmounted(() => {
           to="/"
           class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]"
         >
-          返回探索广场
+          返回热点广场
         </RouterLink>
       </div>
     </section>
@@ -473,7 +491,7 @@ onUnmounted(() => {
               class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:text-[var(--ph-text)]"
             >
               <span aria-hidden="true">←</span>
-              <span>返回首页</span>
+              <span>返回热点广场</span>
             </RouterLink>
 
             <div class="flex flex-wrap items-center gap-2">
@@ -512,7 +530,7 @@ onUnmounted(() => {
                   <circle cx="12" cy="12" r="4" />
                   <path d="M12 12l4-4" />
                 </svg>
-                <span>{{ isTracking ? '加入追踪中...' : '持续追踪' }}</span>
+                <span>{{ isTracking ? '加入中…' : '持续追踪' }}</span>
               </button>
 
               <button
@@ -526,7 +544,7 @@ onUnmounted(() => {
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
-                <span>{{ isExporting ? '正在导出...' : '导出 Markdown' }}</span>
+                <span>{{ isExporting ? '正在导出…' : '导出简报 (.md)' }}</span>
               </button>
             </div>
           </div>
@@ -556,19 +574,40 @@ onUnmounted(() => {
               共整合 {{ detail.distinct_sources }} 家媒体 · {{ detail.article_count }} 篇报道
             </p>
             <div class="flex flex-wrap items-center gap-2">
-              <span
-                v-for="src in detail.source_names"
-                :key="src"
-                class="inline-flex items-center gap-2 rounded-lg bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text)]"
-              >
-                <span
-                  class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-semibold text-[var(--ph-accent)]"
-                  aria-hidden="true"
+              <template v-for="src in detail.source_names" :key="src">
+                <button
+                  v-if="findCiteIdBySourceName(src)"
+                  type="button"
+                  :title="`定位 ${src} 的参考报道`"
+                  :class="[
+                    'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors duration-150',
+                    isSourcePillActive(src)
+                      ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
+                      : 'border-transparent bg-[var(--ph-surface-subtle)] text-[var(--ph-text)] hover:border-[var(--ph-accent)]/50 hover:bg-[var(--ph-accent-soft)]/70',
+                  ]"
+                  @click="handleSelectCite(findCiteIdBySourceName(src)!)"
                 >
-                  {{ src.slice(0, 1) }}
+                  <span
+                    class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-semibold text-[var(--ph-accent)]"
+                    aria-hidden="true"
+                  >
+                    {{ src.slice(0, 1) }}
+                  </span>
+                  <span>{{ src }}</span>
+                </button>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-2 rounded-lg bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text)]"
+                >
+                  <span
+                    class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-semibold text-[var(--ph-accent)]"
+                    aria-hidden="true"
+                  >
+                    {{ src.slice(0, 1) }}
+                  </span>
+                  <span>{{ src }}</span>
                 </span>
-                <span>{{ src }}</span>
-              </span>
+              </template>
             </div>
           </div>
 
@@ -599,12 +638,17 @@ onUnmounted(() => {
           <h2 id="summary-lead-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
             核心摘要
           </h2>
-          <p
+          <div
             v-if="detail.summary_lead"
-            class="max-w-[68ch] border-l-2 border-[var(--ph-accent)] pl-4 text-[15px] leading-[1.78] text-[var(--ph-text)]"
+            class="max-w-[68ch] border-l-2 border-[var(--ph-accent)] pl-4 text-[15px] text-[var(--ph-text)]"
           >
-            {{ detail.summary_lead }}
-          </p>
+            <CitedText
+              :text="detail.summary_lead"
+              :citations="detail.citations"
+              :active-cite-id="activeCiteId"
+              @select-cite="handleSelectCite"
+            />
+          </div>
           <p
             v-else-if="statusMeta"
             class="max-w-[68ch] text-sm leading-relaxed text-[var(--ph-text-secondary)]"
@@ -616,6 +660,7 @@ onUnmounted(() => {
         <div class="border-t border-[var(--ph-border)] pt-7">
           <KeyMetricsGrid
             :metrics="detail.key_metrics"
+            :citations="detail.citations"
             :active-cite-id="activeCiteId"
             @select-cite="handleSelectCite"
           />
@@ -624,6 +669,7 @@ onUnmounted(() => {
         <div class="border-t border-[var(--ph-border)] pt-7">
           <SourceMosaicList
             :items="detail.source_mosaic"
+            :citations="detail.citations"
             :active-cite-id="activeCiteId"
             @select-cite="handleSelectCite"
           />
@@ -632,6 +678,7 @@ onUnmounted(() => {
         <div class="border-t border-[var(--ph-border)] pt-7">
           <CitationTimeline
             :nodes="detail.timeline"
+            :citations="detail.citations"
             :active-cite-id="activeCiteId"
             @select-cite="handleSelectCite"
           />
@@ -641,11 +688,11 @@ onUnmounted(() => {
           <QaAskPanel
             scope-type="event"
             :scope-id="detail.event_id"
-            title="针对该事件深入追问"
-            placeholder="围绕本事件已核验报道提问，例如时间节点、关键数据或各方表态…"
+            title="AI 问答"
+            placeholder="针对本事件提问，例如时间节点、关键数据或各方表态…"
             :starter-questions="[
               '核心时间节点与关键数据有哪些？',
-              '不同信源的报道侧重点有什么区别？',
+              '不同媒体的报道侧重点有什么区别？',
               '目前有哪些已披露的后续安排？',
             ]"
           />
@@ -658,6 +705,7 @@ onUnmounted(() => {
           <CitationSourceList
             :citations="detail.citations"
             :active-cite-id="activeCiteId"
+            :current-event-id="detail.event_id"
           />
 
           <section

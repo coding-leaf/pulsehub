@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -28,13 +29,22 @@ public class WebhookClient {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
+    @Autowired
     public WebhookClient(WebhookUrlValidator urlValidator, ObjectMapper objectMapper) {
+        this(
+                urlValidator,
+                objectMapper,
+                HttpClient.newBuilder()
+                        .connectTimeout(CONNECT_TIMEOUT)
+                        .followRedirects(HttpClient.Redirect.NEVER)
+                        .build()
+        );
+    }
+
+    WebhookClient(WebhookUrlValidator urlValidator, ObjectMapper objectMapper, HttpClient httpClient) {
         this.urlValidator = urlValidator;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
+        this.httpClient = httpClient;
     }
 
     public WebhookSendResult sendText(WebhookSendCommand command) {
@@ -52,16 +62,19 @@ public class WebhookClient {
             if (!ok) {
                 log.warn("Webhook delivery returned status={} channel_type={} target={}",
                         response.statusCode(), command.channelType(), maskedUrl);
-                return new WebhookSendResult(false, "webhook responded with HTTP " + response.statusCode());
+                return new WebhookSendResult(
+                        false,
+                        "Webhook 目标返回异常状态（HTTP " + response.statusCode() + "）"
+                );
             }
-            return new WebhookSendResult(true, "webhook delivered");
+            return new WebhookSendResult(true, "Webhook 推送成功");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return new WebhookSendResult(false, "webhook delivery interrupted");
+            return new WebhookSendResult(false, "Webhook 推送请求被中断，请稍后重试");
         } catch (Exception ex) {
             log.warn("Webhook delivery failed channel_type={} target={}: {}",
                     command.channelType(), maskedUrl, ex.getMessage());
-            return new WebhookSendResult(false, "webhook delivery failed: " + ex.getMessage());
+            return new WebhookSendResult(false, "Webhook 连接超时或网络不可达");
         }
     }
 

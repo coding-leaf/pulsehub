@@ -1,5 +1,6 @@
 package com.pulsehub.api.notification;
 
+import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
@@ -93,7 +94,7 @@ public class PersonalRssService {
         xml.append("  <channel>\n");
         xml.append("    <title>").append(escapeXml("PulseHub 个人主题雷达 - " + safeDisplayName(user))).append("</title>\n");
         xml.append("    <link>").append(escapeXml(webBaseUrl)).append("</link>\n");
-        xml.append("    <description>").append(escapeXml("PulseHub 脉络智汇个人主题雷达精选事件（仅包含安全审核通过的多源客观综述）")).append("</description>\n");
+        xml.append("    <description>").append(escapeXml("PulseHub 脉络智汇个人主题雷达精选事件与多源客观综述")).append("</description>\n");
         xml.append("    <language>zh-cn</language>\n");
         xml.append("    <lastBuildDate>").append(RFC_1123.format(Instant.now())).append("</lastBuildDate>\n");
         xml.append("    <docs>").append(escapeXml(selfUrl)).append("</docs>\n");
@@ -109,16 +110,17 @@ public class PersonalRssService {
                     ? event.publishedAt()
                     : (delivery.createdAt() != null ? delivery.createdAt() : Instant.now());
 
-            String summary = event.summaryLead() != null && !event.summaryLead().isBlank()
-                    ? event.summaryLead()
-                    : "多源客观脉冲事件综述已就绪。";
+            String cleanedSummary = EditorialTextUtils.stripInlineCitations(event.summaryLead());
+            String summary = !cleanedSummary.isBlank()
+                    ? cleanedSummary
+                    : "点击查看该事件的多源报道与时间线进展。";
             String description = "[" + (delivery.radarName() != null ? delivery.radarName() : "主题雷达") + "] " + summary;
 
             xml.append("    <item>\n");
             xml.append("      <title>").append(escapeXml(event.title())).append("</title>\n");
             xml.append("      <link>").append(escapeXml(eventLink)).append("</link>\n");
             xml.append("      <guid isPermaLink=\"false\">").append(escapeXml(event.eventId())).append("</guid>\n");
-            xml.append("      <category>").append(escapeXml(event.channelKey())).append("</category>\n");
+            xml.append("      <category>").append(escapeXml(EditorialTextUtils.channelDisplayName(event.channelKey()))).append("</category>\n");
             xml.append("      <pubDate>").append(RFC_1123.format(pubDate)).append("</pubDate>\n");
             xml.append("      <description>").append(escapeXml(description)).append("</description>\n");
             xml.append("    </item>\n");

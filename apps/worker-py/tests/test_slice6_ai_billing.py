@@ -37,7 +37,7 @@ class _SpyLlm:
             "completion_tokens": completion_tokens,
         }
 
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
         self.calls += 1
         return self.response
 

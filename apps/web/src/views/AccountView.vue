@@ -15,12 +15,12 @@ interface QuotaMeta {
 }
 
 const QUOTA_ORDER: QuotaMeta[] = [
-  { metric: 'ai_qa', label: 'AI 问答', description: '事件详情与雷达工作台引用问答' },
-  { metric: 'radar_digests', label: '雷达简报', description: '主题雷达每日汇总简报生成' },
+  { metric: 'ai_qa', label: 'AI 问答', description: '热点事件与追踪雷达问答次数' },
+  { metric: 'radar_digests', label: '主题简报', description: '主题雷达每日汇总简报生成' },
   { metric: 'radar_matches', label: '雷达命中', description: '热点事件命中规则与站内投递' },
-  { metric: 'webhook_pushes', label: 'Webhook 推送', description: '自动化外部 Webhook 回调投递' },
-  { metric: 'exports', label: '简报导出', description: 'Markdown 专题简报下载导出' },
-  { metric: 'api_requests', label: 'API 调用', description: '个人账户每日受控接口调用' },
+  { metric: 'webhook_pushes', label: '外部消息推送', description: '飞书、钉钉、企微与邮件自动提醒' },
+  { metric: 'exports', label: '简报导出', description: '事件简报 (.md) 下载导出' },
+  { metric: 'api_requests', label: '每日访问额度', description: '个人账户每日 API 请求次数' },
 ];
 
 const refreshing = ref(false);
@@ -62,7 +62,7 @@ const userInitial = computed(() => {
 });
 
 const planTierLabel = computed(() =>
-  authStore.user?.plan_tier === 'pro' ? 'Pro 专业版' : 'Beta 免费版',
+  authStore.user?.plan_tier === 'pro' ? '专业版' : '公测免费版',
 );
 
 const roleLabel = computed(() => (authStore.user?.role === 'admin' ? '管理员' : '成员'));
@@ -313,12 +313,12 @@ async function handleRotateRss(): Promise<void> {
     confirmRotateRss.value = false;
     rssFeedback.value = {
       type: 'success',
-      text: '个人 RSS Token 已重置，旧订阅链接已立即失效',
+      text: '个人 RSS 订阅链接已重置，旧链接已立即失效',
     };
   } catch (err) {
     rssFeedback.value = {
       type: 'error',
-      text: formatApiErrorMessage(err, '重置 RSS Token 失败，请稍后重试'),
+      text: formatApiErrorMessage(err, '重置订阅链接失败，请稍后重试'),
     };
   } finally {
     rotatingRss.value = false;
@@ -352,7 +352,7 @@ onUnmounted(() => {
     <header class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--ph-border)] pb-5">
       <div class="min-w-0">
         <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">
-          ACCOUNT & QUOTA CENTER
+          个人中心
         </p>
         <h1 class="mt-1 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
           账户与配额中心
@@ -499,7 +499,7 @@ onUnmounted(() => {
                 今日配额与雷达用量
               </h2>
               <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-                统计日期 <span class="ph-tabular font-medium text-[var(--ph-text-secondary)]">{{ quotaDayLabel }}</span>（UTC）· 每日 UTC 00:00 自动重置
+                统计日期 <span class="ph-tabular font-medium text-[var(--ph-text-secondary)]">{{ quotaDayLabel }}</span> · 每日 08:00（北京时间）重置
               </p>
             </div>
             <RouterLink
@@ -587,7 +587,7 @@ onUnmounted(() => {
             密码与会话安全
           </h2>
           <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-            修改密码后系统会立即吊销其他设备的旧登录凭证，并为当前设备颁发新会话。
+            修改密码后，其他已登录设备将自动退出，当前设备保持在线。
           </p>
 
           <form class="mt-5 space-y-3.5" novalidate @submit.prevent="handleChangePassword">
@@ -705,7 +705,7 @@ onUnmounted(() => {
               设备会话管理
             </h3>
             <p class="mt-1 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
-              退出后当前令牌将立即加入服务端吊销列表；如怀疑账号异常，可一键下线所有设备。
+              退出后当前设备将立即失效；如怀疑账号异常，可一键下线所有设备。
             </p>
 
             <div class="mt-3.5 flex flex-wrap gap-2.5">
@@ -794,18 +794,18 @@ onUnmounted(() => {
               class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-warning)] hover:text-[var(--ph-warning)] disabled:cursor-not-allowed disabled:opacity-50"
               @click="confirmRotateRss = true"
             >
-              重置 RSS Token
+              重置订阅链接
             </button>
           </div>
 
           <div
             v-if="confirmRotateRss"
             role="region"
-            aria-label="确认重置 RSS Token"
+            aria-label="确认重置订阅链接"
             class="mt-3 rounded-xl border border-[var(--ph-warning)]/35 bg-[var(--ph-warning-soft)] p-3.5"
           >
             <p class="text-xs leading-relaxed text-[var(--ph-warning)]">
-              重置后将生成新的专属订阅 Token，旧的 RSS 链接会立即失效，需要在阅读器中更新地址。
+              重置后将生成新的专属订阅链接，旧地址会立即失效，需要在阅读器中更新。
             </p>
             <div class="mt-3 flex items-center justify-end gap-2">
               <button

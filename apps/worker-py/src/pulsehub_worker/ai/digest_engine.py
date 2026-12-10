@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -10,7 +11,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from pulsehub_worker.ai.budget import BudgetGuard, estimate_usage_tokens
-from pulsehub_worker.ai.citations import audit_cited_text_and_items, build_numbered_corpus
+from pulsehub_worker.ai.citations import (
+    audit_cited_text_and_items,
+    build_numbered_corpus,
+    sync_used_citations,
+)
 from pulsehub_worker.ai.safety import (
     DeepSeekLlmClient,
     LlmClient,
@@ -23,23 +28,30 @@ logger = logging.getLogger(__name__)
 
 MAX_DIGEST_EVENTS = 12
 MAX_DIGEST_ARTICLES = 16
+MAX_KEY_CHANGES_PER_EVENT = 2
 
-NO_PASSED_EVENTS_MESSAGE = "该雷达暂无已审核进展事件，暂无法生成阶段综述"
-BUDGET_EXCEEDED_MESSAGE = "今日全局 AI 预算已达上限，请明日再试"
-SAFETY_REFUSED_MESSAGE = "综述内容触发合规风控限制，未予展示"
+NO_PASSED_EVENTS_MESSAGE = "这个追踪主题暂时还没有匹配到新动态，待有新进展后再来生成主题简报。"
+BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
+SAFETY_REFUSED_MESSAGE = "本次主题简报涉及投顾或敏感内容限制，暂无法展示，请直接查看下方原报道进展。"
 
-_DIGEST_SYSTEM_PROMPT = """你是 PulseHub 雷达追踪阶段脉络综述引擎。
+_DIGEST_SYSTEM_PROMPT = """你是 PulseHub 的专题主编，负责基于追踪事件的参考素材撰写简明、清晰的阶段主题简报。
 你必须严格遵守以下规则：
-1. 仅基于提供的【雷达已审核进展事件与编号原文】客观概括多事件之间的演变脉络、关键里程碑与核心变化，严禁主观推测或编造数据。
+1. 仅基于提供的【追踪事件参考素材】客观梳理最新变化与演进脉络，严禁主观推测或编造数据。
 2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测或真伪裁定；若触发合规风险，将 contains_investment_advice 设为 true。
-3. 综述正文与 key_changes 中每项事实必须引用输入语料中的 [A{i}-S{j}] 编号与对应 event_id，严禁编造不存在的编号。
-4. 仅输出严格 JSON 对象：
+3. 写作风格要求像资深新闻主编的简报：
+   - 直接交代最新核心变化，再串联关键前因与背景；严禁以“根据已审核语料”“从已审核语料看”“该追踪主题近期围绕……持续演进”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
+   - 严禁出现“语料”“系统编号”“首篇报道”或裸露编号（如“（A1、A2）”）。
+4. 引用与去重规范：
+   - 正文引用标记 `[A{i}-S{j}]` 仅放在句末标点前（如 `……[A1-S1]。`），每句最多 1–2 个最核心引用，禁止在句中频繁打断或连续堆叠 3 个以上标记。
+   - `key_changes` 精选最具增量的变化要点，同一 `event_id` 最多提炼 1–2 条独立进展，避免围绕同一事件反复拆句或逐字复述 `summary`。
+   - 所有 `cite_id` 与 `event_id` 必须严格来自输入素材，严禁编造。
+5. 仅输出严格 JSON 对象：
 {
   "contains_investment_advice": false,
   "contains_stock_recommendation": false,
-  "summary": "2-4句客观阶段演变综述（约150-300字），关键事实句附带 [A1-S1] 引用。",
+  "summary": "2-4句凝练的专题进展简报（约100-240字），关键事实句末附带 [A1-S1] 引用。",
   "key_changes": [
-    {"fact": "具体进展与变化事实描述", "event_id": "evt_...", "cite_id": "A1-S1"}
+    {"fact": "简洁独立的关键变化描述", "event_id": "evt_...", "cite_id": "A1-S1"}
   ]
 }"""
 
@@ -190,7 +202,7 @@ def generate_radar_digest(
         f"radar_id={request.radar_id} | radar_name={request.radar_name} "
         f"| semantic_query={request.semantic_query}\n"
         f"覆盖事件 ID 列表：{', '.join(selected_event_ids)}\n\n"
-        f"编号站内已审核语料：\n{corpus}"
+        f"追踪事件参考素材：\n{corpus}"
     )
 
     try:
@@ -199,6 +211,7 @@ def generate_radar_digest(
             user_prompt,
             model=settings.stage2_model,
             temperature=0.1,
+            max_tokens=settings.stage2_max_tokens,
         )
         p_tok, c_tok = estimate_usage_tokens(
             eff_llm, f"{_DIGEST_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
@@ -217,7 +230,7 @@ def generate_radar_digest(
         return {
             "ok": False,
             "error_code": "INTERNAL_ERROR",
-            "message": "阶段综述生成失败，请稍后重试",
+            "message": "主题简报暂时生成失败，请稍后重试",
         }
 
     if (
@@ -238,6 +251,22 @@ def generate_radar_digest(
         allowed_event_ids=set(selected_event_ids),
         article_cluster_map=article_cluster_map,
     )
+
+    capped_changes: list[dict[str, Any]] = []
+    counts_by_event: dict[str, int] = {}
+    seen_facts: set[str] = set()
+    for kc in audited_changes:
+        norm_fact = re.sub(r"\s+", " ", str(kc.get("fact") or "")).strip()
+        if not norm_fact or norm_fact in seen_facts:
+            continue
+        eid_key = str(kc.get("event_id") or "")
+        if counts_by_event.get(eid_key, 0) >= MAX_KEY_CHANGES_PER_EVENT:
+            continue
+        seen_facts.add(norm_fact)
+        counts_by_event[eid_key] = counts_by_event.get(eid_key, 0) + 1
+        capped_changes.append(kc)
+    audited_changes = capped_changes
+    citations = sync_used_citations(audited_summary, audited_changes, citations)
 
     combined_text = f"{audited_summary}\n" + "\n".join(kc["fact"] for kc in audited_changes)
     if has_investment_advice_signal(combined_text) or not audited_summary:

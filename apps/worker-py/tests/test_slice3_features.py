@@ -52,7 +52,7 @@ class _SpyLlm:
         self.response = response
         self.calls = 0
 
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.0):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.0, max_tokens=None):
         self.calls += 1
         return self.response
 

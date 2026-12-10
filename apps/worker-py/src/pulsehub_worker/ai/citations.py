@@ -4,33 +4,188 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from pulsehub_worker.pipeline.cleaner import normalize_utc_timestamp
 
 MAX_SENTENCES_PER_ARTICLE = 24
+MAX_QUOTE_CHARS = 220
 ALLOWED_NODE_TYPES = {"首发", "权威发布", "跟进", "补充细节"}
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?\.])\s+|\n+")
+# Match sentence-ending punctuation (Chinese punctuation without requiring whitespace;
+# ASCII !/? without requiring whitespace except inside URL query params; ASCII . only
+# before whitespace/EOL) while keeping trailing closing quotes/brackets attached.
+_SENTENCE_SPLIT_RE = re.compile(
+    r"(?:(?<=[。！？])|(?<=[!?])(?!\w)|(?<=\.)(?=\s|$))[”’」』】》）)\"'\]]*\s*|\n+"
+)
+_SENTENCE_BOUNDARY_RE = re.compile(r"([。！？]+|[!?]+|\.)([”’」』】》）)\"'\]]*)")
+_COMMON_ABBREV_RE = re.compile(
+    r"(?:^|[\s(（\"“'‘])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Inc|Ltd|Co|Corp|No|Fig|"
+    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|U\.S|U\.K|e\.g|i\.e|[A-Z])\.$"
+)
 _INLINE_CITE_RE = re.compile(r"\[(A\d+-S\d+)\]")
+_DUPLICATE_ADJ_CITE_RE = re.compile(r"(\[A\d+-S\d+\])(?:\s*\1)+")
+_SPACE_BEFORE_CJK_PUNCT_RE = re.compile(r"[^\S\n]+([，。！？；：、）】》」』])")
+_SEMICOLON_BOUNDARY_RE = re.compile(r"([；;])([”’」』】》）)\"'\]]*)")
+
+
+def strip_inline_citations(text: str) -> str:
+    """Remove inline [Ai-Sj] tokens and normalize leftover spaces before punctuation."""
+    cleaned = _INLINE_CITE_RE.sub("", str(text or "")).strip()
+    cleaned = re.sub(r"[^\S\n]{2,}", " ", cleaned)
+    cleaned = _SPACE_BEFORE_CJK_PUNCT_RE.sub(r"\1", cleaned)
+    return cleaned.strip()
+
+
+def _truncate_quote(text: str, max_chars: int = MAX_QUOTE_CHARS) -> str:
+    """Cap a single quote snippet cleanly at <= max_chars without mid-clause jaggedness."""
+    clean = text.strip()
+    if len(clean) <= max_chars:
+        return clean
+    limit = max_chars - 1
+    window = clean[:limit]
+    best_cut = -1
+    for sep in ("；", "，", "、", ";", ",", " "):
+        idx = window.rfind(sep)
+        if idx >= max_chars // 2 and idx > best_cut:
+            best_cut = idx
+    if best_cut >= max_chars // 2:
+        prefix = window[: best_cut + (0 if window[best_cut] == " " else 1)].rstrip()
+        if prefix and len(prefix) <= limit:
+            return f"{prefix}…"
+    return f"{window.rstrip()}…"
+
+
+def _split_long_clause(sentence: str, max_chars: int = MAX_QUOTE_CHARS) -> list[str]:
+    """Sub-split overly long sentences on semicolons before applying clean length cap."""
+    if len(sentence) <= max_chars:
+        return [sentence]
+    chunks: list[str] = []
+    start = 0
+    for match in _SEMICOLON_BOUNDARY_RE.finditer(sentence):
+        end = match.end()
+        part = sentence[start:end].strip()
+        if len(part) >= 4:
+            chunks.append(_truncate_quote(part, max_chars=max_chars))
+        start = end
+    tail = sentence[start:].strip()
+    if len(tail) >= 4:
+        chunks.append(_truncate_quote(tail, max_chars=max_chars))
+    if not chunks:
+        return [_truncate_quote(sentence, max_chars=max_chars)]
+    return chunks
+
+
+def _split_paragraph_sentences(paragraph: str) -> list[str]:
+    """Split a single paragraph into sentences preserving closing quotes and English decimals."""
+    results: list[str] = []
+    start = 0
+    text_len = len(paragraph)
+    for match in _SENTENCE_BOUNDARY_RE.finditer(paragraph):
+        punct = match.group(1)
+        punct_start = match.start(1)
+        end = match.end()
+
+        if punct[0] in "。！？":
+            is_boundary = True
+        elif punct[0] in "!?":
+            prev_ch = paragraph[punct_start - 1] if punct_start > 0 else ""
+            next_ch = paragraph[end] if end < text_len else ""
+            # Avoid splitting URL query strings like https://example.com?id=1
+            is_url_query = (
+                punct == "?"
+                and prev_ch.isascii()
+                and (prev_ch.isalnum() or prev_ch in "/-_")
+                and next_ch.isascii()
+                and (next_ch.isalnum() or next_ch in "_-")
+            )
+            is_boundary = not is_url_query
+        else:
+            # ASCII period '.': require whitespace or EOL after optional closing quotes,
+            # skip ellipsis internal dots, and preserve common English abbreviations.
+            if end < text_len and paragraph[end] == ".":
+                is_boundary = False
+            elif end < text_len and not paragraph[end].isspace():
+                is_boundary = False
+            elif _COMMON_ABBREV_RE.search(paragraph[start : punct_start + 1]):
+                is_boundary = False
+            else:
+                is_boundary = True
+
+        if not is_boundary:
+            continue
+
+        segment = paragraph[start:end].strip()
+        if len(segment) >= 4:
+            results.append(segment)
+        start = end
+        while start < text_len and paragraph[start].isspace():
+            start += 1
+
+    remainder = paragraph[start:].strip()
+    if len(remainder) >= 4:
+        results.append(remainder)
+    return results
+
+
+def _parse_published_at(value: Any) -> datetime | None:
+    """Parse an article's published_at into UTC datetime, returning None if absent/unparseable."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return (
+            value.replace(tzinfo=timezone.utc)
+            if value.tzinfo is None
+            else value.astimezone(timezone.utc)
+        )
+    text = str(value).strip()
+    if not text or text in {"未知", "unknown", "none", "null", "N/A"}:
+        return None
+    sentinel = datetime(1900, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+    parsed = normalize_utc_timestamp(text, now=sentinel)
+    if parsed == sentinel:
+        return None
+    return parsed
+
+
+def extract_article_published_at(articles: Sequence[Mapping[str, Any]]) -> dict[str, datetime]:
+    """Build an article_id -> UTC published_at mapping for deterministic timeline backfill."""
+    mapping: dict[str, datetime] = {}
+    for art in articles:
+        aid = str(art.get("article_id") or "").strip()
+        if not aid:
+            continue
+        dt = _parse_published_at(art.get("published_at"))
+        if dt is not None:
+            mapping[aid] = dt
+    return mapping
 
 
 def split_sentences(
     article: Mapping[str, Any],
     *,
     max_sentences: int = MAX_SENTENCES_PER_ARTICLE,
+    max_quote_chars: int = MAX_QUOTE_CHARS,
 ) -> list[str]:
-    """Split article body/summary/title into citable sentences."""
+    """Split article body/summary/title into concise citable sentences."""
     raw_text = str(
         article.get("content_clean")
         or article.get("summary")
         or article.get("title")
         or ""
     ).strip()
-    parts = [s.strip() for s in _SENTENCE_SPLIT_RE.split(raw_text) if len(s.strip()) >= 4]
+    parts: list[str] = []
+    for paragraph in re.split(r"\n+", raw_text):
+        para = paragraph.strip()
+        if not para:
+            continue
+        for sent in _split_paragraph_sentences(para):
+            parts.extend(_split_long_clause(sent, max_chars=max_quote_chars))
+            if len(parts) >= max_sentences:
+                return parts[:max_sentences]
     if not parts and article.get("title"):
-        parts = [str(article["title"]).strip()]
+        parts = [_truncate_quote(str(article["title"]).strip(), max_chars=max_quote_chars)]
     return parts[:max_sentences]
 
 
@@ -39,21 +194,27 @@ def build_numbered_corpus(
     *,
     max_sentences: int = MAX_SENTENCES_PER_ARTICLE,
     include_cluster_header: bool = False,
-) -> tuple[str, dict[str, dict[str, str]], dict[str, str]]:
+) -> tuple[str, dict[str, dict[str, Any]], dict[str, str]]:
     """Number article sentences as [A{i}-S{j}] and build authoritative citation lookup."""
     lines: list[str] = []
-    lookup: dict[str, dict[str, str]] = {}
+    lookup: dict[str, dict[str, Any]] = {}
     source_ids_by_cite: dict[str, str] = {}
     for a_idx, art in enumerate(articles, start=1):
         source_id = str(art.get("source_id") or "").strip()
+        raw_event_id = str(art.get("cluster_id") or art.get("event_id") or "").strip() or None
+        published_dt = _parse_published_at(art.get("published_at"))
+        published_label = (
+            published_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if published_dt is not None else "未知"
+        )
         cluster_part = (
-            f" | event_id={art.get('cluster_id', '')}"
-            if include_cluster_header and art.get("cluster_id")
+            f" | event_id={raw_event_id}"
+            if include_cluster_header and raw_event_id
             else ""
         )
         lines.append(
             f"### A{a_idx}{cluster_part} | source_id={source_id} "
-            f"| source_name={art.get('source_name', '')} | title={art.get('title', '')}"
+            f"| source_name={art.get('source_name', '')} "
+            f"| published_at={published_label} | title={art.get('title', '')}"
         )
         for s_idx, sentence in enumerate(
             split_sentences(art, max_sentences=max_sentences), start=1
@@ -68,16 +229,19 @@ def build_numbered_corpus(
                 "source_name": str(art.get("source_name") or ""),
                 "title": str(art.get("title") or ""),
                 "verbatim_quote": sentence,
+                "event_id": raw_event_id,
             }
     return "\n".join(lines), lookup, source_ids_by_cite
 
 
 def audit_summary_items(
     parsed: Mapping[str, Any],
-    lookup: Mapping[str, Mapping[str, str]],
+    lookup: Mapping[str, Mapping[str, Any]],
     source_ids_by_cite: Mapping[str, str],
     ref_now: datetime,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]], int]:
+    *,
+    article_published_at: Mapping[str, datetime] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]:
     """Strip hallucinated cite_ids in Stage-2 summary items and back-hydrate verbatim quotes."""
     stripped = 0
     seen_cite_ids: list[str] = []
@@ -98,29 +262,42 @@ def audit_summary_items(
         cid = str(item.get("cite_id") or "").strip()
         if not _register(cid):
             continue
+        label = strip_inline_citations(str(item.get("label") or ""))
+        value = strip_inline_citations(str(item.get("value") or ""))
+        context = strip_inline_citations(str(item.get("context") or ""))
+        if not label and not value:
+            continue
         audited_metrics.append(
             {
-                "label": str(item.get("label") or "").strip(),
-                "value": str(item.get("value") or "").strip(),
-                "context": str(item.get("context") or "").strip(),
+                "label": label,
+                "value": value,
+                "context": context,
                 "cite_id": cid,
             }
         )
 
     audited_mosaic: list[dict[str, Any]] = []
+    seen_mosaic_sources: set[str] = set()
     for item in parsed.get("source_mosaic") or []:
         if not isinstance(item, dict):
             continue
         cid = str(item.get("cite_id") or "").strip()
-        if not _register(cid):
+        if cid not in lookup:
+            stripped += 1
             continue
+        source_id = str(item.get("source_id") or "").strip() or source_ids_by_cite.get(cid, "")
+        source_name = str(item.get("source_name") or "").strip() or str(lookup[cid]["source_name"])
+        dedup_key = (source_name or source_id).strip().lower()
+        if dedup_key and dedup_key in seen_mosaic_sources:
+            continue
+        if dedup_key:
+            seen_mosaic_sources.add(dedup_key)
+        _register(cid)
         audited_mosaic.append(
             {
-                "source_id": str(item.get("source_id") or "").strip()
-                or source_ids_by_cite.get(cid, ""),
-                "source_name": str(item.get("source_name") or "").strip()
-                or str(lookup[cid]["source_name"]),
-                "angle": str(item.get("angle") or "").strip(),
+                "source_id": source_id,
+                "source_name": source_name,
+                "angle": strip_inline_citations(str(item.get("angle") or "")),
                 "cite_id": cid,
             }
         )
@@ -135,12 +312,19 @@ def audit_summary_items(
         node_type = str(item.get("node_type") or "补充细节").strip()
         if node_type not in ALLOWED_NODE_TYPES:
             node_type = "补充细节"
-        ts_dt = normalize_utc_timestamp(item.get("ts"), now=ref_now)
+        art_id = str(lookup[cid].get("article_id") or "")
+        fallback_dt = (
+            article_published_at.get(art_id) if article_published_at else None
+        ) or ref_now
+        raw_ts = item.get("ts")
+        if isinstance(raw_ts, str) and raw_ts.strip().lower() in {"", "未知", "unknown", "n/a", "null", "none"}:
+            raw_ts = None
+        ts_dt = normalize_utc_timestamp(raw_ts, now=fallback_dt)
         audited_timeline.append(
             {
                 "ts": ts_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "node_type": node_type,
-                "fact": str(item.get("fact") or "").strip(),
+                "fact": strip_inline_citations(str(item.get("fact") or "")),
                 "cite_id": cid,
             }
         )
@@ -153,11 +337,11 @@ def audit_cited_text_and_items(
     *,
     text: str,
     raw_items: Sequence[Any],
-    lookup: Mapping[str, Mapping[str, str]],
+    lookup: Mapping[str, Mapping[str, Any]],
     item_text_key: str,
     allowed_event_ids: set[str] | None = None,
     article_cluster_map: Mapping[str, str] | None = None,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, str]], int]:
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], int]:
     """Audit inline [Ai-Sj] refs in prose plus structured items, stripping hallucinated IDs."""
     stripped = 0
     seen_cite_ids: list[str] = []
@@ -178,7 +362,9 @@ def audit_cited_text_and_items(
         return ""
 
     cleaned_text = _INLINE_CITE_RE.sub(_replace_inline, str(text or "")).strip()
+    cleaned_text = _DUPLICATE_ADJ_CITE_RE.sub(r"\1", cleaned_text)
     cleaned_text = re.sub(r"[^\S\n]{2,}", " ", cleaned_text)
+    cleaned_text = _SPACE_BEFORE_CJK_PUNCT_RE.sub(r"\1", cleaned_text)
 
     audited_items: list[dict[str, Any]] = []
     for item in raw_items or []:
@@ -209,3 +395,17 @@ def audit_cited_text_and_items(
 
     citations = [dict(lookup[cid]) for cid in seen_cite_ids]
     return cleaned_text, audited_items, citations, stripped
+
+
+def sync_used_citations(
+    text: str,
+    items: Sequence[Mapping[str, Any]],
+    citations: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only citations still referenced by `text` or `items`, preserving order."""
+    used: set[str] = set(_INLINE_CITE_RE.findall(str(text or "")))
+    for item in items:
+        cid = str(item.get("cite_id") or "").strip()
+        if cid:
+            used.add(cid)
+    return [dict(c) for c in citations if str(c.get("cite_id") or "") in used]

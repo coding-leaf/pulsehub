@@ -42,7 +42,7 @@ defineProps<{
         to="/"
         class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
       >
-        <span>返回探索广场</span>
+        <span>返回热点广场</span>
         <span aria-hidden="true">→</span>
       </RouterLink>
     </div>

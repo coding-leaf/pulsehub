@@ -1,18 +1,34 @@
 <script setup lang="ts">
-import CiteChip from '@/components/event/CiteChip.vue';
-import type { KeyMetricItem } from '@/types/events';
+import { computed } from 'vue';
 
-defineProps<{
-  metrics: KeyMetricItem[];
-  activeCiteId: string | null;
-}>();
+import CiteChip from '@/components/event/CiteChip.vue';
+import CitedText from '@/components/event/CitedText.vue';
+import type { CitationItem, KeyMetricItem } from '@/types/events';
+import { buildCitationIndex, lookupCitation, stripInlineCiteTags } from '@/utils/citations';
+
+const props = withDefaults(
+  defineProps<{
+    metrics: KeyMetricItem[];
+    citations?: CitationItem[];
+    activeCiteId: string | null;
+  }>(),
+  {
+    citations: () => [],
+  },
+);
 
 const emit = defineEmits<{
   selectCite: [citeId: string];
 }>();
 
+const citationIndex = computed(() => buildCitationIndex(props.citations));
+
+function resolveCite(citeId?: string | null) {
+  return lookupCitation(citationIndex.value, citeId);
+}
+
 function metricValueClass(rawValue: string): string {
-  const value = rawValue.trim();
+  const value = stripInlineCiteTags(rawValue);
   const hasLongPunctuation = /[，。、；：,;!?]/.test(value);
   if (value.length <= 10 && !hasLongPunctuation) {
     return 'ph-tabular mt-2.5 text-2xl font-semibold tracking-tight text-[var(--ph-text)]';
@@ -39,7 +55,7 @@ function metricValueClass(rawValue: string): string {
       v-if="metrics.length === 0"
       class="rounded-lg bg-[var(--ph-surface-subtle)]/70 px-4 py-4 text-sm text-[var(--ph-text-muted)]"
     >
-      暂未提取到结构化量化指标。
+      本事件暂无可对比的关键数据。
     </div>
 
     <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -51,21 +67,31 @@ function metricValueClass(rawValue: string): string {
         <div>
           <div class="flex items-start justify-between gap-2">
             <span class="text-xs font-medium text-[var(--ph-text-secondary)]">
-              {{ metric.label }}
+              {{ stripInlineCiteTags(metric.label) }}
             </span>
             <CiteChip
-              :cite-id="metric.cite_id"
-              :active="activeCiteId === metric.cite_id"
+              v-if="resolveCite(metric.cite_id)"
+              :cite-id="resolveCite(metric.cite_id)!.item.cite_id"
+              :display-number="resolveCite(metric.cite_id)!.index"
+              :source-name="resolveCite(metric.cite_id)!.item.source_name"
+              :source-title="resolveCite(metric.cite_id)!.item.title"
+              :active="activeCiteId === resolveCite(metric.cite_id)!.item.cite_id"
               @select="emit('selectCite', $event)"
             />
           </div>
           <p :class="metricValueClass(metric.value)">
-            {{ metric.value }}
+            {{ stripInlineCiteTags(metric.value) }}
           </p>
         </div>
 
         <p v-if="metric.context" class="mt-2.5 text-xs leading-relaxed text-[var(--ph-text-muted)]">
-          {{ metric.context }}
+          <CitedText
+            :text="metric.context"
+            :citations="citations"
+            :active-cite-id="activeCiteId"
+            inline
+            @select-cite="emit('selectCite', $event)"
+          />
         </p>
       </article>
     </div>

@@ -301,7 +301,7 @@ public class RadarWorkspaceService {
         if (passedEventIds.isEmpty()) {
             throw new PulseHubException(
                     ErrorCode.NO_PASSED_EVENTS,
-                    "暂无已审核通过的关联事件，暂无法生成阶段综述"
+                    "这个追踪主题暂时还没有匹配到新动态，待有新进展后再来生成主题简报"
             );
         }
 
@@ -513,12 +513,31 @@ public class RadarWorkspaceService {
                 : snapshot.keyChanges().stream()
                         .map(kc -> new RadarDigestKeyChangeDto(kc.fact(), kc.eventId(), kc.citeId()))
                         .toList();
+        Map<String, String> keyChangeEventByCiteId = new LinkedHashMap<>();
+        for (RadarDigestKeyChangeDto kc : keyChanges) {
+            if (kc.citeId() != null && !kc.citeId().isBlank()
+                    && kc.eventId() != null && !kc.eventId().isBlank()) {
+                keyChangeEventByCiteId.putIfAbsent(kc.citeId(), kc.eventId());
+            }
+        }
         List<CitationDto> citations = snapshot.citations() == null
                 ? List.of()
                 : snapshot.citations().stream()
-                        .map(c -> new CitationDto(
-                                c.citeId(), c.articleId(), c.url(), c.sourceName(), c.title(), c.verbatimQuote()
-                        ))
+                        .map(c -> {
+                            String resolvedEventId = c.resolvedEventId();
+                            if (resolvedEventId == null && c.citeId() != null) {
+                                resolvedEventId = keyChangeEventByCiteId.get(c.citeId());
+                            }
+                            return new CitationDto(
+                                    c.citeId(),
+                                    c.articleId(),
+                                    c.url(),
+                                    c.sourceName(),
+                                    c.title(),
+                                    c.verbatimQuote(),
+                                    resolvedEventId
+                            );
+                        })
                         .toList();
         return new RadarDigestResponse(
                 snapshot.digestId(),

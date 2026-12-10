@@ -152,6 +152,35 @@ class EventQueryServiceTest {
         assertThat(detail.coverImageUrl()).isEqualTo("https://img.example.com/cluster-evt_4.jpg");
     }
 
+    @Test
+    void getEventDetailPropagatesCitationEventIdWithClusterAndParentFallback() {
+        EventClusterDocument passedCluster = cluster("evt_5", "passed", "ready", "集群标题");
+        EventDocument event = new EventDocument(
+                "mongo_5", "evt_5", "evt_5", "ai_tech",
+                "事件标题", "客观导语", null,
+                List.of(), List.of(), List.of(),
+                List.of(
+                        new EventDocument.Citation("A1-S1", "art_1", "https://example.com/1", "IT之家", "标题1", "摘录1", "evt_explicit"),
+                        new EventDocument.Citation("A2-S1", "art_2", "https://example.com/2", "量子位", "标题2", "摘录2", null, "evt_from_cluster"),
+                        new EventDocument.Citation("A3-S1", "art_3", "https://example.com/3", "36氪", "标题3", "摘录3")
+                ),
+                List.of("IT之家"), 3, 3,
+                "passed", true, 85.0,
+                Instant.parse("2026-11-25T08:00:00Z"),
+                Instant.parse("2026-11-25T10:00:00Z"),
+                "0.4"
+        );
+        when(eventClusterRepository.findByClusterId("evt_5")).thenReturn(Optional.of(passedCluster));
+        when(eventRepository.findByEventIdAndSafetyStatus("evt_5", "passed")).thenReturn(Optional.of(event));
+
+        EventDetailResponse detail = service.getEventDetail("evt_5");
+
+        assertThat(detail.citations()).hasSize(3);
+        assertThat(detail.citations().get(0).eventId()).isEqualTo("evt_explicit");
+        assertThat(detail.citations().get(1).eventId()).isEqualTo("evt_from_cluster");
+        assertThat(detail.citations().get(2).eventId()).isEqualTo("evt_5");
+    }
+
     private static EventClusterDocument cluster(
             String clusterId,
             String safetyStatus,

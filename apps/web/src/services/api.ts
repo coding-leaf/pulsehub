@@ -148,22 +148,113 @@ export async function requestVoid(url: string, init: RequestInit = {}): Promise<
   await sendEnvelopeRequest<unknown>(url, init);
 }
 
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+
+function translateKnownEnglishError(raw: string): string | null {
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    lower.includes('network request failed') ||
+    lower.includes('fetch failed')
+  ) {
+    return '网络连接异常，请检查网络后重试';
+  }
+  if (lower.includes('email already registered')) {
+    return '该邮箱已被注册，请直接登录或更换邮箱';
+  }
+  if (lower.includes('invalid email or password') || lower.includes('invalid credentials')) {
+    return '邮箱或密码错误，请重新输入';
+  }
+  if (lower.includes('current password') && (lower.includes('incorrect') || lower.includes('invalid') || lower.includes('wrong'))) {
+    return '当前密码不正确，请重新输入';
+  }
+  if (lower.includes('password') && (lower.includes('same') || lower.includes('identical') || lower.includes('different') || lower.includes('differ'))) {
+    return '新密码不能与当前密码相同';
+  }
+  if (lower.includes('display_name') || lower.includes('displayname')) {
+    return '昵称长度需在 1–40 个字符之间';
+  }
+  if (
+    lower.includes('emailcode') ||
+    lower.includes('6-digit') ||
+    lower.includes('verification code') ||
+    lower.includes('otp')
+  ) {
+    return '验证码无效或已过期，请重新获取';
+  }
+  if (lower.includes('turnstile') || lower.includes('captcha')) {
+    return '人机验证未通过，请刷新后重试';
+  }
+  if (lower.includes('webhook')) {
+    if (lower.includes('https')) return '仅支持 https:// 开头的安全机器人地址';
+    if (lower.includes('allowlist') || lower.includes('not allowed')) {
+      return '该机器人地址不在官方支持列表中，请核对后重试';
+    }
+    if (lower.includes('private') || lower.includes('loopback') || lower.includes('reserved')) {
+      return '不支持内网或本地地址，请填写官方群机器人地址';
+    }
+    return '推送地址格式有误或暂时不可达，请核对后重试';
+  }
+  if (lower.includes('radar') && lower.includes('not found')) {
+    return '未找到该雷达规则，可能已被删除';
+  }
+  if (lower.includes('event') && (lower.includes('not found') || lower.includes('unavailable'))) {
+    return '该事件暂不可查看或已下线';
+  }
+  if (lower.includes('no passed events')) {
+    return '暂未找到足够的相关报道';
+  }
+  if (lower.includes('blocked by safety')) {
+    return '当前问题超出资讯客观整理范围，暂不支持回答';
+  }
+  if (lower.includes('daily ai budget') || lower.includes('budget limit')) {
+    return '服务当前繁忙，请稍后再试';
+  }
+  if (lower.includes('question') && (lower.includes('length') || lower.includes('size') || lower.includes('between'))) {
+    return '问题长度需在 2–300 字之间';
+  }
+  if (lower.includes('password') && (lower.includes('length') || lower.includes('size') || lower.includes('between'))) {
+    return '密码长度需在 8–72 位之间';
+  }
+  if (
+    lower.includes('must not be blank') ||
+    lower.includes('must not be null') ||
+    lower.includes('must be a well-formed email') ||
+    lower.includes('invalid request')
+  ) {
+    return '请检查输入内容格式后重试';
+  }
+
+  return null;
+}
+
 export function formatApiErrorMessage(err: unknown, fallback: string): string {
   if (!(err instanceof ApiError)) {
-    return err instanceof Error && err.message ? err.message : fallback;
+    if (err instanceof Error && err.message) {
+      const raw = err.message.trim();
+      const translated = translateKnownEnglishError(raw);
+      if (translated) return translated;
+      if (CJK_CHAR_RE.test(raw) && !raw.includes('HTTP ')) {
+        return raw;
+      }
+    }
+    return fallback;
   }
 
   if (err.isRateLimited) {
     return '操作过于频繁，请稍后再试';
   }
   if (err.isQuotaExceeded) {
-    return '今日配额已达上限，请明日再试或调整规则';
+    return '今日次数已达上限，请明天再试或调整规则';
   }
   if (err.isTimeout) {
-    return 'AI 分析耗时较长，请稍后重试';
+    return '请求处理耗时较长，请稍后重试';
   }
   if (err.isAiBudgetOrUnavailable) {
-    return 'AI 服务当前忙碌或今日公共预算已达上限，请稍后再试';
+    return '服务当前繁忙，请稍后再试';
   }
   if (err.isUnauthorized) {
     return '登录状态已失效，请重新登录';
@@ -173,10 +264,20 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   }
 
   const raw = err.message.trim();
-  if (!raw || raw.startsWith('HTTP ')) {
+  if (!raw || raw.startsWith('HTTP ') || raw.startsWith('API code ')) {
     return fallback;
   }
-  return raw;
+
+  const translated = translateKnownEnglishError(raw);
+  if (translated) {
+    return translated;
+  }
+
+  if (CJK_CHAR_RE.test(raw) && !/Exception|Sender|HTTP \d{3}/.test(raw)) {
+    return raw;
+  }
+
+  return fallback;
 }
 
 export async function fetchHealth(): Promise<HealthPayload> {

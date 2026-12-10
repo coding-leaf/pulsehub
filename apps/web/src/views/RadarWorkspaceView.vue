@@ -5,6 +5,8 @@ import QaAskPanel from '@/components/QaAskPanel.vue';
 import SafeCoverImage from '@/components/common/SafeCoverImage.vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
+import CitedText from '@/components/event/CitedText.vue';
+import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { fetchChannels } from '@/services/events';
 import {
@@ -17,6 +19,12 @@ import {
 import { useAuthStore } from '@/stores/auth';
 import type { ChannelItem } from '@/types/events';
 import type { RadarWorkspacePayload } from '@/types/radars';
+import {
+  buildCitationIndex,
+  extractCitedIds,
+  lookupCitation,
+  stripInlineCiteTags,
+} from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 const route = useRoute();
@@ -35,7 +43,7 @@ const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 const markingViewed = ref(false);
 const digestLoading = ref(false);
 const digestError = ref<string | null>(null);
-const digestCitationsOpen = ref(false);
+const digestCitationsOpen = ref(true);
 const activeDigestCiteId = ref<string | null>(null);
 
 const drawerOpen = ref(false);
@@ -58,9 +66,9 @@ const form = reactive({
 });
 
 const PRESET_SCORES = [
-  { label: '宽松', value: 0.52, hint: '覆盖更广' },
-  { label: '均衡', value: 0.62, hint: '推荐默认' },
-  { label: '精准', value: 0.74, hint: '严格聚焦' },
+  { label: '宽泛发现', value: 0.52, hint: '覆盖更广' },
+  { label: '均衡覆盖', value: 0.62, hint: '推荐默认' },
+  { label: '精准匹配', value: 0.74, hint: '严格聚焦' },
 ] as const;
 
 let highlightTimer: number | null = null;
@@ -70,13 +78,24 @@ const maxActivityCount = computed(() => {
   return Math.max(1, ...pts.map((pt) => pt.count));
 });
 
-const validDigestCiteIds = computed(() => {
-  const set = new Set<string>();
-  for (const cite of workspace.value?.latest_digest?.citations ?? []) {
-    set.add(cite.cite_id);
+const digestCitationIndex = computed(() =>
+  buildCitationIndex(workspace.value?.latest_digest?.citations),
+);
+
+function resolveKeyChangeCite(fact: string, citeId?: string | null) {
+  const entry = lookupCitation(digestCitationIndex.value, citeId);
+  if (!entry) return null;
+  if (extractCitedIds(fact).has(entry.item.cite_id.toUpperCase())) {
+    return null;
   }
-  return set;
-});
+  return entry;
+}
+
+function formatMatchStrategyLabel(score: number): string {
+  if (score >= 0.7) return '精准匹配';
+  if (score <= 0.55) return '宽泛发现';
+  return '均衡覆盖';
+}
 
 function formatShortDay(dateStr: string): string {
   if (dateStr.length >= 10) return dateStr.slice(5, 10);
@@ -130,7 +149,7 @@ async function loadWorkspace(): Promise<void> {
     if (radarId.value !== targetId) return;
     workspace.value = ws;
     channels.value = channelList;
-    digestCitationsOpen.value = false;
+    digestCitationsOpen.value = (ws.latest_digest?.citations.length ?? 0) > 0;
     syncFormFromWorkspace(ws);
   } catch (err) {
     if (radarId.value !== targetId) return;
@@ -184,18 +203,18 @@ async function handleGenerateDigest(force = false): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.isQuotaExceeded) {
-        digestError.value = '今日阶段脉络综述配额已达上限，请明日再试。';
+        digestError.value = '今日主题简报次数已用完，请明天再试。';
       } else if (err.isRateLimited) {
-        digestError.value = '综述生成操作过于频繁，请稍后再试。';
+        digestError.value = '主题简报生成过于频繁，请稍后再试。';
       } else if (err.isAiBudgetOrUnavailable) {
-        digestError.value = 'AI 公共服务预算已达上限或当前忙碌，请稍后再试。';
+        digestError.value = 'AI 服务暂时繁忙，请稍后再试。';
       } else if (err.isTimeout) {
-        digestError.value = 'AI 综述生成耗时较长，请稍后重试。';
+        digestError.value = '主题简报生成耗时较长，请稍后重试。';
       } else {
-        digestError.value = formatApiErrorMessage(err, '生成阶段脉络综述失败，请稍后重试');
+        digestError.value = formatApiErrorMessage(err, '生成主题简报失败，请稍后重试');
       }
     } else {
-      digestError.value = '生成阶段脉络综述失败，请稍后重试';
+      digestError.value = formatApiErrorMessage(err, '生成主题简报失败，请稍后重试');
     }
   } finally {
     digestLoading.value = false;
@@ -301,7 +320,7 @@ async function handleSaveRule(): Promise<void> {
     return;
   }
   if (!semanticQuery && form.keywords.length === 0 && form.entities.length === 0) {
-    ruleError.value = '请至少填写关注方向描述、关键词或核心实体之一';
+    ruleError.value = '请至少填写关注方向、关键词或关注对象之一';
     return;
   }
 
@@ -458,7 +477,7 @@ onUnmounted(() => {
               class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
               @click="handleGenerateDigest(false)"
             >
-              {{ digestLoading ? '综述整理中…' : '刷新阶段综述' }}
+              {{ digestLoading ? '简报整理中…' : '更新主题简报' }}
             </button>
 
             <button
@@ -538,27 +557,21 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- AI Stage Digest Card -->
+      <!-- AI Topic Digest Card -->
       <section class="ph-card min-w-0 rounded-2xl p-5 sm:p-6" aria-labelledby="digest-heading">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ph-border)] pb-3.5">
           <div>
             <h2 id="digest-heading" class="text-sm font-semibold text-[var(--ph-text)]">
-              AI 阶段脉络综述
+              主题简报
             </h2>
             <p class="mt-0.5 text-[11px] text-[var(--ph-text-muted)]">
-              综合近期已过审命中事件提炼演变脉络，并核验原文引文出处
+              汇总近期相关事件的核心变化，每条要点均附原文出处
             </p>
           </div>
 
           <div v-if="workspace.latest_digest" class="flex flex-wrap items-center gap-2 text-[11px]">
-            <span
-              v-if="workspace.latest_digest.cached"
-              class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
-            >
-              已复用最新缓存
-            </span>
             <span class="ph-tabular text-[var(--ph-text-muted)]">
-              覆盖 {{ workspace.latest_digest.covered_event_count }} 起事件 · {{ formatDateTime(workspace.latest_digest.generated_at) }}
+              覆盖 {{ workspace.latest_digest.covered_event_count }} 起事件 · 更新于 {{ formatDateTime(workspace.latest_digest.generated_at) }}
             </span>
             <button
               type="button"
@@ -566,7 +579,7 @@ onUnmounted(() => {
               class="rounded-lg border border-[var(--ph-border)] px-2.5 py-1 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
               @click="handleGenerateDigest(true)"
             >
-              强制重新生成
+              重新生成
             </button>
           </div>
         </div>
@@ -586,7 +599,7 @@ onUnmounted(() => {
         >
           <div class="flex items-center gap-2 text-xs font-medium text-[var(--ph-text-secondary)]">
             <span class="h-2 w-2 animate-pulse rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
-            <span>正在综合该专题近期过审报道并校验原文溯源…</span>
+            <span>正在汇总近期相关报道并核对原文出处…</span>
           </div>
           <div class="animate-pulse space-y-2">
             <div class="h-3.5 w-full rounded bg-[var(--ph-border)]" />
@@ -595,9 +608,22 @@ onUnmounted(() => {
         </div>
 
         <div v-else-if="workspace.latest_digest" class="mt-4 space-y-4">
-          <p class="border-l-2 border-[var(--ph-accent)] pl-4 text-sm leading-[1.78] text-[var(--ph-text)]">
-            {{ workspace.latest_digest.summary }}
-          </p>
+          <!-- Perplexity-Style Top Source Strip -->
+          <SourceChipStrip
+            v-if="workspace.latest_digest.citations.length > 0"
+            :citations="workspace.latest_digest.citations"
+            :active-cite-id="activeDigestCiteId"
+            @select-cite="handleSelectDigestCite"
+          />
+
+          <div class="border-l-2 border-[var(--ph-accent)] pl-4 text-sm text-[var(--ph-text)]">
+            <CitedText
+              :text="workspace.latest_digest.summary"
+              :citations="workspace.latest_digest.citations"
+              :active-cite-id="activeDigestCiteId"
+              @select-cite="handleSelectDigestCite"
+            />
+          </div>
 
           <ul
             v-if="workspace.latest_digest.key_changes.length > 0"
@@ -610,7 +636,15 @@ onUnmounted(() => {
             >
               <div class="flex min-w-0 flex-1 items-start gap-2">
                 <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
-                <span class="min-w-0 flex-1 text-[var(--ph-text)]">{{ kc.fact }}</span>
+                <span class="min-w-0 flex-1 text-[var(--ph-text)]">
+                  <CitedText
+                    :text="kc.fact"
+                    :citations="workspace.latest_digest.citations"
+                    :active-cite-id="activeDigestCiteId"
+                    inline
+                    @select-cite="handleSelectDigestCite"
+                  />
+                </span>
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <RouterLink
@@ -621,9 +655,12 @@ onUnmounted(() => {
                   关联事件 →
                 </RouterLink>
                 <CiteChip
-                  v-if="kc.cite_id && validDigestCiteIds.has(kc.cite_id)"
-                  :cite-id="kc.cite_id"
-                  :active="activeDigestCiteId === kc.cite_id"
+                  v-if="resolveKeyChangeCite(kc.fact, kc.cite_id)"
+                  :cite-id="resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.cite_id"
+                  :display-number="resolveKeyChangeCite(kc.fact, kc.cite_id)!.index"
+                  :source-name="resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.source_name"
+                  :source-title="resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.title"
+                  :active="activeDigestCiteId === resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.cite_id"
                   @select="handleSelectDigestCite"
                 />
               </div>
@@ -637,7 +674,7 @@ onUnmounted(() => {
               class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-accent)] hover:underline"
               @click="digestCitationsOpen = !digestCitationsOpen"
             >
-              <span>{{ digestCitationsOpen ? '收起综述原文出处' : '展开综述原文出处' }}</span>
+              <span>{{ digestCitationsOpen ? '收起参考来源' : '展开参考来源' }}</span>
               <span class="ph-tabular font-mono">({{ workspace.latest_digest.citations.length }})</span>
             </button>
             <div v-show="digestCitationsOpen" class="mt-3">
@@ -652,7 +689,7 @@ onUnmounted(() => {
 
         <div v-else class="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[var(--ph-surface-subtle)]/60 px-4 py-4">
           <p class="text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-            尚未生成该雷达的阶段脉络综述。点击右侧按钮可基于当前已命中过审事件提炼趋势演变与溯源结论。
+            还没有生成该雷达的主题简报。点击右侧按钮，即可快速梳理近期最新变化与关键依据。
           </p>
           <button
             type="button"
@@ -660,7 +697,7 @@ onUnmounted(() => {
             class="shrink-0 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
             @click="handleGenerateDigest(false)"
           >
-            生成阶段脉络综述
+            生成主题简报
           </button>
         </div>
       </section>
@@ -725,9 +762,9 @@ onUnmounted(() => {
               v-if="workspace.items.length === 0"
               class="ph-card rounded-2xl p-8 text-center"
             >
-              <p class="text-sm font-medium text-[var(--ph-text)]">暂未命中新的过审事件</p>
+              <p class="text-sm font-medium text-[var(--ph-text)]">暂未匹配到新的相关动态</p>
               <p class="mt-1.5 text-xs text-[var(--ph-text-muted)]">
-                新事件形成多源综述并通过安全门控后，匹配结果会按时间倒序呈现于此。
+                当有匹配该主题的新事件更新时，会按时间倒序自动汇总到这里。
               </p>
             </div>
 
@@ -767,7 +804,7 @@ onUnmounted(() => {
                     v-if="item.summary_lead"
                     class="mt-2 line-clamp-2 text-[13.5px] leading-[1.68] text-[var(--ph-text-secondary)]"
                   >
-                    {{ item.summary_lead }}
+                    {{ stripInlineCiteTags(item.summary_lead) }}
                   </p>
                 </div>
 
@@ -813,12 +850,12 @@ onUnmounted(() => {
           <QaAskPanel
             scope-type="radar"
             :scope-id="radarId"
-            title="雷达专属 AI 追问"
+            title="AI 问答"
             placeholder="针对该雷达持续追踪的事件进展提问…"
             :starter-questions="[
               '这个专题最近有哪些新变化？',
               '目前披露了哪些关键数据或时间节点？',
-              '不同信源对这一专题的关注重点有何差异？',
+              '不同媒体对这一专题的关注重点有何差异？',
             ]"
             compact
           />
@@ -878,7 +915,7 @@ onUnmounted(() => {
           <div>
             <div class="flex items-center justify-between">
               <label for="ws-radar-semantic" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-                自然语言关注描述
+                关注方向
               </label>
               <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
                 {{ form.semantic_query.length }} / 300
@@ -937,7 +974,7 @@ onUnmounted(() => {
 
           <div>
             <label for="ws-radar-entities" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-              核心实体
+              关注对象 <span class="font-normal text-[var(--ph-text-muted)]">(公司、机构或产品名)</span>
             </label>
             <div class="mt-1.5 flex gap-2">
               <input
@@ -945,7 +982,7 @@ onUnmounted(() => {
                 v-model="entityInput"
                 type="text"
                 maxlength="32"
-                placeholder="输入实体名称后按 Enter"
+                placeholder="输入公司、机构或产品名后按 Enter"
                 class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-sm text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
                 @keydown="handleTagKeydown($event, 'entities')"
                 @blur="commitEntityInput"
@@ -1013,9 +1050,12 @@ onUnmounted(() => {
 
           <div>
             <div class="flex items-center justify-between">
-              <span class="text-xs font-medium text-[var(--ph-text-secondary)]">匹配灵敏度</span>
+              <span class="text-xs font-medium text-[var(--ph-text-secondary)]">匹配策略</span>
               <span class="ph-tabular text-xs font-semibold text-[var(--ph-accent)]">
-                {{ form.min_match_score.toFixed(2) }}
+                {{ formatMatchStrategyLabel(form.min_match_score) }}
+                <span class="ml-1 font-normal text-[var(--ph-text-muted)]">
+                  (阈值 {{ form.min_match_score.toFixed(2) }})
+                </span>
               </span>
             </div>
             <div class="mt-2 grid grid-cols-3 gap-2">
@@ -1031,7 +1071,7 @@ onUnmounted(() => {
                 ]"
                 @click="form.min_match_score = preset.value"
               >
-                <div class="ph-tabular text-xs font-semibold">{{ preset.label }} {{ preset.value }}</div>
+                <div class="text-xs font-semibold">{{ preset.label }}</div>
                 <div class="mt-0.5 text-[10px] opacity-80">{{ preset.hint }}</div>
               </button>
             </div>
@@ -1041,9 +1081,12 @@ onUnmounted(() => {
               min="0.4"
               max="0.95"
               step="0.01"
-              aria-label="自定义匹配灵敏度"
+              aria-label="微调匹配阈值"
               class="mt-3 w-full accent-[var(--ph-accent)]"
             />
+            <p class="mt-1 text-[10px] text-[var(--ph-text-muted)]">
+              阈值越高匹配越严格，推荐默认「均衡覆盖」。
+            </p>
           </div>
 
           <label class="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3.5 py-2.5">

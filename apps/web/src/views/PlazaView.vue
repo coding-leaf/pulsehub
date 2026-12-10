@@ -20,6 +20,7 @@ import type {
   HotKeywordItem,
   TrendOverview,
 } from '@/types/events';
+import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 const PAGE_SIZE = 12;
@@ -54,7 +55,7 @@ let latestRequestId = 0;
 let latestTrendRequestId = 0;
 
 const channelTabs = computed(() => [
-  { channel_key: '', display_name: '全部', description: '全部合规频道' },
+  { channel_key: '', display_name: '全部', description: '全部频道' },
   ...channels.value,
 ]);
 
@@ -157,7 +158,7 @@ async function loadEvents(): Promise<void> {
   } catch (err) {
     if (requestId !== latestRequestId) return;
     items.value = [];
-    errorMessage.value = err instanceof Error ? err.message : '加载事件列表失败';
+    errorMessage.value = formatApiErrorMessage(err, '加载事件列表失败，请稍后重试');
   } finally {
     if (requestId === latestRequestId) {
       loading.value = false;
@@ -409,12 +410,12 @@ onUnmounted(() => {
               ]"
               @click="heroMode = 'qa'"
             >
-              库内 AI 追问
+              AI 问答
             </button>
           </div>
 
           <span v-if="heroMode === 'qa'" class="text-[11px] text-[var(--ph-text-muted)]">
-            作用范围：{{ selectedChannel ? `${selectedChannelLabel}频道` : '全站已审校语料' }}
+            提问范围：{{ selectedChannel ? `${selectedChannelLabel}频道` : '全站资讯' }}
           </span>
         </div>
 
@@ -548,8 +549,8 @@ onUnmounted(() => {
           <QaAskPanel
             :scope-type="selectedChannel ? 'channel' : 'global'"
             :scope-id="selectedChannel || null"
-            title="库内有据 AI 追问"
-            placeholder="提问近期热点动态，系统仅检索站内已过审报道并附原文溯源…"
+            title="AI 问答"
+            placeholder="问问近期热点进展，每条回答均附原文出处…"
             :starter-questions="[
               '近期有哪些值得关注的重要政策或宏观动态？',
               '最近 AI 与科技领域有哪些实质性新进展？',
@@ -719,7 +720,7 @@ onUnmounted(() => {
                     v-if="featuredItem.summary_lead"
                     class="mt-3 max-w-[74ch] line-clamp-3 text-[15px] leading-[1.75] text-[var(--ph-text-secondary)]"
                   >
-                    {{ featuredItem.summary_lead }}
+                    {{ stripInlineCiteTags(featuredItem.summary_lead) }}
                   </p>
                 </div>
 
@@ -823,7 +824,7 @@ onUnmounted(() => {
                         v-if="item.summary_lead"
                         class="mt-2 line-clamp-2 text-[13.5px] leading-[1.68] text-[var(--ph-text-secondary)]"
                       >
-                        {{ item.summary_lead }}
+                        {{ stripInlineCiteTags(item.summary_lead) }}
                       </p>
                     </div>
 
@@ -873,7 +874,7 @@ onUnmounted(() => {
                       class="rounded-md border border-[var(--ph-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
                       @click="handleTrackEvent(item)"
                     >
-                      {{ trackingEventId === item.event_id ? '追踪中…' : '+ 持续追踪' }}
+                      {{ trackingEventId === item.event_id ? '加入中…' : '+ 持续追踪' }}
                     </button>
                   </div>
                 </div>
@@ -996,7 +997,7 @@ onUnmounted(() => {
             v-if="trendOverview"
             class="ph-tabular mt-3 border-t border-[var(--ph-border)] pt-3 text-[11px] text-[var(--ph-text-muted)]"
           >
-            覆盖 {{ trendOverview.active_sources_count }} 家信源 · 收录 {{ trendOverview.total_passed_events }} 起事件
+            覆盖 {{ trendOverview.active_sources_count }} 家媒体 · 收录 {{ trendOverview.total_passed_events }} 起事件
           </p>
         </section>
       </aside>

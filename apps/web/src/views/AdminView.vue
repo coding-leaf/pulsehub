@@ -401,7 +401,7 @@ async function handleGlobalCrawl(): Promise<void> {
     const res = await triggerAdminCrawl();
     showFeedback(
       'success',
-      `全量抓取指令已受理（指令 ID：${res.command_id}），后台 Worker 将按队列顺序执行`,
+      `全量抓取指令已受理（指令 ID：${res.command_id}），后台采集服务将按队列顺序执行`,
     );
   } catch (err) {
     showFeedback('error', formatApiErrorMessage(err, '派发全量抓取指令失败'));

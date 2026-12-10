@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.common.ErrorCode;
@@ -112,13 +113,25 @@ class QaServiceTest {
         assertThat(reqCaptor.getValue().radarEventIds()).containsExactly("evt_1", "evt_2");
         assertThat(reqCaptor.getValue().question()).isEqualTo("近期有何关键进展？");
 
-        // Passed event scope
+        // Passed event scope -> backfills event_id onto citations when missing
         EventDocument passedEvent = new EventDocument(
                 null, "evt_ok", "evt_ok", "policy_macro", "政策发布", "导语", null,
                 List.of(), List.of(), List.of(), List.of(), List.of(), 1, 1,
                 "passed", true, 90.0, Instant.now(), Instant.now(), "0.5"
         );
         when(eventRepo.findByEventIdAndSafetyStatus("evt_ok", "passed")).thenReturn(Optional.of(passedEvent));
-        service.ask(user, new QaAskRequest("政策核心要点有哪些？", "event", "evt_ok"));
+        when(aiRpcClient.requestQaAsk(any())).thenReturn(new QaAskResponse(
+                "qa_2", "event", "evt_ok", "政策核心要点有哪些？", "共有两项要点 [A1-S1]。",
+                List.of(),
+                List.of(
+                        new CitationDto("A1-S1", "art_1", "https://example.com/1", "求是网", "报道1", "摘录1"),
+                        new CitationDto("A2-S1", "art_2", "https://example.com/2", "新华社", "报道2", "摘录2", "evt_explicit")
+                ),
+                false, "passed", Instant.now()
+        ));
+        QaAskResponse eventScoped = service.ask(user, new QaAskRequest("政策核心要点有哪些？", "event", "evt_ok"));
+        assertThat(eventScoped.citations()).hasSize(2);
+        assertThat(eventScoped.citations().get(0).eventId()).isEqualTo("evt_ok");
+        assertThat(eventScoped.citations().get(1).eventId()).isEqualTo("evt_explicit");
     }
 }

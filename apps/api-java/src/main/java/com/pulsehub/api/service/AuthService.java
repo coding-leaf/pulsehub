@@ -126,11 +126,15 @@ public class AuthService {
 
         AuthOtpService.IssuedOtp issued = authOtpService.issueCode(purpose, email);
 
-        String subject = AuthOtpService.PURPOSE_REGISTER.equals(purpose)
-                ? "[PulseHub] 注册邮箱验证码"
-                : "[PulseHub] 重置密码验证码";
+        boolean isRegister = AuthOtpService.PURPOSE_REGISTER.equals(purpose);
+        String subject = isRegister
+                ? "【PulseHub 脉络智汇】注册验证码"
+                : "【PulseHub 脉络智汇】重置密码验证码";
         int ttlMinutes = Math.max(1, issued.expiresInSeconds() / 60);
-        String body = "您好，\n\n您的 PulseHub 验证码为：" + issued.code()
+        String actionPrompt = isRegister
+                ? "您正在注册 PulseHub 脉络智汇账号，本次邮箱验证码为："
+                : "您正在重置 PulseHub 脉络智汇登录密码，本次验证码为：";
+        String body = "您好，\n\n" + actionPrompt + issued.code()
                 + "\n有效期 " + ttlMinutes + " 分钟，请勿向他人泄露。\n\n如非本人操作，请忽略此邮件。";
 
         MailSender.MailSendResult mailResult;

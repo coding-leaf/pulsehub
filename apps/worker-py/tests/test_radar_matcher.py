@@ -464,7 +464,7 @@ def test_runner_triggers_radar_matching_and_isolates_exceptions(monkeypatch) -> 
     )
 
     class _FakeRunnerLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
             if '"results"' in system_prompt:
                 cids = re.findall(r"evt_[0-9a-f]+", user_prompt)
                 return json.dumps(

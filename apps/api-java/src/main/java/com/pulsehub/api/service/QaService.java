@@ -1,5 +1,6 @@
 package com.pulsehub.api.service;
 
+import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.common.ErrorCode;
@@ -112,7 +113,7 @@ public class QaService {
         rateLimiter.checkAllowed(RateLimitPolicies.AI_QA, user.userId());
         quotaService.consume(user.userId(), user.planTier(), QuotaMetric.AI_QA);
 
-        return aiRpcClient.requestQaAsk(new AiRpcClient.QaAskRpcRequest(
+        QaAskResponse response = aiRpcClient.requestQaAsk(new AiRpcClient.QaAskRpcRequest(
                 user.userId(),
                 scopeType,
                 scopeId,
@@ -121,6 +122,47 @@ public class QaService {
                 radarEventIds,
                 null
         ));
+        return enrichEventScopeCitations(response, scopeType, scopeId);
+    }
+
+    private static QaAskResponse enrichEventScopeCitations(
+            QaAskResponse response,
+            String scopeType,
+            String scopeId
+    ) {
+        if (response == null || !"event".equals(scopeType) || scopeId == null || response.citations() == null) {
+            return response;
+        }
+        boolean needsEnrichment = response.citations().stream()
+                .anyMatch(c -> c.eventId() == null || c.eventId().isBlank());
+        if (!needsEnrichment) {
+            return response;
+        }
+        List<CitationDto> enriched = response.citations().stream()
+                .map(c -> (c.eventId() != null && !c.eventId().isBlank())
+                        ? c
+                        : new CitationDto(
+                                c.citeId(),
+                                c.articleId(),
+                                c.url(),
+                                c.sourceName(),
+                                c.title(),
+                                c.verbatimQuote(),
+                                scopeId
+                        ))
+                .toList();
+        return new QaAskResponse(
+                response.qaId(),
+                response.scopeType(),
+                response.scopeId(),
+                response.question(),
+                response.answer(),
+                response.keyPoints(),
+                enriched,
+                response.insufficientEvidence(),
+                response.safetyStatus(),
+                response.createdAt()
+        );
     }
 
     private static String normalizeBlankToNull(String value) {

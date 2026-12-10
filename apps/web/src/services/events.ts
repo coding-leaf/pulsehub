@@ -49,7 +49,20 @@ export async function downloadEventMarkdown(eventId: string, filename?: string):
     headers,
   });
   if (!response.ok) {
-    throw new ApiError(`导出失败 (HTTP ${response.status})`, response.status);
+    const contentType = response.headers.get('content-type') ?? '';
+    let envelope: { code?: number; message?: string } | null = null;
+    if (contentType.includes('application/json')) {
+      try {
+        envelope = (await response.json()) as { code?: number; message?: string };
+      } catch {
+        envelope = null;
+      }
+    }
+    throw new ApiError(
+      envelope?.message || `HTTP ${response.status}`,
+      response.status,
+      envelope?.code,
+    );
   }
 
   const markdown = await response.text();

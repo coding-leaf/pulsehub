@@ -24,7 +24,7 @@ class _SpyLlm:
         self.exc = exc
         self.calls = 0
 
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
         self.calls += 1
         if self.exc is not None:
             raise self.exc

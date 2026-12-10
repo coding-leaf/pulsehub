@@ -150,7 +150,7 @@ public class AiRpcClient {
             if ("NO_PASSED_EVENTS".equals(errorCode)) {
                 throw new PulseHubException(
                         ErrorCode.NO_PASSED_EVENTS,
-                        nonBlankOrDefault(message, "暂无已审核通过的关联事件可供分析")
+                        nonBlankOrDefault(message, "暂未找到足够的相关报道")
                 );
             }
             throw new PulseHubException(

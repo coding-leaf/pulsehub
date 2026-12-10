@@ -20,7 +20,9 @@ from pulsehub_worker.ai.citations import (
     MAX_SENTENCES_PER_ARTICLE,
     audit_summary_items as _audit_items_and_build_citations,
     build_numbered_corpus as _build_numbered_corpus,
+    extract_article_published_at as _extract_article_published_at,
     split_sentences as _split_sentences,
+    strip_inline_citations as _strip_inline_citations,
 )
 from pulsehub_worker.ai.safety import (
     LlmClient,
@@ -37,23 +39,31 @@ logger = logging.getLogger(__name__)
 LOCK_TTL_MS = 120_000
 MAX_ARTICLES_FOR_SUMMARY = 8
 
-_STAGE2_SYSTEM_PROMPT = """你是 PulseHub Stage-2 深度客观报道整理与全文安全复核引擎。
-你必须严格遵守：
-1. 先执行全文合规复核：严禁辟谣/真伪裁定，严禁任何证券投顾、个股推荐、买卖评级或目标价预测。若存在合规风险，将 safety_status 设为 "blocked"。
-2. 信息必须充实、具体、有深度，充分提炼素材中的背景起因、核心事实、量化参数、各方表态与实际影响，严禁敷衍一两句草草带过。
-3. 仅输出严格 JSON 对象：
+_STAGE2_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑与合规复核助手，负责将多源报道整理为准确、克制、可读性强的中文事件脉络。
+你必须严格遵守以下规则：
+1. 先执行全文合规复核：严禁辟谣或真伪裁定，严禁任何证券投顾、个股推荐、买卖评级或目标价预测。若存在合规风险，将 safety_status 设为 "blocked"。
+2. 写作克制精炼、按信息密度自然成文（80–260 字）：
+   - 素材充实时用 2–4 句讲清核心事实、背景进展、关键数据与各方表态；若素材仅为简讯，如实精炼写 1–3 句即可，绝不为了凑字数注水。
+   - 严禁“凸显了”“折射出”“标志着”“体现出”“对……而言”“现实意义”“行业意义”“具有重要意义”“值得注意的是”“综上所述”等空泛评论文风。
+   - 标题与正文统一使用自然流畅的简体中文（专有名词、产品/模型型号与通用缩写可保留英文，严禁在中文句子中夹杂未翻译的英文普通词汇）。
+   - 禁止出现“语料”“信源”“首篇报道”“第二篇报道”“该报道”或“A1”等内部元话语；正文字段（title、summary_lead、angle、fact）不要夹杂 `[A1-S1]` 括号，引用编号仅填写在对应字段的 `cite_id` 中。
+3. 结构化字段宁缺毋滥：
+   - `key_metrics`：提取 0–4 项素材中明确出现的量化数据、时间节点、规模比例或官方明确结论；若无具体量化信息可直接返回空数组 `[]`，严禁编造“合作主体”“施压主体”“表态主体”等充数卡片。
+   - `source_mosaic`：按媒体去重（同一媒体只保留 1 条），直接说明该媒体提供的事实增量或报道侧重。
+   - `timeline`：仅输出真实推进节点（单条快讯输出 1 条即可，不要拆分凑数）；`ts` 必须使用报道中明确提及的时间或素材头部的 `published_at`（ISO-8601 UTC 格式），严禁自行编造日期。
+   - 所有 `cite_id` 必须严格来自输入素材中的 `[A{i}-S{j}]` 编号，禁止编造不存在的编号。
+4. 仅输出严格 JSON 对象：
 {
   "safety_status": "passed|blocked",
   "safety_reason": "",
   "contains_investment_advice": false,
   "contains_stock_recommendation": false,
-  "title": "清晰、客观、信息完整的事件标题",
-  "summary_lead": "4-6句充实的深度核心摘要（约220-380字），完整交代事件背景、核心事实、关键进展、重要数据与行业/现实意义",
-  "key_metrics": [{"label": "指标名", "value": "精准数值/时间/核心结论", "context": "补充背景说明", "cite_id": "A1-S1"}],
-  "source_mosaic": [{"source_id": "...", "source_name": "...", "angle": "1-2句具体说明该媒体补充的独特信息、细节或侧重角度", "cite_id": "A1-S1"}],
-  "timeline": [{"ts": "2026-11-25T08:00:00Z", "node_type": "首发|权威发布|跟进|补充细节", "fact": "具体进展事实描述", "cite_id": "A1-S1"}]
-}
-4. 尽量提取 3-6 项高价值 key_metrics、覆盖所有输入媒体的 source_mosaic 以及 2-6 个按时间排序的 timeline 节点；所有 cite_id 必须严格来自输入提供的 [A{i}-S{j}] 编号，禁止编造不存在的编号。"""
+  "title": "清晰、客观、自然的中文事件标题",
+  "summary_lead": "80-260字克制凝练的事件摘要，按素材信息量自然成文，不含空泛评论",
+  "key_metrics": [{"label": "指标名", "value": "精准数值/日期/官方结论", "context": "简明背景", "cite_id": "A1-S1"}],
+  "source_mosaic": [{"source_id": "...", "source_name": "...", "angle": "1句具体说明该媒体补充的事实细节或报道侧重", "cite_id": "A1-S1"}],
+  "timeline": [{"ts": "ISO-8601 UTC时间（取自报道提及时间或素材头部 published_at，严禁编造）", "node_type": "首发|权威发布|跟进|补充细节", "fact": "具体进展事实描述", "cite_id": "A1-S1"}]
+}"""
 
 
 class SummaryOutcome(BaseModel):
@@ -267,7 +277,7 @@ def summarize_cluster(
         user_prompt = (
             f"cluster_id={cluster_id} | channel_key={channel_key} | "
             f"representative_title={cluster.get('representative_title', '')}\n\n"
-            f"编号原句素材：\n{corpus}"
+            f"参考报道素材：\n{corpus}"
         )
 
         try:
@@ -276,6 +286,7 @@ def summarize_cluster(
                 user_prompt,
                 model=settings.stage2_model,
                 temperature=0.1,
+                max_tokens=settings.stage2_max_tokens,
             )
             p_tok, c_tok = estimate_usage_tokens(
                 llm, f"{_STAGE2_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
@@ -342,8 +353,10 @@ def summarize_cluster(
                 reason=reason,
             )
 
-        title = str(parsed.get("title") or cluster.get("representative_title") or "").strip()
-        summary_lead = str(parsed.get("summary_lead") or "").strip()
+        title = _strip_inline_citations(
+            str(parsed.get("title") or cluster.get("representative_title") or "")
+        )
+        summary_lead = _strip_inline_citations(str(parsed.get("summary_lead") or ""))
         if has_investment_advice_signal(f"{title}\n{summary_lead}"):
             reason = "stage2_output_investment_advice_blocked"
             apply_blocked_sink(
@@ -369,11 +382,13 @@ def summarize_cluster(
                 reason=reason,
             )
 
+        article_published_at = _extract_article_published_at(selected)
         metrics, mosaic, timeline, citations, stripped = _audit_items_and_build_citations(
             parsed,
             lookup,
             source_ids_by_cite,
             ref_now,
+            article_published_at=article_published_at,
         )
 
         cover_image_url = sanitize_image_url(cluster.get("cover_image_url"))

@@ -71,6 +71,7 @@ export interface CitationItem {
   source_name: string;
   title: string;
   verbatim_quote: string;
+  event_id?: string | null;
 }
 
 export interface EventDetail {

@@ -217,6 +217,7 @@ public class EventQueryService {
         List<TimelineNodeDto> timeline = safeList(event.timeline()).stream()
                 .map(t -> new TimelineNodeDto(t.ts(), t.nodeType(), t.fact(), t.citeId()))
                 .toList();
+        String fallbackEventId = firstNonBlank(event.eventId(), event.clusterId());
         List<CitationDto> citations = safeList(event.citations()).stream()
                 .map(c -> new CitationDto(
                         c.citeId(),
@@ -224,7 +225,8 @@ public class EventQueryService {
                         c.url(),
                         c.sourceName(),
                         c.title(),
-                        c.verbatimQuote()
+                        c.verbatimQuote(),
+                        firstNonBlank(c.resolvedEventId(), fallbackEventId)
                 ))
                 .toList();
 

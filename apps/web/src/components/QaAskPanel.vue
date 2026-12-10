@@ -3,10 +3,13 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
+import CitedText from '@/components/event/CitedText.vue';
+import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { askInCorpusQa } from '@/services/qa';
 import { useAuthStore } from '@/stores/auth';
 import type { QaAskPayload, QaScopeType } from '@/types/qa';
+import { buildCitationIndex, extractCitedIds, lookupCitation } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
 let panelCounter = 0;
@@ -22,8 +25,8 @@ const props = withDefaults(
   }>(),
   {
     scopeId: null,
-    title: '库内有据 AI 追问',
-    placeholder: '围绕已审核信源提问，每条结论均附原文溯源…',
+    title: 'AI 问答',
+    placeholder: '针对相关报道提问，每条结论均附原文出处…',
     starterQuestions: () => [],
     compact: false,
   },
@@ -51,26 +54,31 @@ const loginRedirectLocation = computed(() => ({
   query: { redirect: route.fullPath },
 }));
 
+const currentEventId = computed(() => (props.scopeType === 'event' ? props.scopeId : null));
+
 const scopeBadgeLabel = computed(() => {
   switch (props.scopeType) {
     case 'event':
-      return '当前事件语料';
+      return '当前事件';
     case 'radar':
-      return '当前雷达命中语料';
+      return '当前雷达';
     case 'channel':
-      return '当前频道已审校语料';
+      return '当前频道';
     default:
-      return '全站已审校语料';
+      return '全站资讯';
   }
 });
 
-const validCiteIds = computed(() => {
-  const set = new Set<string>();
-  for (const cite of result.value?.citations ?? []) {
-    set.add(cite.cite_id);
+const citationIndex = computed(() => buildCitationIndex(result.value?.citations));
+
+function resolveKeyPointCite(kpText: string, citeId?: string | null) {
+  const entry = lookupCitation(citationIndex.value, citeId);
+  if (!entry) return null;
+  if (extractCitedIds(kpText).has(entry.item.cite_id.toUpperCase())) {
+    return null;
   }
-  return set;
-});
+  return entry;
+}
 
 function clearHighlightTimer(): void {
   if (highlightTimer !== null) {
@@ -111,7 +119,7 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
 
   if (!authStore.isAuthenticated) {
     requestError.value = {
-      text: '请先登录后再使用库内有据 AI 追问功能。',
+      text: '请先登录后使用 AI 问答功能。',
       needsLogin: true,
     };
     return;
@@ -143,12 +151,12 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
     if (err instanceof ApiError) {
       if (err.isUnauthorized) {
         requestError.value = {
-          text: '登录状态已失效，请重新登录后继续追问。',
+          text: '登录状态已失效，请重新登录后继续提问。',
           needsLogin: true,
         };
       } else if (err.isQuotaExceeded) {
         requestError.value = {
-          text: '今日 AI 追问配额已达上限，请明日再试。',
+          text: '今日 AI 问答次数已用完，请明天再试。',
         };
       } else if (err.isRateLimited) {
         requestError.value = {
@@ -156,7 +164,7 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
         };
       } else if (err.isAiBudgetOrUnavailable) {
         requestError.value = {
-          text: 'AI 公共服务预算已达上限或当前忙碌，请稍后再试。',
+          text: '当前提问人数较多，服务暂时繁忙，请稍后再试。',
         };
       } else if (err.isTimeout) {
         requestError.value = {
@@ -164,16 +172,16 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
         };
       } else if (err.isNotFound) {
         requestError.value = {
-          text: '当前追问对象尚未通过安全审核或暂不可用。',
+          text: '该内容暂不可用，请换个话题试试。',
         };
       } else {
         requestError.value = {
-          text: formatApiErrorMessage(err, 'AI 追问请求失败，请稍后重试。'),
+          text: formatApiErrorMessage(err, 'AI 问答请求失败，请稍后重试。'),
         };
       }
     } else {
       requestError.value = {
-        text: err instanceof Error && err.message ? err.message : 'AI 追问请求失败，请稍后重试。',
+        text: formatApiErrorMessage(err, 'AI 问答请求失败，请稍后重试。'),
       };
     }
   } finally {
@@ -211,7 +219,7 @@ onUnmounted(() => {
           {{ title }}
         </h2>
         <p class="mt-0.5 text-[11px] text-[var(--ph-text-muted)]">
-          仅检索站内已过审信源 · 每条结论附带原文出处核验
+          基于站内收录报道回答 · 每条结论可直达原文
         </p>
       </div>
       <span class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]">
@@ -225,13 +233,13 @@ onUnmounted(() => {
       class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-4 py-3"
     >
       <p class="text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        登录后即可围绕站内已审核信源发起有据 AI 追问并查看溯源引文。
+        登录后即可针对相关报道随时提问，并直接查看原文出处。
       </p>
       <RouterLink
         :to="loginRedirectLocation"
         class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
       >
-        <span>登录后追问</span>
+        <span>登录后提问</span>
         <span aria-hidden="true">→</span>
       </RouterLink>
     </div>
@@ -254,7 +262,7 @@ onUnmounted(() => {
           :disabled="loading"
           class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
         >
-          <span>{{ loading ? '整理回答中…' : '发起追问' }}</span>
+          <span>{{ loading ? '整理回答中…' : '提问' }}</span>
         </button>
       </div>
 
@@ -303,7 +311,7 @@ onUnmounted(() => {
     >
       <div class="flex items-center gap-2.5 text-xs font-medium text-[var(--ph-text-secondary)]">
         <span class="h-2 w-2 animate-pulse rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
-        <span>正在检索站内已审核信源并整理溯源回答…</span>
+        <span>正在检索相关报道并整理回答…</span>
       </div>
       <div class="animate-pulse space-y-2">
         <div class="h-3.5 w-full rounded bg-[var(--ph-border)]" />
@@ -329,7 +337,7 @@ onUnmounted(() => {
         role="status"
         class="rounded-xl border border-[var(--ph-warning)]/35 bg-[var(--ph-warning-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--ph-warning)]"
       >
-        当前问题超出客观信息检索范围或触及内容合规限制，系统已按安全策略拒绝生成回答。
+        当前问题超出资讯客观整理范围，暂不支持回答。
       </div>
 
       <!-- Insufficient Evidence Banner -->
@@ -338,18 +346,37 @@ onUnmounted(() => {
           role="status"
           class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface-subtle)] px-4 py-3 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
         >
-          <p class="font-semibold text-[var(--ph-text)]">站内已审核语料依据不足</p>
-          <p class="mt-1">
-            {{ result.answer || '当前已收录并通过安全门控的报道中暂无足够证据直接回答该问题，请尝试调整关键词或扩大检索范围。' }}
-          </p>
+          <p class="font-semibold text-[var(--ph-text)]">暂未找到足够的相关报道</p>
+          <div class="mt-1">
+            <CitedText
+              :text="result.answer || '目前收录的报道中暂无足够信息回答这个问题，可以换个问法或切换至更大范围再试试。'"
+              :citations="result.citations"
+              :active-cite-id="activeCiteId"
+              @select-cite="handleSelectCite"
+            />
+          </div>
         </div>
       </template>
 
       <!-- Passed Objective Answer -->
       <template v-else>
-        <p class="whitespace-pre-line text-sm leading-[1.78] text-[var(--ph-text)]">
-          {{ result.answer }}
-        </p>
+        <!-- Top Perplexity-Style Source Strip -->
+        <SourceChipStrip
+          v-if="result.citations.length > 0"
+          :citations="result.citations"
+          :active-cite-id="activeCiteId"
+          :current-event-id="currentEventId"
+          @select-cite="handleSelectCite"
+        />
+
+        <div class="text-sm text-[var(--ph-text)]">
+          <CitedText
+            :text="result.answer"
+            :citations="result.citations"
+            :active-cite-id="activeCiteId"
+            @select-cite="handleSelectCite"
+          />
+        </div>
 
         <!-- Key Points with Interactive CiteChip -->
         <ul v-if="result.key_points.length > 0" class="space-y-2 rounded-xl bg-[var(--ph-surface-subtle)]/55 p-3.5">
@@ -360,12 +387,21 @@ onUnmounted(() => {
           >
             <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
             <span class="min-w-0 flex-1 text-[var(--ph-text)]">
-              {{ kp.text }}
+              <CitedText
+                :text="kp.text"
+                :citations="result.citations"
+                :active-cite-id="activeCiteId"
+                inline
+                @select-cite="handleSelectCite"
+              />
             </span>
             <CiteChip
-              v-if="kp.cite_id && validCiteIds.has(kp.cite_id)"
-              :cite-id="kp.cite_id"
-              :active="activeCiteId === kp.cite_id"
+              v-if="resolveKeyPointCite(kp.text, kp.cite_id)"
+              :cite-id="resolveKeyPointCite(kp.text, kp.cite_id)!.item.cite_id"
+              :display-number="resolveKeyPointCite(kp.text, kp.cite_id)!.index"
+              :source-name="resolveKeyPointCite(kp.text, kp.cite_id)!.item.source_name"
+              :source-title="resolveKeyPointCite(kp.text, kp.cite_id)!.item.title"
+              :active="activeCiteId === resolveKeyPointCite(kp.text, kp.cite_id)!.item.cite_id"
               @select="handleSelectCite"
             />
           </li>
@@ -380,7 +416,7 @@ onUnmounted(() => {
           class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-accent)] hover:underline"
           @click="citationsOpen = !citationsOpen"
         >
-          <span>{{ citationsOpen ? '收起原文溯源' : '展开原文溯源' }}</span>
+          <span>{{ citationsOpen ? '收起参考来源' : '展开参考来源' }}</span>
           <span class="ph-tabular font-mono">({{ result.citations.length }})</span>
         </button>
 
@@ -389,6 +425,7 @@ onUnmounted(() => {
             :citations="result.citations"
             :active-cite-id="activeCiteId"
             :id-prefix="citeIdPrefix"
+            :current-event-id="currentEventId"
           />
         </div>
       </div>

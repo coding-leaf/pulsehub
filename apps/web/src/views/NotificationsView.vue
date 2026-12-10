@@ -23,6 +23,7 @@ import type {
   NotificationItem,
 } from '@/types/notifications';
 import type { RadarItem } from '@/types/radars';
+import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 type ActiveTab = 'hits' | 'channels';
@@ -41,19 +42,19 @@ const CHANNEL_TYPE_META: Record<
   },
   feishu: {
     label: '飞书机器人',
-    targetLabel: '飞书 Webhook 地址',
+    targetLabel: '飞书机器人地址（Webhook）',
     placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
     hint: '仅支持 https://open.feishu.cn/... 或 https://open.larksuite.com/... 官方机器人地址。',
   },
   dingtalk: {
     label: '钉钉机器人',
-    targetLabel: '钉钉 Webhook 地址',
+    targetLabel: '钉钉机器人地址（Webhook）',
     placeholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
     hint: '仅支持 https://oapi.dingtalk.com/... 官方机器人地址。',
   },
   wecom: {
     label: '企业微信',
-    targetLabel: '企微 Webhook 地址',
+    targetLabel: '企微机器人地址（Webhook）',
     placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
     hint: '仅支持 https://qyapi.weixin.qq.com/... 官方机器人地址。',
   },
@@ -289,11 +290,15 @@ async function handleTestChannel(channel: NotificationChannelItem): Promise<void
   testingChannelId.value = channel.channel_config_id;
   try {
     const result = await testNotificationChannel(channel.channel_config_id);
+    const hasChineseMessage =
+      Boolean(result.message) &&
+      /[\u4e00-\u9fff]/.test(result.message) &&
+      !/DevLogMailSender|SmtpMailSender|WebhookClient/.test(result.message);
     if (result.delivered) {
       channel.verified = true;
-      showFeedback('success', result.message || '测试消息已发送，请查收');
+      showFeedback('success', hasChineseMessage ? result.message : '测试消息已发送，请查收');
     } else {
-      showFeedback('error', result.message || '测试消息未能成功投递，请检查目标配置');
+      showFeedback('error', hasChineseMessage ? result.message : '测试消息未能成功投递，请检查目标配置');
     }
   } catch (err) {
     showFeedback('error', formatApiErrorMessage(err, '发送测试消息失败'));
@@ -321,7 +326,7 @@ async function handleDeleteChannel(channel: NotificationChannelItem): Promise<vo
 
 function validateChannelTarget(type: CreatableNotificationChannelType, target: string): string | null {
   if (!target) {
-    return type === 'email' ? '请填写接收邮箱地址' : '请填写 Webhook 地址';
+    return type === 'email' ? '请填写接收邮箱地址' : '请填写群机器人推送地址';
   }
   if (type === 'email') {
     const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -334,7 +339,7 @@ function validateChannelTarget(type: CreatableNotificationChannelType, target: s
     return '请输入完整的 https:// 地址';
   }
   if (parsed.protocol !== 'https:') {
-    return '出于安全合规要求，仅支持 https:// 加密地址';
+    return '仅支持 https:// 开头的安全链接';
   }
   const host = parsed.hostname.toLowerCase();
   const allowedHosts: Record<Exclude<CreatableNotificationChannelType, 'email'>, string[]> = {
@@ -595,7 +600,7 @@ onMounted(() => {
             v-if="item.event_summary_lead"
             class="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
           >
-            {{ item.event_summary_lead }}
+            {{ stripInlineCiteTags(item.event_summary_lead) }}
           </p>
 
           <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -623,7 +628,7 @@ onMounted(() => {
                 class="font-medium text-[var(--ph-accent)] hover:underline"
                 @click.stop="handleOpenEvent(item)"
               >
-                查看脉络 →
+                查看详情 →
               </button>
             </div>
           </div>
@@ -665,7 +670,7 @@ onMounted(() => {
           <div>
             <h2 class="text-base font-semibold text-[var(--ph-text)]">个人 RSS 订阅</h2>
             <p class="mt-1 text-xs text-[var(--ph-text-secondary)]">
-              聚合命中你个人雷达且已通过安全审核的事件动态，可导入任意 RSS 阅读器使用。
+              汇总你关注雷达的最新事件更新，可导入任意 RSS 阅读器订阅。
             </p>
           </div>
         </div>
@@ -712,7 +717,7 @@ onMounted(() => {
               class="rounded-xl border border-[var(--ph-border-strong)] px-3.5 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-text-muted)] hover:text-[var(--ph-text)]"
               @click="confirmRotateRss = true"
             >
-              重置链接
+              重置订阅链接
             </button>
           </div>
         </div>
@@ -846,7 +851,7 @@ onMounted(() => {
       <article class="ph-card rounded-xl p-5">
         <h2 class="text-base font-semibold text-[var(--ph-text)]">添加推送渠道</h2>
         <p class="mt-1 text-xs text-[var(--ph-text-secondary)]">
-          支持群机器人 Webhook 与个人电子邮箱，配置地址将加密保存并自动脱敏展示
+          支持飞书、钉钉、企微群机器人与个人电子邮箱，配置地址将加密保存并自动脱敏展示
         </p>
 
         <div

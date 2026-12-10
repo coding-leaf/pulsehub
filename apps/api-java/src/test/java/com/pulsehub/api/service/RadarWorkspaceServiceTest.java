@@ -294,6 +294,56 @@ class RadarWorkspaceServiceTest {
         verify(aiRpcClient).requestRadarDigest(any());
     }
 
+    @Test
+    void cachedDigestPropagatesCitationEventIdWithClusterAndKeyChangeFallbacks() {
+        RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        RadarWorkspaceService service = createService(
+                radarRepo, mock(DeliveryLogRepository.class), eventRepo,
+                mongoTemplate, mock(QuotaService.class), mock(SlidingWindowRateLimiter.class),
+                mock(RadarSyncPublisher.class), mock(AiRpcClient.class)
+        );
+        RadarRuleDocument.RadarDigestSnapshot snapshot = new RadarRuleDocument.RadarDigestSnapshot(
+                "dig_cit",
+                "汇总摘要",
+                List.of(new RadarRuleDocument.RadarDigestSnapshot.DigestKeyChange("变化3", "evt_3", "A3-S1")),
+                List.of(
+                        new EventDocument.Citation("A1-S1", "art_1", "https://example.com/1", "IT之家", "报道1", "摘录1", "evt_1"),
+                        new EventDocument.Citation("A2-S1", "art_2", "https://example.com/2", "量子位", "报道2", "摘录2", null, "evt_2"),
+                        new EventDocument.Citation("A3-S1", "art_3", "https://example.com/3", "36氪", "报道3", "摘录3")
+                ),
+                3,
+                List.of("evt_1", "evt_2", "evt_3"),
+                Instant.now()
+        );
+        RadarRuleDocument radar = new RadarRuleDocument(
+                "id1", "rad_cit", "usr_1", "usr_1", "科技雷达", List.of("AI"), List.of(),
+                "AI", List.of(), null, 0.62, true, null, null, Instant.now(), snapshot,
+                Instant.now(), Instant.now(), "0.5"
+        );
+        when(radarRepo.findByRadarIdAndUserId("rad_cit", "usr_1")).thenReturn(Optional.of(radar));
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
+                .thenReturn(List.of(
+                        new Document("event_id", "evt_1"),
+                        new Document("event_id", "evt_2"),
+                        new Document("event_id", "evt_3")
+                ));
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed")))
+                .thenReturn(List.of(
+                        sampleEvent("evt_1", "passed", "事件1"),
+                        sampleEvent("evt_2", "passed", "事件2"),
+                        sampleEvent("evt_3", "passed", "事件3")
+                ));
+
+        RadarDigestResponse cached = service.generateDigest(user, "rad_cit", false);
+        assertThat(cached.cached()).isTrue();
+        assertThat(cached.citations()).hasSize(3);
+        assertThat(cached.citations().get(0).eventId()).isEqualTo("evt_1");
+        assertThat(cached.citations().get(1).eventId()).isEqualTo("evt_2");
+        assertThat(cached.citations().get(2).eventId()).isEqualTo("evt_3");
+    }
+
     private static EventDocument sampleEvent(String eventId, String safetyStatus, String title) {
         return new EventDocument(
                 null, eventId, eventId, "business_industry", title, "客观导语", null,

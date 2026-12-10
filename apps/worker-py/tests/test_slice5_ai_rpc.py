@@ -40,7 +40,7 @@ class _SpyLlm:
         self.calls = 0
         self.last_usage = {"prompt_tokens": 120, "completion_tokens": 60}
 
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
         self.calls += 1
         if self.exc is not None:
             raise self.exc
@@ -328,9 +328,9 @@ def test_qa_engine_double_fail_closed_citations_and_contract_parity() -> None:
             {
                 "insufficient_evidence": False,
                 "safety_status": "passed",
-                "answer": "重点行业数字化研发工具普及率已达到85% [A1-S1]，不存在的引用 [A9-S99] 将被剔除。",
+                "answer": "重点行业数字化研发工具普及率已达到85% [A1-S2]，不存在的引用 [A9-S99] 将被剔除。",
                 "key_points": [
-                    {"text": "重点行业数字化研发工具普及率达85%。", "cite_id": "A1-S1"},
+                    {"text": "重点行业数字化研发工具普及率达85%。", "cite_id": "A1-S2"},
                     {"text": "幻觉要点应被剔除。", "cite_id": "A9-S99"},
                 ],
             }
@@ -355,8 +355,9 @@ def test_qa_engine_double_fail_closed_citations_and_contract_parity() -> None:
     assert data["safety_status"] == "passed"
     assert "[A9-S99]" not in data["answer"]
     assert len(data["key_points"]) == 1
-    assert [c["cite_id"] for c in data["citations"]] == ["A1-S1"]
+    assert [c["cite_id"] for c in data["citations"]] == ["A1-S2"]
     assert "85%" in data["citations"][0]["verbatim_quote"]
+    assert data["citations"][0]["event_id"] == "evt_passed_1"
     assert "art_sneaky_passed" not in {c["article_id"] for c in data["citations"]}
 
     # Verify contract parity with contracts/fixtures/qa_answer_sample.json
@@ -613,7 +614,7 @@ def test_ai_requests_stream_rpc_reply_dlq_and_cli_consume(monkeypatch) -> None:
     )
 
     class _DualLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
             if "key_changes" in system_prompt:
                 return json.dumps(
                     {
@@ -736,7 +737,7 @@ def test_consume_ai_requests_forever_retries_transient_group_init_failure(monkey
     )
 
     class _OkLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
             return json.dumps(
                 {
                     "insufficient_evidence": False,

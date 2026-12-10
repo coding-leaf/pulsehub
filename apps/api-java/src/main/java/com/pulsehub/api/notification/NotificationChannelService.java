@@ -174,14 +174,15 @@ public class NotificationChannelService {
             return new ChannelTestResponse(channel.channelConfigId(), channel.channelType(), false, "渠道目标配置缺失");
         }
 
-        String testText = "【PulseHub 脉络智汇】这是一条渠道连通性测试消息。\n控制台：" + properties.webBaseUrl();
+        String testText = "【PulseHub 脉络智汇】推送渠道已连接成功！后续您关注的主题雷达有新进展时，提醒将发送到此处。\n前往 PulseHub："
+                + properties.webBaseUrl();
         boolean delivered;
         String detail;
 
         if ("email".equals(channel.channelType())) {
             MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
                     rawTarget,
-                    "[PulseHub] 主题雷达邮件通道测试",
+                    "【PulseHub 脉络智汇】推送渠道测试邮件",
                     testText
             ));
             delivered = result.delivered();

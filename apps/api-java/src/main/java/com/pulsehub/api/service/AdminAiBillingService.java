@@ -453,8 +453,8 @@ public class AdminAiBillingService {
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("stage1_screen", "Stage-1 合规审校");
         labels.put("stage2_summary", "Stage-2 事件综述");
-        labels.put("ai_qa", "库内 AI 追问");
-        labels.put("radar_digest", "雷达阶段综述");
+        labels.put("ai_qa", "AI 问答");
+        labels.put("radar_digest", "主题简报");
         return Collections.unmodifiableMap(labels);
     }
 

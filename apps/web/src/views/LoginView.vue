@@ -632,7 +632,7 @@ onUnmounted(() => {
       >
         <div class="min-w-0">
           <p class="text-[11px] font-medium text-[var(--ph-accent)]">
-            本地演示验证码（未配置 SMTP 时仅开发环境显示）
+            本地演示验证码（本地演示模式自动生成，无需查收邮件）
           </p>
           <p class="ph-tabular mt-0.5 font-mono text-base font-semibold tracking-[0.22em] text-[var(--ph-text)]">
             {{ devPreviewCode }}
@@ -814,7 +814,7 @@ onUnmounted(() => {
           to="/"
           class="inline-flex items-center gap-1 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:text-[var(--ph-accent)]"
         >
-          <span>先逛逛公共事件广场</span>
+          <span>先逛逛热点广场</span>
           <span aria-hidden="true">→</span>
         </RouterLink>
       </div>

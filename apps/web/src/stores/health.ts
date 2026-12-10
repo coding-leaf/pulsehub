@@ -15,10 +15,10 @@ export const useHealthStore = defineStore('health', () => {
     try {
       payload.value = await fetchHealth();
       state.value = 'online';
-    } catch (err) {
+    } catch {
       payload.value = null;
       state.value = 'offline';
-      errorMessage.value = err instanceof Error ? err.message : 'unavailable';
+      errorMessage.value = '服务暂时离线';
     }
   }
 

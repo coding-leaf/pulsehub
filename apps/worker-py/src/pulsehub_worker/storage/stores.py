@@ -35,7 +35,7 @@ STARTER_CHANNELS: tuple[dict[str, Any], ...] = (
     {
         "channel_key": "business_industry",
         "display_name": "商业与产业",
-        "description": "企业财报、产业链供应链、商业并购与行业数据披露（严禁投顾与个股推荐）",
+        "description": "企业财报、产业链供应链、商业并购与行业数据披露",
         "sort_order": 2,
         "enabled": True,
         "compliance_policy": {

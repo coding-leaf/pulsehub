@@ -34,7 +34,7 @@ FIXTURES_DIR = Path(__file__).resolve().parents[3] / "contracts" / "fixtures"
 
 
 class _OkSummaryLlm:
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
         return json.dumps(
             {
                 "safety_status": "passed",

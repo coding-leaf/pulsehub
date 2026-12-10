@@ -30,6 +30,10 @@ import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.SecretBox;
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -232,7 +236,8 @@ class NotificationAndDeliveryTest {
                 ));
 
         EventDocument passed = new EventDocument(
-                "e1", "evt_passed", "evt_passed", "ai_tech", "安全事件 <Test> & \"Quotes\"", "客观导语", null,
+                "e1", "evt_passed", "evt_passed", "ai_tech", "安全事件 <Test> & \"Quotes\"",
+                "多家媒体披露进展 [A1-S1]，并与此前测试结果一致 [A2-S1, A3-S2]。", null,
                 List.of(), List.of(), List.of(), List.of(), List.of("IT之家"), 1, 1,
                 "passed", true, 80.0, Instant.now(), Instant.now(), "0.2"
         );
@@ -248,7 +253,116 @@ class NotificationAndDeliveryTest {
         assertThat(xml).contains("<rss version=\"2.0\">");
         assertThat(xml).contains("安全事件 &lt;Test&gt; &amp; &quot;Quotes&quot;");
         assertThat(xml).contains("Alice &amp; &lt;Co&gt;");
+        assertThat(xml).contains("<category>AI 与科技</category>");
+        assertThat(xml).contains("多家媒体披露进展，并与此前测试结果一致。");
+        assertThat(xml).doesNotContain("[A1-S1]");
+        assertThat(xml).doesNotContain("[A2-S1");
+        assertThat(xml).doesNotContain("安全审核通过");
         assertThat(xml).doesNotContain("SHOULD_NOT_APPEAR");
+    }
+
+    @Test
+    void radarMatchDeliveryStripsInlineCitationsAndPolishesEmailCopy() throws Exception {
+        EventRepository eventRepo = mock(EventRepository.class);
+        RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        UserRepository userRepo = mock(UserRepository.class);
+        NotificationChannelRepository channelRepo = mock(NotificationChannelRepository.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        WebhookClient webhookClient = mock(WebhookClient.class);
+        MailSender mailSender = mock(MailSender.class);
+        SecretBox secretBox = new SecretBox(PROPS);
+
+        RadarMatchDeliveryService service = new RadarMatchDeliveryService(
+                objectMapper, eventRepo, radarRepo, userRepo, channelRepo, deliveryRepo,
+                mongoTemplate, quotaService, secretBox, webhookClient, mailSender, PROPS
+        );
+
+        EventDocument passedEvent = new EventDocument(
+                "e1", "evt_clean", "evt_clean", "ai_tech", "开源推理引擎发布",
+                "新版本降低显存占用 40% [A1-S1]，支持多卡并行 [A2-S1]。", null,
+                List.of(), List.of(), List.of(), List.of(), List.of("IT之家"), 2, 2,
+                "passed", true, 85.0, Instant.now(), Instant.now(), "0.2"
+        );
+        RadarRuleDocument radar = new RadarRuleDocument(
+                "r1", "rad_ai", "usr_1", "usr_1", "AI 推理追踪", List.of("推理"), List.of(),
+                "开源推理", List.of(), null, 0.62, true, null, Instant.now(), Instant.now(), "0.3"
+        );
+        UserDocument user = new UserDocument(
+                "u1", "usr_1", "usr_1", "alice@example.com", "Alice", "hash", "user",
+                "beta_free", List.of(), "tok", "active", Instant.now(), Instant.now(), "0.3"
+        );
+        NotificationChannelDocument emailCh = new NotificationChannelDocument(
+                "c2", "nch_email", "usr_1", "usr_1", "email", "邮箱", "al***@example.com",
+                secretBox.encrypt("alice@example.com"), true, true, Instant.now(), Instant.now(), "0.3"
+        );
+
+        when(eventRepo.findByEventIdAndSafetyStatus("evt_clean", "passed")).thenReturn(Optional.of(passedEvent));
+        when(radarRepo.findByRadarIdAndUserId("rad_ai", "usr_1")).thenReturn(Optional.of(radar));
+        when(userRepo.findByUserId("usr_1")).thenReturn(Optional.of(user));
+        when(channelRepo.findByUserIdAndEnabledTrueOrderByCreatedAtAsc("usr_1")).thenReturn(List.of(emailCh));
+        when(deliveryRepo.save(any(DeliveryLogDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(mailSender.send(any())).thenReturn(new MailSender.MailSendResult(true, "测试邮件已通过 SMTP 发送"));
+
+        String payload = objectMapper.writeValueAsString(new RadarMatchPayload(
+                "rad_ai", "usr_1", "evt_clean", "ai_tech", 0.86, List.of("推理"), "rm:usr_1:rad_ai:evt_clean"
+        ));
+        service.processMatchEnvelope(new StreamEnvelope(
+                "evt_msg_2", "radar.matched", "0.3", Instant.now(), "tr_2", "worker-py", payload
+        ));
+
+        ArgumentCaptor<MailSender.MailMessage> mailCaptor = ArgumentCaptor.forClass(MailSender.MailMessage.class);
+        verify(mailSender).send(mailCaptor.capture());
+        assertThat(mailCaptor.getValue().subject()).isEqualTo("【PulseHub 追踪进展】AI 推理追踪：开源推理引擎发布");
+        assertThat(mailCaptor.getValue().textBody()).contains("【PulseHub 脉络智汇 · 追踪进展】");
+        assertThat(mailCaptor.getValue().textBody()).contains("摘要：新版本降低显存占用 40%，支持多卡并行。");
+        assertThat(mailCaptor.getValue().textBody()).doesNotContain("[A1-S1]");
+        assertThat(mailCaptor.getValue().textBody()).doesNotContain("[A2-S1]");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void devLogMailSenderAndWebhookClientReturnLocalizedChineseMessages() throws Exception {
+        DevLogMailSender devMail = new DevLogMailSender();
+        MailSender.MailSendResult devResult = devMail.send(new MailSender.MailMessage(
+                "alice@example.com", "测试", "内容"
+        ));
+        assertThat(devResult.delivered()).isTrue();
+        assertThat(devResult.detail()).isEqualTo("本地演示模式：测试邮件已记录（当前未配置 SMTP）");
+        assertThat(devResult.detail()).doesNotContain("DevLogMailSender");
+
+        WebhookUrlValidator validator = new WebhookUrlValidator(PROPS);
+        HttpClient mockHttp = mock(HttpClient.class);
+        WebhookClient webhookClient = new WebhookClient(validator, objectMapper, mockHttp);
+        String hookUrl = "https://open.feishu.cn/open-apis/bot/v2/hook/abc";
+
+        HttpResponse<String> okResp = mock(HttpResponse.class);
+        when(okResp.statusCode()).thenReturn(200);
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(okResp);
+        WebhookClient.WebhookSendResult okResult = webhookClient.sendText(
+                new WebhookClient.WebhookSendCommand("feishu", hookUrl, "hello")
+        );
+        assertThat(okResult.delivered()).isTrue();
+        assertThat(okResult.message()).isEqualTo("Webhook 推送成功");
+
+        HttpResponse<String> errResp = mock(HttpResponse.class);
+        when(errResp.statusCode()).thenReturn(502);
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(errResp);
+        WebhookClient.WebhookSendResult errResult = webhookClient.sendText(
+                new WebhookClient.WebhookSendCommand("feishu", hookUrl, "hello")
+        );
+        assertThat(errResult.delivered()).isFalse();
+        assertThat(errResult.message()).isEqualTo("Webhook 目标返回异常状态（HTTP 502）");
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new IOException("Connection timed out"));
+        WebhookClient.WebhookSendResult netResult = webhookClient.sendText(
+                new WebhookClient.WebhookSendCommand("feishu", hookUrl, "hello")
+        );
+        assertThat(netResult.delivered()).isFalse();
+        assertThat(netResult.message()).isEqualTo("Webhook 连接超时或网络不可达");
+        assertThat(netResult.message()).doesNotContain("Connection timed out");
     }
 
     @Test

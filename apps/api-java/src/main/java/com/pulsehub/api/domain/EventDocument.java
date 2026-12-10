@@ -3,6 +3,7 @@ package com.pulsehub.api.domain;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.PersistenceCreator;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
@@ -64,7 +65,46 @@ public record EventDocument(
             @Field("url") String url,
             @Field("source_name") String sourceName,
             @Field("title") String title,
-            @Field("verbatim_quote") String verbatimQuote
+            @Field("verbatim_quote") String verbatimQuote,
+            @Field("event_id") String eventId,
+            @Field("cluster_id") String clusterId
     ) {
+
+        @PersistenceCreator
+        public Citation {
+        }
+
+        public Citation(
+                String citeId,
+                String articleId,
+                String url,
+                String sourceName,
+                String title,
+                String verbatimQuote
+        ) {
+            this(citeId, articleId, url, sourceName, title, verbatimQuote, null, null);
+        }
+
+        public Citation(
+                String citeId,
+                String articleId,
+                String url,
+                String sourceName,
+                String title,
+                String verbatimQuote,
+                String eventId
+        ) {
+            this(citeId, articleId, url, sourceName, title, verbatimQuote, eventId, null);
+        }
+
+        public String resolvedEventId() {
+            if (eventId != null && !eventId.isBlank()) {
+                return eventId;
+            }
+            if (clusterId != null && !clusterId.isBlank()) {
+                return clusterId;
+            }
+            return null;
+        }
     }
 }

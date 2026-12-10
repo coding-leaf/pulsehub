@@ -14,7 +14,7 @@ class _StaticLlm:
         self.response = response
         self.exc = exc
 
-    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.0):
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.0, max_tokens=None):
         if self.exc is not None:
             raise self.exc
         return self.response

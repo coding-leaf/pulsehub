@@ -37,26 +37,26 @@ export interface SummaryStatusMeta {
 
 export const SUMMARY_STATUS_META: Record<SummaryStatus, SummaryStatusMeta> = {
   pending: {
-    label: '待生成综述',
-    hint: '该事件已通过安全门控，进入详情页可按需生成多源客观综述。',
+    label: '待整理摘要',
+    hint: '点击上方「生成深度摘要」，即可整合多方报道并附上原文出处。',
     badgeClass:
       'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
   },
   generating: {
-    label: '综述生成中',
-    hint: '正在汇聚多源原文并校验逐句 cite_id 溯源索引，请稍候...',
+    label: '摘要整理中',
+    hint: '正在整合多方报道并核对原文出处，请稍候…',
     badgeClass:
       'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-300',
   },
   ready: {
-    label: '综述已就绪',
-    hint: '多源综述与逐句溯源索引已生成。',
+    label: '摘要已就绪',
+    hint: '已整合多方报道并附上原文出处。',
     badgeClass:
       'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-300',
   },
   failed: {
-    label: '综述生成失败',
-    hint: '本次多源综述未成功完成，可点击重试重新派发生成任务。',
+    label: '摘要生成失败',
+    hint: '本次摘要未能生成，请点击上方按钮重试。',
     badgeClass:
       'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700/60 dark:bg-rose-950/50 dark:text-rose-300',
   },

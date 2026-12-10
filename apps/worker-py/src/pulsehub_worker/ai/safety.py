@@ -59,6 +59,7 @@ class LlmClient(Protocol):
         *,
         model: str,
         temperature: float = 0.0,
+        max_tokens: int | None = None,
     ) -> str | dict[str, Any]: ...
 
 
@@ -69,6 +70,14 @@ class DeepSeekLlmClient:
         self.settings = settings
         self._client: Any | None = None
         self.last_usage: dict[str, int] | None = None
+
+    @property
+    def stage1_max_tokens(self) -> int:
+        return self.settings.stage1_max_tokens
+
+    @property
+    def stage2_max_tokens(self) -> int:
+        return self.settings.stage2_max_tokens
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -87,16 +96,16 @@ class DeepSeekLlmClient:
         *,
         model: str,
         temperature: float = 0.0,
+        max_tokens: int | None = None,
     ) -> str | dict[str, Any]:
         self.last_usage = None
         client = self._get_client()
-        is_stage2 = model == self.settings.stage2_model and "Stage-2" in system_prompt
-        max_tokens = (
-            self.settings.stage2_max_tokens if is_stage2 else self.settings.stage1_max_tokens
+        resolved_max_tokens = (
+            max_tokens if max_tokens is not None else self.settings.stage1_max_tokens
         )
         kwargs: dict[str, Any] = {
             "model": model,
-            "max_tokens": max_tokens,
+            "max_tokens": resolved_max_tokens,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},

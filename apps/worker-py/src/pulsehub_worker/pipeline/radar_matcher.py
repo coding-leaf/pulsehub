@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -32,6 +33,108 @@ from pulsehub_worker.storage.stores import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_MIN_MATCH_SCORE = 0.62
+
+_SINGLE_TERM_SEM_GATE = 0.45
+_SINGLE_TERM_SEM_BOOST = 0.12
+_SINGLE_TERM_CAP = 0.50
+_MULTI_TERM_SEM_GATE = 0.35
+_MULTI_TERM_LOW_SEM_CAP = 0.58
+
+_ASCII_TERM_RE = re.compile(r"^[A-Za-z0-9.+-]+$")
+_HAS_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
+_PURE_NUMERIC_DATE_RE = re.compile(
+    r"^[+-]?\d+(?:[.,/:-]\d+)*(?:[%％+年月日季周天时分秒个元亿万倍]+\d*)*[%％+年月日季周天时分秒个元亿万倍]?$"
+)
+_DATE_FRAGMENT_RE = re.compile(r"^[年月日][\u4e00-\u9fff]{1,3}$")
+
+_STANDALONE_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "美国",
+        "中国",
+        "日本",
+        "韩国",
+        "欧洲",
+        "英国",
+        "德国",
+        "法国",
+        "全球",
+        "国际",
+        "国内",
+        "我国",
+        "市场",
+        "公司",
+        "企业",
+        "行业",
+        "政府",
+        "部门",
+        "平台",
+        "产品",
+        "系统",
+        "服务",
+        "技术",
+        "项目",
+        "发展",
+        "增长",
+        "下降",
+        "上涨",
+        "下跌",
+        "同比",
+        "环比",
+        "新高",
+        "新低",
+        "最新",
+        "近期",
+        "今年",
+        "去年",
+        "明年",
+        "目前",
+        "消息",
+        "报道",
+        "数据",
+        "报告",
+        "数据发布时点",
+        "发布",
+        "发布时间",
+        "统计周期",
+        "时间",
+        "日期",
+        "来源",
+        "主体",
+        "合作主体",
+        "施压主体",
+    }
+)
+
+
+def _filter_match_keywords(keywords: Iterable[Any] | None) -> list[str]:
+    """Filter out empty, short, pure numeric/date/percent, and broad standalone stopword terms."""
+    seen_lower: set[str] = set()
+    cleaned: list[str] = []
+    for raw_term in keywords or []:
+        term = str(raw_term or "").strip()
+        if len(term) < 2:
+            continue
+        if not _HAS_WORD_CHAR_RE.search(term):
+            continue
+        if _PURE_NUMERIC_DATE_RE.fullmatch(term) or _DATE_FRAGMENT_RE.fullmatch(term):
+            continue
+        lowered = term.lower()
+        if lowered in _STANDALONE_STOPWORDS:
+            continue
+        if lowered not in seen_lower:
+            seen_lower.add(lowered)
+            cleaned.append(term)
+    return cleaned
+
+
+def _keyword_matches_text(term: str, haystack: str) -> bool:
+    """Match a keyword against text using ASCII word boundaries for pure ASCII terms."""
+    if not term or not haystack:
+        return False
+    if _ASCII_TERM_RE.fullmatch(term):
+        pattern = rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])"
+        return re.search(pattern, haystack, re.IGNORECASE) is not None
+    return term.lower() in haystack.lower()
 
 
 class RadarMatchScore(BaseModel):
@@ -131,8 +234,10 @@ def compute_hybrid_score(
     radar: Mapping[str, Any],
     event: Mapping[str, Any],
     semantic_score: float = 0.0,
+    *,
+    vector_available: bool = True,
 ) -> RadarMatchScore:
-    """Compute Fail-Closed hybrid (semantic + lexical) score for a radar rule vs an event."""
+    """Compute Fail-Closed semantic-gated hybrid (semantic + lexical) score for a radar vs event."""
     if event.get("safety_status") != "passed":
         return RadarMatchScore(matched=False, score=0.0)
     if radar.get("enabled") is False:
@@ -143,26 +248,35 @@ def compute_hybrid_score(
     if channel_keys and event_channel not in channel_keys:
         return RadarMatchScore(matched=False, score=0.0)
 
-    seen_lower: set[str] = set()
-    unique_terms: list[str] = []
-    for raw_term in list(radar.get("keywords") or []) + list(radar.get("entities") or []):
-        term = str(raw_term or "").strip()
-        if not term:
-            continue
-        lowered = term.lower()
-        if lowered not in seen_lower:
-            seen_lower.add(lowered)
-            unique_terms.append(term)
+    unique_terms = _filter_match_keywords(
+        list(radar.get("keywords") or []) + list(radar.get("entities") or [])
+    )
 
-    haystack = f"{event.get('title') or ''}\n{event.get('summary_lead') or ''}".lower()
-    matched_terms = [term for term in unique_terms if term.lower() in haystack]
+    haystack = f"{event.get('title') or ''}\n{event.get('summary_lead') or ''}"
+    matched_terms = [term for term in unique_terms if _keyword_matches_text(term, haystack)]
 
-    lexical_score = min(1.0, 0.55 + 0.15 * len(matched_terms)) if matched_terms else 0.0
     sem = max(0.0, min(1.0, float(semantic_score or 0.0)))
+    hit_count = len(matched_terms)
 
-    final = max(sem, lexical_score)
-    if matched_terms and sem > 0.0:
-        final = max(final, min(1.0, 0.65 * sem + 0.35 * lexical_score + 0.12))
+    if hit_count == 0:
+        lexical_score = 0.0
+        final = sem
+    elif hit_count == 1:
+        lexical_score = _SINGLE_TERM_CAP
+        if sem >= _SINGLE_TERM_SEM_GATE:
+            final = min(1.0, sem + _SINGLE_TERM_SEM_BOOST)
+        else:
+            final = max(sem, _SINGLE_TERM_CAP)
+    else:
+        raw_lex = min(1.0, 0.55 + 0.15 * hit_count)
+        if vector_available and sem < _MULTI_TERM_SEM_GATE:
+            lexical_score = _MULTI_TERM_LOW_SEM_CAP
+            final = max(sem, _MULTI_TERM_LOW_SEM_CAP)
+        else:
+            lexical_score = raw_lex
+            final = max(sem, lexical_score)
+            if sem >= _MULTI_TERM_SEM_GATE:
+                final = max(final, min(1.0, 0.65 * sem + 0.35 * lexical_score + 0.12))
 
     final = round(final, 4)
     min_raw = radar.get("min_match_score")
@@ -263,16 +377,24 @@ def sync_radar_rule(
     scored_candidates: list[tuple[float, float, dict[str, Any], RadarMatchScore]] = []
     for ev in recent_events:
         sem_score = 0.0
+        ev_vector_available = False
         if radar_vec is not None:
             centroid = ev.get("centroid_vector")
             if isinstance(centroid, list) and len(centroid) == len(radar_vec):
                 sem_score = _cosine_similarity(radar_vec, centroid)
+                ev_vector_available = True
             else:
                 ev_vec = _embed_single(build_event_text(ev), settings, embedder)
                 if ev_vec is not None and len(ev_vec) == len(radar_vec):
                     sem_score = _cosine_similarity(radar_vec, ev_vec)
+                    ev_vector_available = True
 
-        score_res = compute_hybrid_score(radar, ev, sem_score)
+        score_res = compute_hybrid_score(
+            radar,
+            ev,
+            sem_score,
+            vector_available=ev_vector_available,
+        )
         if score_res.matched:
             scored_candidates.append(
                 (score_res.score, float(ev.get("heat_score") or 0.0), ev, score_res)
@@ -321,13 +443,15 @@ def match_event_against_radars(
         event_vec = _embed_single(build_event_text(event), settings, embedder)
 
     semantic_by_radar_id: dict[str, float] = {}
-    if event_vec is not None:
+    qdrant_search_succeeded = False
+    if event_vec is not None and qdrant_store.client is not None:
         try:
             hits = qdrant_store.search_matching_radars(
                 event_vec,
                 channel_key=channel_key,
                 limit=50,
             )
+            qdrant_search_succeeded = True
             for hit in hits:
                 rid = str((hit.get("payload") or {}).get("radar_id") or "")
                 if rid:
@@ -352,10 +476,14 @@ def match_event_against_radars(
 
     published: list[dict[str, Any]] = []
     for rid, radar in radars_by_id.items():
+        radar_vector_available = qdrant_search_succeeded and (
+            radar.get("qdrant_point_id") is not None or rid in semantic_by_radar_id
+        )
         score_res = compute_hybrid_score(
             radar,
             event,
             semantic_by_radar_id.get(rid, 0.0),
+            vector_available=radar_vector_available,
         )
         if score_res.matched:
             published.append(

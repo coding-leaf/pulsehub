@@ -26,6 +26,8 @@ from pulsehub_worker.cli import main as cli_main
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult, RawCandidate
 from pulsehub_worker.pipeline.radar_matcher import (
+    _filter_match_keywords,
+    _keyword_matches_text,
     compute_hybrid_score,
     match_event_against_radars,
     radar_point_id,
@@ -445,22 +447,26 @@ def test_runner_triggers_radar_matching_and_isolates_exceptions(monkeypatch) -> 
             {"$set": {"enabled": False}},
         )
 
+    runner_radar_payload = {
+        "radar_id": "rad_runner_1",
+        "user_id": "usr_runner",
+        "name": "开源芯片动态",
+        "semantic_query": "RISC-V 与开源算力芯片",
+        "keywords": ["RISC-V"],
+        "entities": [],
+        "channel_keys": ["ai_tech"],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
     stores.radar_rules.update_one(
         {"radar_id": "rad_runner_1"},
-        {
-            "$set": {
-                "radar_id": "rad_runner_1",
-                "user_id": "usr_runner",
-                "name": "开源芯片动态",
-                "semantic_query": "RISC-V 与开源算力芯片",
-                "keywords": ["RISC-V"],
-                "entities": [],
-                "channel_keys": ["ai_tech"],
-                "min_match_score": 0.62,
-                "enabled": True,
-            }
-        },
+        {"$set": runner_radar_payload},
         upsert=True,
+    )
+    sync_radar_rule(
+        stores,
+        StreamEnvelope.create("radar.upserted", runner_radar_payload, producer="api-java"),
+        embedder=_DeterministicEmbedder(),
     )
 
     class _FakeRunnerLlm:
@@ -613,3 +619,259 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
             check=False,
         )
         assert proc.returncode == 0, f"Failed importing {target}: {proc.stderr}"
+
+
+def test_filter_match_keywords_and_word_boundaries() -> None:
+    filtered = _filter_match_keywords(
+        [
+            "",
+            " ",
+            "A",
+            "美",
+            "---",
+            "10",
+            "2023",
+            "3.3%",
+            "3.8％",
+            "11月",
+            "12月10日",
+            "月核心",
+            "年来",
+            "美国",
+            "中国",
+            "市场",
+            "同比",
+            "环比",
+            "新高",
+            "数据发布时点",
+            "PCE",
+            "pce",
+            "美联储",
+            "核心PCE",
+            "芯片出口",
+            "AI",
+            "5G",
+        ]
+    )
+    assert filtered == ["PCE", "美联储", "核心PCE", "芯片出口", "AI", "5G"]
+
+    # Pure ASCII word boundaries
+    assert _keyword_matches_text("10", "1000万辆汽车") is False
+    assert _keyword_matches_text("10", "2010年数据") is False
+    assert _keyword_matches_text("AI", "daily market briefing") is False
+    assert _keyword_matches_text("AI", "OpenAI 发布新模型") is False
+    assert _keyword_matches_text("AI", "小米发布AI眼镜") is True
+    assert _keyword_matches_text("AI", "New ai model launched") is True
+    assert _keyword_matches_text("PCE", "核心PCE同比升至3.3%") is True
+    assert _keyword_matches_text("PCE", "US core pce rises") is True
+    assert _keyword_matches_text("PCE", "SPACE exploration") is False
+
+    # CJK / mixed phrase substring match (case-insensitive)
+    assert _keyword_matches_text("核心PCE", "美国10月核心pce同比升至3.3%") is True
+    assert _keyword_matches_text("美联储", "美联储官员关注通胀") is True
+
+
+def test_slice9_pce_anti_cases_and_semantic_gated_scoring() -> None:
+    pce_radar = {
+        "radar_id": "rad_pce_legacy",
+        "user_id": "usr_1",
+        "name": "美国10月核心PCE同比升至3.3%",
+        "semantic_query": "美国核心PCE通胀与美联储利率政策",
+        "keywords": ["10", "美国", "月核心", "PCE"],
+        "entities": [],
+        "channel_keys": [],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+
+    # Exact legacy noisy PCE radar vs Dec-10 DJI & Xiaomi news -> rejected (0 matched terms)
+    for title, lead in (
+        ("12月10日大疆农业发布无人机", "大疆在12月10日推出新一代农业植保无人机，售价10000元起。"),
+        ("12月10日小米净水器正式开售", "小米12月10日上架新款净水器，美国市场暂无计划。"),
+    ):
+        for vec_avail in (True, False):
+            res = compute_hybrid_score(
+                pce_radar,
+                {
+                    "channel_key": "general_hot",
+                    "title": title,
+                    "summary_lead": lead,
+                    "safety_status": "passed",
+                },
+                semantic_score=0.0,
+                vector_available=vec_avail,
+            )
+            assert res.matched is False
+            assert res.matched_terms == []
+            assert res.score == 0.0
+
+    # Single keyword with low/zero semantic score -> capped at 0.50 -> rejected
+    pce_event = {
+        "channel_key": "business_industry",
+        "title": "最新报告提及PCE指标",
+        "summary_lead": "短期数据波动。",
+        "safety_status": "passed",
+    }
+    for low_sem in (0.0, 0.1, 0.44):
+        low_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=low_sem)
+        assert low_res.matched_terms == ["PCE"]
+        assert low_res.score == 0.50
+        assert low_res.matched is False
+
+    # Single keyword with sem >= 0.45 -> boosted by +0.12 (0.45 -> 0.57; 0.55 -> 0.67 matches)
+    edge_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.45)
+    assert edge_res.score == 0.57
+    assert edge_res.matched is False
+
+    boosted_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.55)
+    assert boosted_res.matched_terms == ["PCE"]
+    assert boosted_res.score == 0.67
+    assert boosted_res.matched is True
+
+    # 2+ keywords with vector_available=True and sem=0.1 (< 0.35) -> capped at 0.58 -> rejected
+    multi_radar = {
+        "radar_id": "rad_multi",
+        "user_id": "usr_1",
+        "keywords": ["PCE", "美联储"],
+        "entities": [],
+        "channel_keys": [],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+    two_kw_event = {
+        "channel_key": "business_industry",
+        "title": "美联储关注核心PCE同比变化",
+        "summary_lead": "市场等待通胀路径明确。",
+        "safety_status": "passed",
+    }
+    gated_multi = compute_hybrid_score(
+        multi_radar, two_kw_event, semantic_score=0.1, vector_available=True
+    )
+    assert gated_multi.matched_terms == ["PCE", "美联储"]
+    assert gated_multi.score == 0.58
+    assert gated_multi.matched is False
+
+    # Same 2+ keywords under vector_available=False fallback -> allowed (0.85)
+    fallback_multi = compute_hybrid_score(
+        multi_radar, two_kw_event, semantic_score=0.0, vector_available=False
+    )
+    assert fallback_multi.score == 0.85
+    assert fallback_multi.matched is True
+
+    # Same 2+ keywords with vector_available=True and sem >= 0.35 -> matches
+    confirmed_multi = compute_hybrid_score(
+        multi_radar, two_kw_event, semantic_score=0.35, vector_available=True
+    )
+    assert confirmed_multi.score == 0.85
+    assert confirmed_multi.matched is True
+
+
+def test_match_event_against_radars_end_to_end_pce_and_vector_gating() -> None:
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+
+    class _MacroEmbedder:
+        def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+            vecs: list[list[float]] = []
+            for text in texts:
+                v = [0.0] * 1024
+                if any(tok in text for tok in ("PCE", "美联储", "通胀")):
+                    v[0] = 1.0
+                elif any(tok in text for tok in ("无人机", "净水器", "家电")):
+                    v[1] = 1.0
+                else:
+                    v[2] = 1.0
+                vecs.append(v)
+            return vecs
+
+    # 1. Legacy PCE radar missing qdrant_point_id (simulating polluted rad_089a301d5acf4a89)
+    stores.radar_rules.update_one(
+        {"radar_id": "rad_pce_unindexed"},
+        {
+            "$set": {
+                "radar_id": "rad_pce_unindexed",
+                "user_id": "usr_macro",
+                "name": "美国10月核心PCE同比升至3.3%",
+                "semantic_query": "核心PCE通胀",
+                "keywords": ["10", "美国", "月核心", "PCE"],
+                "entities": [],
+                "channel_keys": [],
+                "min_match_score": 0.62,
+                "enabled": True,
+            }
+        },
+        upsert=True,
+    )
+
+    # 2. Synced radar with 2 valid domain keywords + real Qdrant vector
+    synced_payload = {
+        "radar_id": "rad_pce_synced",
+        "user_id": "usr_macro",
+        "name": "美国核心PCE与美联储通胀追踪",
+        "semantic_query": "美联储关注核心PCE通胀走势",
+        "keywords": ["PCE", "美联储"],
+        "entities": [],
+        "channel_keys": [],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+    stores.radar_rules.update_one(
+        {"radar_id": "rad_pce_synced"},
+        {"$set": synced_payload},
+        upsert=True,
+    )
+    sync_radar_rule(
+        stores,
+        StreamEnvelope.create("radar.upserted", synced_payload, producer="api-java"),
+        embedder=_MacroEmbedder(),
+    )
+
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_dji_1210",
+        title="12月10日大疆农业发布无人机",
+        summary_lead="12月10日发布会推出新款农业无人机。",
+        channel_key="ai_tech",
+    )
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_xiaomi_1210",
+        title="12月10日小米净水器发布",
+        summary_lead="新款净水器12月10日正式开售，美国地区暂未上架。",
+        channel_key="general_hot",
+    )
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_unrelated_2kw_orthogonal",
+        title="家电评测提及美联储与PCE概念",
+        summary_lead="净水器消费趋势报告。",
+        channel_key="general_hot",
+        centroid_vector=[0.0, 1.0] + [0.0] * 1022,  # orthogonal to radar vector [1.0, 0.0, ...]
+    )
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_pce_real",
+        title="美联储官员点评最新核心PCE通胀数据",
+        summary_lead="通胀粘性引发利率路径讨论。",
+        channel_key="business_industry",
+    )
+
+    dji_report = match_event_against_radars(stores, "evt_dji_1210", embedder=_MacroEmbedder())
+    assert dji_report.matched_count == 0
+
+    xiaomi_report = match_event_against_radars(stores, "evt_xiaomi_1210", embedder=_MacroEmbedder())
+    assert xiaomi_report.matched_count == 0
+
+    # Orthogonal event with 2 coincidental keywords:
+    # rad_pce_synced HAS qdrant_point_id -> vector_available=True & sem=0.0 < 0.35 -> blocked (0.58)!
+    # rad_pce_unindexed only has 1 valid keyword ("PCE") -> capped at 0.50 -> blocked!
+    orth_report = match_event_against_radars(
+        stores, "evt_unrelated_2kw_orthogonal", embedder=_MacroEmbedder()
+    )
+    assert orth_report.matched_count == 0
+
+    # Genuine Fed/PCE event matches synced radar cleanly
+    real_report = match_event_against_radars(stores, "evt_pce_real", embedder=_MacroEmbedder())
+    assert real_report.matched_count == 1
+    assert real_report.matches[0]["radar_id"] == "rad_pce_synced"
+    assert real_report.matches[0]["matched_terms"] == ["PCE", "美联储"]

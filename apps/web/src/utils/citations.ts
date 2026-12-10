@@ -10,6 +10,16 @@ export interface CitationIndex {
   ordered: IndexedCitation[];
 }
 
+export interface ArticleCitationGroup {
+  key: string;
+  indices: number[];
+  citeIds: string[];
+  rangeLabel: string;
+  primary: CitationItem;
+  entries: IndexedCitation[];
+  eventId: string | null;
+}
+
 export type CitedInlineToken =
   | { type: 'text'; text: string }
   | { type: 'strong'; text: string }
@@ -32,6 +42,152 @@ const OL_ITEM_RE = /^\s*\d+[.、)]\s+(.+)$/;
 
 export function isSafeHttpUrl(rawUrl?: string | null): boolean {
   return /^https?:\/\//i.test((rawUrl ?? '').trim());
+}
+
+export function normalizeSourceUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}${parsed.search}`;
+  } catch {
+    return trimmed.replace(/#.*$/, '').replace(/\/+$/, '');
+  }
+}
+
+export function formatCitationIndexRanges(indices: readonly number[]): string {
+  const uniqueSorted = Array.from(
+    new Set(indices.filter((n) => Number.isInteger(n) && n > 0)),
+  ).sort((a, b) => a - b);
+
+  if (uniqueSorted.length === 0) return '';
+
+  const parts: string[] = [];
+  let start = uniqueSorted[0]!;
+  let end = start;
+
+  for (let i = 1; i < uniqueSorted.length; i += 1) {
+    const current = uniqueSorted[i]!;
+    if (current === end + 1) {
+      end = current;
+    } else {
+      parts.push(start === end ? `${start}` : `${start}–${end}`);
+      start = current;
+      end = current;
+    }
+  }
+  parts.push(start === end ? `${start}` : `${start}–${end}`);
+
+  return parts.join(', ');
+}
+
+function resolveArticleFallbackKey(item: CitationItem): string {
+  const sourceName = (item.source_name ?? '').trim().toLowerCase();
+  const title = (item.title ?? '').trim().toLowerCase();
+  if (sourceName || title) {
+    return `meta:${sourceName}::${title}`;
+  }
+  return `cite:${(item.cite_id ?? '').trim().toUpperCase()}`;
+}
+
+export function groupCitationsByArticle(
+  citations?: readonly CitationItem[] | null,
+): ArticleCitationGroup[] {
+  const ordered = buildCitationIndex(citations).ordered;
+  if (ordered.length === 0) return [];
+
+  interface MutableArticleGroup {
+    key: string;
+    articleId: string;
+    indices: number[];
+    citeIds: string[];
+    primary: CitationItem;
+    entries: IndexedCitation[];
+    eventId: string | null;
+  }
+
+  const groups: MutableArticleGroup[] = [];
+  const byArticleId = new Map<string, MutableArticleGroup>();
+  const byUrl = new Map<string, MutableArticleGroup>();
+  const byFallbackKey = new Map<string, MutableArticleGroup>();
+
+  for (const entry of ordered) {
+    const { item, index } = entry;
+    const articleId = (item.article_id ?? '').trim();
+    const normalizedUrl = normalizeSourceUrl(item.url);
+    const fallbackKey = resolveArticleFallbackKey(item);
+    const entryEventId = (item.event_id ?? '').trim() || null;
+
+    let group: MutableArticleGroup | undefined;
+    if (articleId) {
+      group = byArticleId.get(articleId);
+      if (!group && normalizedUrl) {
+        const urlGroup = byUrl.get(normalizedUrl);
+        if (urlGroup && !urlGroup.articleId) {
+          group = urlGroup;
+          group.articleId = articleId;
+          byArticleId.set(articleId, group);
+        }
+      }
+    } else if (normalizedUrl) {
+      group = byUrl.get(normalizedUrl);
+    } else {
+      group = byFallbackKey.get(fallbackKey);
+    }
+
+    if (!group) {
+      const key = articleId
+        ? `article:${articleId}`
+        : normalizedUrl
+          ? `url:${normalizedUrl}`
+          : fallbackKey;
+      group = {
+        key,
+        articleId,
+        indices: [index],
+        citeIds: [item.cite_id],
+        primary: item,
+        entries: [entry],
+        eventId: entryEventId,
+      };
+      groups.push(group);
+      if (articleId) {
+        byArticleId.set(articleId, group);
+      }
+      if (normalizedUrl && !byUrl.has(normalizedUrl)) {
+        byUrl.set(normalizedUrl, group);
+      }
+      if (!articleId && !normalizedUrl) {
+        byFallbackKey.set(fallbackKey, group);
+      }
+      continue;
+    }
+
+    group.indices.push(index);
+    group.citeIds.push(item.cite_id);
+    group.entries.push(entry);
+    if (!group.eventId && entryEventId) {
+      group.eventId = entryEventId;
+    }
+    if (normalizedUrl && !byUrl.has(normalizedUrl)) {
+      byUrl.set(normalizedUrl, group);
+    }
+  }
+
+  return groups.map((group) => {
+    const sortedIndices = [...group.indices].sort((a, b) => a - b);
+    return {
+      key: group.key,
+      indices: sortedIndices,
+      citeIds: group.citeIds,
+      rangeLabel: formatCitationIndexRanges(sortedIndices),
+      primary: group.primary,
+      entries: group.entries,
+      eventId: group.eventId,
+    };
+  });
 }
 
 export function buildCitationIndex(citations?: readonly CitationItem[] | null): CitationIndex {

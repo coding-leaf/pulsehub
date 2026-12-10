@@ -344,6 +344,133 @@ class RadarWorkspaceServiceTest {
         assertThat(cached.citations().get(2).eventId()).isEqualTo("evt_3");
     }
 
+    @Test
+    void deriveKeywordsAndNameForUsCorePceEventFiltersNoiseAndPreservesFullTitle() {
+        String pceTitle = "美国10月核心PCE同比升至3.3%创2023年11月以来新高，整体PCE反弹至3.8%";
+        String pceSummary = "美国商务部公布10月个人消费支出物价指数，核心PCE同比升至3.3%，通胀压力反弹引发市场对美联储货币政策路径的重新评估。";
+        EventDocument pceEvent = new EventDocument(
+                null, "evt_pce", "evt_pce", "business_industry", pceTitle, pceSummary, null,
+                List.of(
+                        new EventDocument.KeyMetric("10月PCE同比", "3.8%", "整体PCE", "A1-S1"),
+                        new EventDocument.KeyMetric("10月核心PCE同比", "3.3%", "核心PCE", "A1-S1"),
+                        new EventDocument.KeyMetric("10月核心PCE环比", "0.3%", "核心PCE环比", "A1-S2"),
+                        new EventDocument.KeyMetric("核心PCE同比前值", "3.1%", "前值", "A1-S2"),
+                        new EventDocument.KeyMetric("数据发布时点", "2026-12-10", "发布日期", "A1-S3")
+                ),
+                List.of(), List.of(), List.of(), List.of("财联社"), 2, 2,
+                "passed", true, 92.0, Instant.now(), Instant.now(), "0.5"
+        );
+
+        // Full 44-char title is preserved without 40-char cutoff
+        String radarName = RadarWorkspaceService.deriveRadarName(pceEvent.title());
+        assertThat(radarName).isEqualTo(pceTitle);
+        assertThat(radarName).endsWith("3.8%");
+
+        List<String> keywords = RadarWorkspaceService.deriveKeywords(pceEvent);
+        assertThat(keywords).hasSizeLessThanOrEqualTo(8);
+        assertThat(keywords).contains("PCE", "核心PCE", "通胀", "美联储");
+        assertThat(keywords).doesNotContain(
+                "10", "美国", "月核心", "数据发布时点", "3.3%", "3.8%", "2023", "11月",
+                "同比", "环比", "新高", "年来", "10月PCE同比", "10月核心PCE同比"
+        );
+
+        // Even with an empty summary, metric fallback must never inject generic/date-polluted labels
+        EventDocument titleOnlyPce = new EventDocument(
+                null, "evt_pce_2", "evt_pce_2", "business_industry", pceTitle, "", null,
+                pceEvent.keyMetrics(),
+                List.of(), List.of(), List.of(), List.of("财联社"), 1, 1,
+                "passed", true, 90.0, Instant.now(), Instant.now(), "0.5"
+        );
+        List<String> titleOnlyKeywords = RadarWorkspaceService.deriveKeywords(titleOnlyPce);
+        assertThat(titleOnlyKeywords).containsExactly("PCE", "核心PCE");
+    }
+
+    @Test
+    void deriveKeywordsCapturesDomainAcronymsMixedCompoundsAndCompoundEntities() {
+        EventDocument techEvent = new EventDocument(
+                null, "evt_tech", "evt_tech", "tech_ai",
+                "Meta发布AI眼镜Muse，搭载NVIDIA芯片并接入OpenAI模型",
+                "欧洲央行与美联储关注人工智能算力投资，中国芯片产业链加速迭代。",
+                null,
+                List.of(
+                        new EventDocument.KeyMetric("合作主体", "Meta", "硬件方", "A1-S1"),
+                        new EventDocument.KeyMetric("施压主体", "监管机构", "审查方", "A1-S2"),
+                        new EventDocument.KeyMetric("发布时间", "2026-12", "时间", "A1-S3"),
+                        new EventDocument.KeyMetric("统计周期", "季度", "周期", "A1-S3")
+                ),
+                List.of(), List.of(), List.of(), List.of("IT之家"), 2, 2,
+                "passed", true, 85.0, Instant.now(), Instant.now(), "0.5"
+        );
+
+        List<String> techKeywords = RadarWorkspaceService.deriveKeywords(techEvent);
+        assertThat(techKeywords).contains("Meta", "Muse", "NVIDIA", "OpenAI", "AI眼镜");
+        assertThat(techKeywords).doesNotContain("合作主体", "施压主体", "发布时间", "统计周期", "美国", "中国");
+
+        EventDocument macroEvent = new EventDocument(
+                null, "evt_macro", "evt_macro", "business_industry",
+                "Fed关注GDP与CPI增速，欧洲央行和美联储同步评估通胀风险",
+                "市场讨论中国芯片供应链与欧洲央行货币政策。",
+                null, List.of(), List.of(), List.of(), List.of(), List.of("财联社"), 2, 2,
+                "passed", true, 84.0, Instant.now(), Instant.now(), "0.5"
+        );
+        List<String> macroKeywords = RadarWorkspaceService.deriveKeywords(macroEvent);
+        assertThat(macroKeywords).contains("Fed", "GDP", "CPI", "欧洲央行", "美联储", "通胀");
+        assertThat(macroKeywords).doesNotContain("美国", "中国", "欧洲", "市场", "同比", "环比", "数据", "报告");
+    }
+
+    @Test
+    void deriveRadarNameTruncatesCleanlyAtSixtyCharsWithoutDanglingPunctuation() {
+        String exactlySixty = "A".repeat(60);
+        assertThat(RadarWorkspaceService.deriveRadarName(exactlySixty)).hasSize(60);
+
+        // 59 chars + '，' at index 59 + overflow -> trailing comma must be stripped cleanly
+        String prefix59 = "美联储关注核心通胀走势，".repeat(4) + "市场关注货币政策与调整";
+        String danglingCommaTitle = prefix59 + "，后续政策仍待观察";
+        assertThat(danglingCommaTitle.charAt(59)).isEqualTo('，');
+        String truncated = RadarWorkspaceService.deriveRadarName(danglingCommaTitle);
+        assertThat(truncated).isEqualTo(prefix59);
+        assertThat(truncated).doesNotEndWith("，");
+        assertThat(truncated).endsWith("调整");
+
+        // Decimal cut right after dot ("3.") before fractional digit ('8') -> strips dangling dot
+        String danglingDecimalTitle = "A".repeat(58) + "3.8%增长";
+        assertThat(RadarWorkspaceService.deriveRadarName(danglingDecimalTitle)).isEqualTo("A".repeat(58) + "3");
+    }
+
+    @Test
+    void isNoiseKeywordRejectsNumbersDatesMetadataAndStandaloneStopwordsWhileAllowingCompoundEntities() {
+        assertThat(RadarWorkspaceService.isNoiseKeyword(null)).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("  ")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("A")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("A".repeat(33))).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("10")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("2023")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("3.3%")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("11月")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("月核心")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("年来")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("数据发布时点")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("发布时间")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("统计周期")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("合作主体")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("施压主体")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("美国")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("中国")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("市场")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("同比")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("新高")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("数据")).isTrue();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("报告")).isTrue();
+
+        assertThat(RadarWorkspaceService.isNoiseKeyword("美联储")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("欧洲央行")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("中国芯片")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("PCE")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("核心PCE")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("Muse")).isFalse();
+        assertThat(RadarWorkspaceService.isNoiseKeyword("Meta")).isFalse();
+    }
+
     private static EventDocument sampleEvent(String eventId, String safetyStatus, String title) {
         return new EventDocument(
                 null, eventId, eventId, "business_industry", title, "客观导语", null,

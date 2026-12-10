@@ -198,3 +198,27 @@ Completed Slice 6 dynamic AI budget caps, model pricing, manual emergency stop, 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 9: Slice 7: Auth Hardening, Email Verification & Account Center
+<!-- trellis-session: v=2 fp=e1e5efa398d15763 -->
+
+**Date**: 2026-12-10
+**Task**: Slice 7: Auth Hardening, Email Verification & Account Center
+**Branch**: `main`
+
+### Summary
+
+Upgraded authentication and account management across OpenAPI 1.3.0, MongoDB v0.7, apps/api-java, and apps/web: 6-digit email OTP for registration/password-reset with 60s cooldown, 5-attempt lockout, and failed-mail rollback; jti single-device logout and token_version all-device/password-change revocation via ObjectProvider; SmtpMailSender 587 STARTTLS + strict dev-only OTP preview; optional Cloudflare Turnstile and IP/email rate limiting; 3-mode LoginView and /account profile/quota/session/RSS center. Passed Swarm independent audit, all 7 offline gates (100 Java + 57 Python tests), and 9 live HTTP E2E checks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9b15bc9` | feat(contracts): upgrade to v1.3 for Slice 7 email OTP, session revocation, and profile endpoints |
+| `d43cdf1` | feat(slice7): add email OTP auth, session revocation, STARTTLS, Turnstile, and /account center |
+| `c7c17c5` | docs(spec): capture Slice 7 auth revocation, OTP rollback, and auth error mapping rules |
+
+### Status
+
+[OK] **Completed**

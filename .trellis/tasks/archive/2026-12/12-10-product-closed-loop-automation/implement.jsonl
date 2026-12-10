@@ -1,0 +1,7 @@
+{"file": ".trellis/tasks/12-10-product-closed-loop-automation/research/closed-loop-audit.md", "reason": "Complete baseline of scheduler, qa_logs, radar schedule, notification retry, Plaza onboarding, and README"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend fail-closed safety invariants, no @ConditionalOnBean, snake_case, and offline testing standards"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB BSON @Field conventions and CAS updates"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "ErrorCode and rate-limiting conventions"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Quiet Editorial light/dark design tokens and layout conventions"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend safe citation rendering, copy standards, and TypeScript compliance"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer contract alignment across OpenAPI, Java, and Vue"}

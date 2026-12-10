@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/12-10-product-closed-loop-automation/research/closed-loop-audit.md", "reason": "Verify CAS retry, channel_scope isolation, Asia/Shanghai scheduler, and qa_logs index usage"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Audit fail-closed safety invariants, no @ConditionalOnBean, and offline test coverage"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Audit zero v-html, zero raw English errors, and strict TypeScript build"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify 1:1 parity across OpenAPI 1.4.0, Java DTOs, and Vue types"}

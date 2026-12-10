@@ -31,23 +31,30 @@ import com.pulsehub.api.api.dto.AdminPipelineRunItem;
 import com.pulsehub.api.api.dto.AdminSafetyStatsPayload;
 import com.pulsehub.api.api.dto.AdminSourceItem;
 import com.pulsehub.api.api.dto.AdminSourceRunStat;
+import com.pulsehub.api.api.dto.AuthConfigResponse;
 import com.pulsehub.api.api.dto.AuthMeResponse;
 import com.pulsehub.api.api.dto.AuthTokenResponse;
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.KeyMetricDto;
+import com.pulsehub.api.api.dto.LogoutResponse;
 import com.pulsehub.api.api.dto.QuotaItemResponse;
+import com.pulsehub.api.api.dto.ResetPasswordResponse;
 import com.pulsehub.api.api.dto.RssTokenResponse;
+import com.pulsehub.api.api.dto.SendEmailCodeResponse;
 import com.pulsehub.api.api.dto.SourceMosaicDto;
 import com.pulsehub.api.api.dto.TimelineNodeDto;
 import com.pulsehub.api.api.dto.UserProfileResponse;
+import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.GlobalExceptionHandler;
+import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.WebConfig;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.security.AuthInterceptor;
+import com.pulsehub.api.security.AuthSessionService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
 import com.pulsehub.api.service.AdminAiBillingService;
@@ -59,6 +66,7 @@ import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
 import java.time.Instant;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -87,6 +95,9 @@ class AuthAndAdminControllerTest {
     private AuthService authService;
 
     @MockitoBean
+    private AuthSessionService authSessionService;
+
+    @MockitoBean
     private AdminOverviewService adminOverviewService;
 
     @MockitoBean
@@ -107,10 +118,15 @@ class AuthAndAdminControllerTest {
     @MockitoBean
     private SlidingWindowRateLimiter rateLimiter;
 
+    @BeforeEach
+    void setUpSessionMock() {
+        when(authSessionService.isSessionValid(any())).thenReturn(true);
+    }
+
     @Test
     void registerAndLoginReturn201And200WithSnakeCasePayload() throws Exception {
         UserProfileResponse profile = new UserProfileResponse(
-                "usr_001", "alice@example.com", "Alice", "user", "beta_free", List.of(), Instant.parse("2026-11-25T10:00:00Z")
+                "usr_001", "alice@example.com", "Alice", "user", "beta_free", List.of(), true, Instant.parse("2026-11-25T10:00:00Z")
         );
         AuthTokenResponse tokenResponse = new AuthTokenResponse("jwt-token", "Bearer", 86400L, profile);
         when(authService.register(any(), any())).thenReturn(tokenResponse);
@@ -119,12 +135,13 @@ class AuthAndAdminControllerTest {
         mockMvc.perform(post("/api/v1/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email":"alice@example.com","password":"Password123!","display_name":"Alice"}
+                                {"email":"alice@example.com","password":"Password123!","display_name":"Alice","email_code":"123456"}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.access_token").value("jwt-token"))
-                .andExpect(jsonPath("$.data.user.plan_tier").value("beta_free"));
+                .andExpect(jsonPath("$.data.user.plan_tier").value("beta_free"))
+                .andExpect(jsonPath("$.data.user.email_verified").value(true));
 
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -458,5 +475,109 @@ class AuthAndAdminControllerTest {
                         .header("X-Forwarded-For", "203.0.113.10"))
                 .andExpect(status().isOk());
         verify(rateLimiter).checkAllowed(eq(RateLimitPolicies.ANONYMOUS_EXPORT), eq("203.0.113.10"));
+    }
+
+    @Test
+    void slice7AuthHardeningEndpointsValidateAndReturnSnakeCaseResponses() throws Exception {
+        when(authService.getAuthConfig()).thenReturn(
+                new AuthConfigResponse(false, "", true, 60, 600)
+        );
+        mockMvc.perform(get("/api/v1/auth/config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.turnstile_enabled").value(false))
+                .andExpect(jsonPath("$.data.dev_code_preview_enabled").value(true))
+                .andExpect(jsonPath("$.data.otp_cooldown_seconds").value(60))
+                .andExpect(jsonPath("$.data.otp_ttl_seconds").value(600));
+
+        when(authService.sendEmailCode(any(), any())).thenReturn(
+                new SendEmailCodeResponse(true, "register", 60, 600, "dev_log", "654321")
+        );
+        mockMvc.perform(post("/api/v1/auth/email-code/send")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"purpose\":\"register\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sent").value(true))
+                .andExpect(jsonPath("$.data.delivery_mode").value("dev_log"))
+                .andExpect(jsonPath("$.data.dev_preview_code").value("654321"));
+
+        // Invalid purpose fails bean validation -> 400 / 40001
+        mockMvc.perform(post("/api/v1/auth/email-code/send")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"purpose\":\"unknown\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001));
+
+        // Register missing email_code fails bean validation -> 400 / 40001
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"password\":\"Password123!\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001));
+
+        when(authService.resetPassword(any(), any())).thenReturn(new ResetPasswordResponse(true));
+        mockMvc.perform(post("/api/v1/auth/password/reset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"email_code\":\"654321\",\"new_password\":\"NewPass123!\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reset").value(true));
+
+        String userToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free")
+        );
+
+        // Wrong current password returns 400 / 40001 (never 40101)
+        when(authService.changePassword(any(), any()))
+                .thenThrow(new PulseHubException(ErrorCode.BAD_REQUEST, "current password is incorrect"));
+        mockMvc.perform(post("/api/v1/auth/password/change")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"current_password\":\"WrongPass!\",\"new_password\":\"NewPass123!\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001));
+
+        // Logout with empty body (single device) and all_devices=true
+        when(authService.logout(any(), eq(null))).thenReturn(new LogoutResponse(true, false));
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logged_out").value(true))
+                .andExpect(jsonPath("$.data.all_devices").value(false));
+
+        when(authService.logout(any(), any())).thenReturn(new LogoutResponse(true, true));
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"all_devices\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.logged_out").value(true))
+                .andExpect(jsonPath("$.data.all_devices").value(true));
+
+        // Profile display_name update
+        when(authService.updateProfile(any(), any())).thenReturn(
+                new UserProfileResponse(
+                        "usr_001", "alice@example.com", "Alice Pro", "user", "beta_free", List.of(), true, Instant.now()
+                )
+        );
+        mockMvc.perform(patch("/api/v1/auth/profile")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"Alice Pro\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.display_name").value("Alice Pro"))
+                .andExpect(jsonPath("$.data.email_verified").value(true));
+    }
+
+    @Test
+    void authInterceptorRejectsRevokedSessionWith40101() throws Exception {
+        String revokedToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free")
+        );
+        when(authSessionService.isSessionValid(any())).thenReturn(false);
+
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + revokedToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(40101));
     }
 }

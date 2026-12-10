@@ -12,7 +12,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * Stateless Bearer JWT authentication and RBAC role enforcement interceptor.
+ * Bearer JWT authentication, session revocation, and RBAC role enforcement interceptor.
  * Resolves valid Bearer tokens opportunistically on public endpoints (e.g. export.md)
  * and enforces 40101 / 40301 on endpoints annotated with {@link RequireAuth}.
  */
@@ -22,9 +22,14 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final ObjectProvider<JwtTokenProvider> jwtTokenProviderProvider;
+    private final ObjectProvider<AuthSessionService> authSessionServiceProvider;
 
-    public AuthInterceptor(ObjectProvider<JwtTokenProvider> jwtTokenProviderProvider) {
+    public AuthInterceptor(
+            ObjectProvider<JwtTokenProvider> jwtTokenProviderProvider,
+            ObjectProvider<AuthSessionService> authSessionServiceProvider
+    ) {
         this.jwtTokenProviderProvider = jwtTokenProviderProvider;
+        this.authSessionServiceProvider = authSessionServiceProvider;
     }
 
     @Override
@@ -34,12 +39,14 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         JwtTokenProvider jwtTokenProvider = jwtTokenProviderProvider.getIfAvailable();
+        AuthSessionService authSessionService = authSessionServiceProvider.getIfAvailable();
         Optional<String> bearerToken = extractBearerToken(request);
         RequireAuth requireAuth = resolveRequireAuth(handlerMethod);
 
         if (requireAuth == null) {
             if (jwtTokenProvider != null) {
                 bearerToken.flatMap(jwtTokenProvider::tryVerifyToken)
+                        .filter(user -> authSessionService == null || authSessionService.isSessionValid(user))
                         .ifPresent(user -> AuthContext.setCurrentUser(request, user));
             }
             return true;
@@ -52,6 +59,9 @@ public class AuthInterceptor implements HandlerInterceptor {
                 () -> new PulseHubException(ErrorCode.UNAUTHORIZED, "missing bearer token")
         );
         AuthenticatedUser user = jwtTokenProvider.verifyToken(token);
+        if (authSessionService != null && !authSessionService.isSessionValid(user)) {
+            throw new PulseHubException(ErrorCode.UNAUTHORIZED, "session has been revoked");
+        }
         String[] requiredRoles = requireAuth.roles();
         if (requiredRoles.length > 0 && !hasAnyRole(user, requiredRoles)) {
             throw new PulseHubException(ErrorCode.FORBIDDEN, "insufficient role permissions");

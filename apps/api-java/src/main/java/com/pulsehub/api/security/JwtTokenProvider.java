@@ -8,8 +8,10 @@ import com.pulsehub.api.config.PulseHubProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -18,7 +20,8 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.stereotype.Component;
 
 /**
- * Pure JDK HS256 JWT issuer and verifier with 24-hour default TTL.
+ * Pure JDK HS256 JWT issuer and verifier with 24-hour default TTL,
+ * per-token {@code jti}, and user-level {@code tv} (token version) claims.
  */
 @Component
 public class JwtTokenProvider {
@@ -30,6 +33,7 @@ public class JwtTokenProvider {
     private final ObjectMapper objectMapper;
     private final byte[] secretBytes;
     private final long ttlSeconds;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public JwtTokenProvider(PulseHubProperties properties, ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -42,6 +46,10 @@ public class JwtTokenProvider {
         Instant now = Instant.now();
         long iat = now.getEpochSecond();
         long exp = iat + ttlSeconds;
+        long tv = user.tokenVersion() > 0L ? user.tokenVersion() : 1L;
+        String jti = (user.tokenId() != null && !user.tokenId().isBlank())
+                ? user.tokenId().trim()
+                : generateTokenId();
 
         Map<String, Object> header = Map.of("alg", "HS256", "typ", "JWT");
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -49,6 +57,8 @@ public class JwtTokenProvider {
         payload.put("email", user.email());
         payload.put("role", user.role());
         payload.put("plan_tier", user.planTier());
+        payload.put("tv", tv);
+        payload.put("jti", jti);
         payload.put("iat", iat);
         payload.put("exp", exp);
 
@@ -99,10 +109,23 @@ public class JwtTokenProvider {
             String email = claims.path("email").asText("");
             String role = claims.path("role").asText("user");
             String planTier = claims.path("plan_tier").asText("beta_free");
+            long tokenVersion = claims.path("tv").asLong(1L);
+            if (tokenVersion <= 0L) {
+                tokenVersion = 1L;
+            }
+            String tokenId = claims.path("jti").asText("");
             if (sub.isBlank() || email.isBlank()) {
                 return Optional.empty();
             }
-            return Optional.of(new AuthenticatedUser(sub, email, role, planTier));
+            return Optional.of(new AuthenticatedUser(
+                    sub,
+                    email,
+                    role,
+                    planTier,
+                    tokenVersion,
+                    tokenId,
+                    Instant.ofEpochSecond(exp)
+            ));
         } catch (Exception ex) {
             return Optional.empty();
         }
@@ -110,6 +133,12 @@ public class JwtTokenProvider {
 
     public long getExpiresInSeconds() {
         return ttlSeconds;
+    }
+
+    private String generateTokenId() {
+        byte[] bytes = new byte[16];
+        secureRandom.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
     }
 
     private byte[] sign(String signingInput) {

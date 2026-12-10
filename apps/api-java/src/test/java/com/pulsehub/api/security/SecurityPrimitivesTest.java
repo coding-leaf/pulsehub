@@ -58,13 +58,23 @@ class SecurityPrimitivesTest {
     @Test
     void jwtTokenProviderIssuesAndVerifiesHs256ClaimsAndRejectsTampering() {
         JwtTokenProvider provider = new JwtTokenProvider(TEST_PROPS, new ObjectMapper());
-        AuthenticatedUser principal = new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free");
+        AuthenticatedUser principal = new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free", 3L);
 
         String token = provider.issueToken(principal);
         AuthenticatedUser decoded = provider.verifyToken(token);
 
-        assertThat(decoded).isEqualTo(principal);
+        assertThat(decoded.userId()).isEqualTo(principal.userId());
+        assertThat(decoded.email()).isEqualTo(principal.email());
+        assertThat(decoded.role()).isEqualTo(principal.role());
+        assertThat(decoded.planTier()).isEqualTo(principal.planTier());
+        assertThat(decoded.tokenVersion()).isEqualTo(3L);
+        assertThat(decoded.tokenId()).isNotBlank();
+        assertThat(decoded.expiresAt()).isNotNull();
         assertThat(provider.getExpiresInSeconds()).isEqualTo(86400L);
+
+        // Distinct issues produce distinct jti values
+        AuthenticatedUser decodedSecond = provider.verifyToken(provider.issueToken(principal));
+        assertThat(decodedSecond.tokenId()).isNotEqualTo(decoded.tokenId());
 
         String tampered = token.substring(0, token.length() - 2) + "xx";
         assertThatThrownBy(() -> provider.verifyToken(tampered))
@@ -140,6 +150,8 @@ class SecurityPrimitivesTest {
         UserDocument saved = userCaptor.getValue();
         assertThat(saved.email()).isEqualTo("admin@pulsehub.local");
         assertThat(saved.role()).isEqualTo("admin");
+        assertThat(saved.effectiveEmailVerified()).isTrue();
+        assertThat(saved.effectiveTokenVersion()).isEqualTo(1L);
         assertThat(hasher.verify("AdminStrongPass#2026", saved.passwordHash())).isTrue();
         verify(channelRepo).save(any(NotificationChannelDocument.class));
     }

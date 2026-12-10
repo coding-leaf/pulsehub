@@ -2,6 +2,7 @@ package com.pulsehub.api.config;
 
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Strongly typed configuration properties bound from {@code pulsehub.*}.
@@ -17,9 +18,11 @@ public record PulseHubProperties(
         SecurityProperties security,
         QuotasProperties quotas,
         WebhookProperties webhook,
-        SmtpProperties smtp
+        SmtpProperties smtp,
+        AuthProperties auth
 ) {
 
+    @ConstructorBinding
     public PulseHubProperties {
         publicBaseUrl = (publicBaseUrl == null || publicBaseUrl.isBlank())
                 ? "http://127.0.0.1:8080"
@@ -31,6 +34,23 @@ public record PulseHubProperties(
         quotas = quotas != null ? quotas : new QuotasProperties(null, null);
         webhook = webhook != null ? webhook : new WebhookProperties(false);
         smtp = smtp != null ? smtp : new SmtpProperties("", 465, "", "", "noreply@pulsehub.local");
+        auth = auth != null ? auth : new AuthProperties(600, 60, 5, true, "", "");
+    }
+
+    public PulseHubProperties(
+            String version,
+            String env,
+            String nosqlMode,
+            String publicBaseUrl,
+            String webBaseUrl,
+            List<String> corsAllowedOrigins,
+            SecurityProperties security,
+            QuotasProperties quotas,
+            WebhookProperties webhook,
+            SmtpProperties smtp
+    ) {
+        this(version, env, nosqlMode, publicBaseUrl, webBaseUrl, corsAllowedOrigins,
+                security, quotas, webhook, smtp, null);
     }
 
     public record SecurityProperties(
@@ -105,6 +125,23 @@ public record PulseHubProperties(
         public SmtpProperties {
             port = port > 0 ? port : 465;
             from = (from == null || from.isBlank()) ? "noreply@pulsehub.local" : from;
+        }
+    }
+
+    public record AuthProperties(
+            int otpTtlSeconds,
+            int otpCooldownSeconds,
+            int otpMaxAttempts,
+            boolean devCodePreview,
+            String turnstileSiteKey,
+            String turnstileSecretKey
+    ) {
+        public AuthProperties {
+            otpTtlSeconds = otpTtlSeconds > 0 ? otpTtlSeconds : 600;
+            otpCooldownSeconds = otpCooldownSeconds > 0 ? otpCooldownSeconds : 60;
+            otpMaxAttempts = otpMaxAttempts > 0 ? otpMaxAttempts : 5;
+            turnstileSiteKey = turnstileSiteKey != null ? turnstileSiteKey.trim() : "";
+            turnstileSecretKey = turnstileSecretKey != null ? turnstileSecretKey.trim() : "";
         }
     }
 }

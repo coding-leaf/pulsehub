@@ -1,17 +1,27 @@
 package com.pulsehub.api.service;
 
+import com.pulsehub.api.api.dto.AuthConfigResponse;
 import com.pulsehub.api.api.dto.AuthMeResponse;
 import com.pulsehub.api.api.dto.AuthTokenResponse;
+import com.pulsehub.api.api.dto.ChangePasswordRequest;
 import com.pulsehub.api.api.dto.LoginRequest;
+import com.pulsehub.api.api.dto.LogoutRequest;
+import com.pulsehub.api.api.dto.LogoutResponse;
 import com.pulsehub.api.api.dto.QuotaItemResponse;
 import com.pulsehub.api.api.dto.RegisterRequest;
+import com.pulsehub.api.api.dto.ResetPasswordRequest;
+import com.pulsehub.api.api.dto.ResetPasswordResponse;
 import com.pulsehub.api.api.dto.RssTokenResponse;
+import com.pulsehub.api.api.dto.SendEmailCodeRequest;
+import com.pulsehub.api.api.dto.SendEmailCodeResponse;
+import com.pulsehub.api.api.dto.UpdateProfileRequest;
 import com.pulsehub.api.api.dto.UserProfileResponse;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.UserDocument;
+import com.pulsehub.api.notification.MailSender;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
@@ -19,9 +29,12 @@ import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
+import com.pulsehub.api.security.AuthOtpService;
+import com.pulsehub.api.security.AuthSessionService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
 import com.pulsehub.api.security.PasswordHasher;
+import com.pulsehub.api.security.TurnstileVerifier;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -31,8 +44,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 /**
- * Handles user registration, email+password login, profile/quota introspection,
- * and high-entropy RSS token rotation.
+ * Handles email OTP verification, registration, login, password reset/change,
+ * session logout/revocation, profile updates, quota introspection, and RSS token rotation.
  */
 @Service
 public class AuthService {
@@ -46,6 +59,10 @@ public class AuthService {
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
     private final PulseHubProperties properties;
+    private final AuthOtpService authOtpService;
+    private final AuthSessionService authSessionService;
+    private final TurnstileVerifier turnstileVerifier;
+    private final MailSender mailSender;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -57,7 +74,11 @@ public class AuthService {
             JwtTokenProvider jwtTokenProvider,
             QuotaService quotaService,
             SlidingWindowRateLimiter rateLimiter,
-            PulseHubProperties properties
+            PulseHubProperties properties,
+            AuthOtpService authOtpService,
+            AuthSessionService authSessionService,
+            TurnstileVerifier turnstileVerifier,
+            MailSender mailSender
     ) {
         this.userRepository = userRepository;
         this.notificationChannelRepository = notificationChannelRepository;
@@ -68,15 +89,84 @@ public class AuthService {
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
+        this.authOtpService = authOtpService;
+        this.authSessionService = authSessionService;
+        this.turnstileVerifier = turnstileVerifier;
+        this.mailSender = mailSender;
+    }
+
+    public AuthConfigResponse getAuthConfig() {
+        boolean turnstileEnabled = turnstileVerifier.isEnabled();
+        return new AuthConfigResponse(
+                turnstileEnabled,
+                turnstileEnabled ? turnstileVerifier.siteKey() : "",
+                isDevCodePreviewActive(),
+                properties.auth().otpCooldownSeconds(),
+                properties.auth().otpTtlSeconds()
+        );
+    }
+
+    public SendEmailCodeResponse sendEmailCode(SendEmailCodeRequest request, String clientIp) {
+        String purpose = authOtpService.normalizePurpose(request.purpose());
+        String email = normalizeEmail(request.email());
+
+        rateLimiter.checkAllowed(RateLimitPolicies.AUTH_OTP_SEND_IP, clientIp);
+        rateLimiter.checkAllowed(RateLimitPolicies.AUTH_OTP_SEND_EMAIL, purpose + ":" + email);
+        turnstileVerifier.verify(request.turnstileToken(), clientIp);
+
+        if (AuthOtpService.PURPOSE_REGISTER.equals(purpose)) {
+            if (userRepository.findByEmail(email).isPresent()) {
+                throw new PulseHubException(ErrorCode.BAD_REQUEST, "email already registered");
+            }
+        } else if (AuthOtpService.PURPOSE_RESET_PASSWORD.equals(purpose)) {
+            if (userRepository.findByEmail(email).filter(u -> "active".equals(u.status())).isEmpty()) {
+                throw new PulseHubException(ErrorCode.BAD_REQUEST, "account not found for this email");
+            }
+        }
+
+        AuthOtpService.IssuedOtp issued = authOtpService.issueCode(purpose, email);
+
+        String subject = AuthOtpService.PURPOSE_REGISTER.equals(purpose)
+                ? "[PulseHub] 注册邮箱验证码"
+                : "[PulseHub] 重置密码验证码";
+        int ttlMinutes = Math.max(1, issued.expiresInSeconds() / 60);
+        String body = "您好，\n\n您的 PulseHub 验证码为：" + issued.code()
+                + "\n有效期 " + ttlMinutes + " 分钟，请勿向他人泄露。\n\n如非本人操作，请忽略此邮件。";
+
+        MailSender.MailSendResult mailResult;
+        try {
+            mailResult = mailSender.send(new MailSender.MailMessage(email, subject, body));
+        } catch (RuntimeException ex) {
+            authOtpService.clearIssuedCode(purpose, email);
+            throw ex;
+        }
+        if (!mailResult.delivered()) {
+            authOtpService.clearIssuedCode(purpose, email);
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "failed to deliver verification email");
+        }
+
+        String deliveryMode = isSmtpConfigured() ? "smtp" : "dev_log";
+        String devPreviewCode = isDevCodePreviewActive() ? issued.code() : null;
+        return new SendEmailCodeResponse(
+                true,
+                purpose,
+                issued.cooldownSeconds(),
+                issued.expiresInSeconds(),
+                deliveryMode,
+                devPreviewCode
+        );
     }
 
     public AuthTokenResponse register(RegisterRequest request, String clientIp) {
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_REGISTER, clientIp);
+        turnstileVerifier.verify(request.turnstileToken(), clientIp);
 
         String email = normalizeEmail(request.email());
         if (userRepository.findByEmail(email).isPresent()) {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "email already registered");
         }
+
+        authOtpService.verifyAndConsume(AuthOtpService.PURPOSE_REGISTER, email, request.emailCode());
 
         Instant now = Instant.now();
         String userId = "usr_" + generateHexToken(12);
@@ -95,7 +185,10 @@ public class AuthService {
                 "active",
                 now,
                 now,
-                "0.3"
+                "0.7",
+                Boolean.TRUE,
+                1L,
+                now
         );
 
         UserDocument saved;
@@ -106,12 +199,14 @@ public class AuthService {
         }
 
         ensureDefaultInAppChannel(saved, now);
+        authSessionService.cacheTokenVersion(saved.userId(), saved.effectiveTokenVersion());
         return issueTokenResponse(saved);
     }
 
     public AuthTokenResponse login(LoginRequest request, String clientIp) {
         String email = normalizeEmail(request.email());
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_LOGIN, clientIp + ":" + email);
+        turnstileVerifier.verify(request.turnstileToken(), clientIp);
 
         UserDocument user = userRepository.findByEmail(email)
                 .filter(u -> "active".equals(u.status()))
@@ -121,6 +216,129 @@ public class AuthService {
             throw new PulseHubException(ErrorCode.UNAUTHORIZED, "invalid email or password");
         }
         return issueTokenResponse(user);
+    }
+
+    public ResetPasswordResponse resetPassword(ResetPasswordRequest request, String clientIp) {
+        String email = normalizeEmail(request.email());
+        rateLimiter.checkAllowed(RateLimitPolicies.AUTH_PASSWORD_RESET, clientIp + ":" + email);
+        turnstileVerifier.verify(request.turnstileToken(), clientIp);
+
+        UserDocument existing = userRepository.findByEmail(email)
+                .filter(u -> "active".equals(u.status()))
+                .orElseThrow(() -> new PulseHubException(ErrorCode.BAD_REQUEST, "account not found for this email"));
+
+        authOtpService.verifyAndConsume(AuthOtpService.PURPOSE_RESET_PASSWORD, email, request.emailCode());
+
+        Instant now = Instant.now();
+        long nextVersion = existing.effectiveTokenVersion() + 1L;
+        UserDocument updated = new UserDocument(
+                existing.id(),
+                existing.userId(),
+                existing.workspaceId(),
+                existing.email(),
+                existing.displayName(),
+                passwordHasher.hash(request.newPassword()),
+                existing.role(),
+                existing.planTier(),
+                existing.preferredChannels(),
+                existing.rssToken(),
+                existing.status(),
+                existing.createdAt(),
+                now,
+                "0.7",
+                Boolean.TRUE,
+                nextVersion,
+                now
+        );
+        userRepository.save(updated);
+        authSessionService.cacheTokenVersion(existing.userId(), nextVersion);
+        return new ResetPasswordResponse(true);
+    }
+
+    public AuthTokenResponse changePassword(AuthenticatedUser principal, ChangePasswordRequest request) {
+        rateLimiter.checkAllowed(RateLimitPolicies.AUTH_PASSWORD_CHANGE, principal.userId());
+
+        UserDocument existing = userRepository.findByUserId(principal.userId())
+                .filter(u -> "active".equals(u.status()))
+                .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
+
+        if (!passwordHasher.verify(request.currentPassword(), existing.passwordHash())) {
+            // Must return 400 / 40001 (never 40101) so frontend API client does not clear active session.
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "current password is incorrect");
+        }
+        if (request.newPassword().equals(request.currentPassword())) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "new password must differ from current password");
+        }
+
+        Instant now = Instant.now();
+        long nextVersion = existing.effectiveTokenVersion() + 1L;
+        UserDocument updated = new UserDocument(
+                existing.id(),
+                existing.userId(),
+                existing.workspaceId(),
+                existing.email(),
+                existing.displayName(),
+                passwordHasher.hash(request.newPassword()),
+                existing.role(),
+                existing.planTier(),
+                existing.preferredChannels(),
+                existing.rssToken(),
+                existing.status(),
+                existing.createdAt(),
+                now,
+                "0.7",
+                existing.effectiveEmailVerified(),
+                nextVersion,
+                now
+        );
+        UserDocument saved = userRepository.save(updated);
+        authSessionService.cacheTokenVersion(saved.userId(), nextVersion);
+        return issueTokenResponse(saved);
+    }
+
+    public LogoutResponse logout(AuthenticatedUser principal, LogoutRequest request) {
+        boolean allDevices = request != null && request.isAllDevices();
+        if (allDevices) {
+            authSessionService.bumpTokenVersion(principal.userId());
+        } else {
+            authSessionService.revokeToken(principal);
+        }
+        return new LogoutResponse(true, allDevices);
+    }
+
+    public UserProfileResponse updateProfile(AuthenticatedUser principal, UpdateProfileRequest request) {
+        rateLimiter.checkAllowed(RateLimitPolicies.AUTH_PROFILE_UPDATE, principal.userId());
+
+        String trimmed = request.displayName() == null ? "" : request.displayName().trim();
+        if (trimmed.isEmpty() || trimmed.length() > 40) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "display_name must be between 1 and 40 characters");
+        }
+
+        UserDocument existing = userRepository.findByUserId(principal.userId())
+                .filter(u -> "active".equals(u.status()))
+                .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
+
+        UserDocument updated = new UserDocument(
+                existing.id(),
+                existing.userId(),
+                existing.workspaceId(),
+                existing.email(),
+                trimmed,
+                existing.passwordHash(),
+                existing.role(),
+                existing.planTier(),
+                existing.preferredChannels(),
+                existing.rssToken(),
+                existing.status(),
+                existing.createdAt(),
+                Instant.now(),
+                "0.7",
+                existing.effectiveEmailVerified(),
+                existing.effectiveTokenVersion(),
+                existing.passwordUpdatedAt()
+        );
+        UserDocument saved = userRepository.save(updated);
+        return toProfile(saved);
     }
 
     public AuthMeResponse getCurrentUser(AuthenticatedUser principal) {
@@ -159,10 +377,26 @@ public class AuthService {
                 existing.status(),
                 existing.createdAt(),
                 Instant.now(),
-                "0.3"
+                "0.7",
+                existing.effectiveEmailVerified(),
+                existing.effectiveTokenVersion(),
+                existing.passwordUpdatedAt()
         );
         userRepository.save(updated);
         return new RssTokenResponse(newToken, buildRssUrl(newToken));
+    }
+
+    public boolean isDevCodePreviewActive() {
+        boolean isDevEnv = "dev".equalsIgnoreCase(properties.env());
+        boolean smtpUnconfigured = !isSmtpConfigured();
+        boolean previewFlagEnabled = properties.auth() != null && properties.auth().devCodePreview();
+        return isDevEnv && smtpUnconfigured && previewFlagEnabled;
+    }
+
+    private boolean isSmtpConfigured() {
+        return properties.smtp() != null
+                && properties.smtp().host() != null
+                && !properties.smtp().host().isBlank();
     }
 
     private AuthTokenResponse issueTokenResponse(UserDocument user) {
@@ -170,7 +404,8 @@ public class AuthService {
                 user.userId(),
                 user.email(),
                 user.role(),
-                user.planTier()
+                user.planTier(),
+                user.effectiveTokenVersion()
         );
         String token = jwtTokenProvider.issueToken(principal);
         return new AuthTokenResponse(token, "Bearer", jwtTokenProvider.getExpiresInSeconds(), toProfile(user));
@@ -228,6 +463,7 @@ public class AuthService {
                 user.role(),
                 user.planTier(),
                 user.preferredChannels() != null ? user.preferredChannels() : List.of(),
+                user.effectiveEmailVerified(),
                 user.createdAt()
         );
     }

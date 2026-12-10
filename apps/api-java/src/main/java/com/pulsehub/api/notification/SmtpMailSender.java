@@ -11,12 +11,15 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Locale;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Lightweight zero-external-dependency SMTP {@link MailSender} activated only when {@code SMTP_HOST} is set.
+ * Supports implicit TLS on port 465 and automatic STARTTLS upgrade on non-465 ports (e.g. 587).
  */
 public class SmtpMailSender implements MailSender {
 
@@ -33,15 +36,27 @@ public class SmtpMailSender implements MailSender {
     public MailSendResult send(MailMessage message) {
         PulseHubProperties.SmtpProperties smtp = properties.smtp();
         String maskedTo = SecretBox.maskTarget("email", message.to());
-        try (Socket socket = openSocket(smtp)) {
+        Socket socket = null;
+        try {
+            socket = openSocket(smtp);
             socket.setSoTimeout(TIMEOUT_MS);
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-            BufferedWriter writer = new BufferedWriter(
-                    new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+            BufferedReader reader = createReader(socket);
+            BufferedWriter writer = createWriter(socket);
 
             expectCode(reader, 220);
-            sendCommand(writer, reader, "EHLO pulsehub.local", 250);
+            String ehloResponse = sendCommand(writer, reader, "EHLO pulsehub.local", 250);
+
+            if (smtp.port() != 465 && ehloResponse.toUpperCase(Locale.ROOT).contains("STARTTLS")) {
+                sendCommand(writer, reader, "STARTTLS", 220);
+                SSLSocket tlsSocket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                        .createSocket(socket, smtp.host(), smtp.port(), true);
+                tlsSocket.setSoTimeout(TIMEOUT_MS);
+                tlsSocket.startHandshake();
+                socket = tlsSocket;
+                reader = createReader(socket);
+                writer = createWriter(socket);
+                sendCommand(writer, reader, "EHLO pulsehub.local", 250);
+            }
 
             if (smtp.user() != null && !smtp.user().isBlank()) {
                 sendCommand(writer, reader, "AUTH LOGIN", 334);
@@ -72,7 +87,23 @@ public class SmtpMailSender implements MailSender {
         } catch (Exception ex) {
             log.warn("SMTP email delivery failed to={}: {}", maskedTo, ex.getMessage());
             return new MailSendResult(false, "smtp delivery failed: " + ex.getMessage());
+        } finally {
+            if (socket != null) {
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // Best-effort socket cleanup.
+                }
+            }
         }
+    }
+
+    private static BufferedReader createReader(Socket socket) throws IOException {
+        return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+    }
+
+    private static BufferedWriter createWriter(Socket socket) throws IOException {
+        return new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
     }
 
     private static Socket openSocket(PulseHubProperties.SmtpProperties smtp) throws IOException {
@@ -87,18 +118,23 @@ public class SmtpMailSender implements MailSender {
         return socket;
     }
 
-    private static void sendCommand(BufferedWriter writer, BufferedReader reader, String cmd, int expectedCode)
+    private static String sendCommand(BufferedWriter writer, BufferedReader reader, String cmd, int expectedCode)
             throws IOException {
         writer.write(cmd + "\r\n");
         writer.flush();
-        expectCode(reader, expectedCode);
+        return expectCode(reader, expectedCode);
     }
 
-    private static void expectCode(BufferedReader reader, int expectedCode) throws IOException {
+    private static String expectCode(BufferedReader reader, int expectedCode) throws IOException {
         String line;
         String lastLine = null;
+        StringBuilder response = new StringBuilder();
         while ((line = reader.readLine()) != null) {
             lastLine = line;
+            if (!response.isEmpty()) {
+                response.append('\n');
+            }
+            response.append(line);
             if (line.length() < 4 || line.charAt(3) != '-') {
                 break;
             }
@@ -106,6 +142,7 @@ public class SmtpMailSender implements MailSender {
         if (lastLine == null || !lastLine.startsWith(String.valueOf(expectedCode))) {
             throw new IOException("unexpected SMTP response: " + lastLine);
         }
+        return response.toString();
     }
 
     private static String encodeB64(String value) {

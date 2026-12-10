@@ -9,6 +9,11 @@ public final class RateLimitPolicies {
 
     public static final RateLimitPolicy AUTH_REGISTER = new RateLimitPolicy("auth_register", 10, Duration.ofMinutes(10));
     public static final RateLimitPolicy AUTH_LOGIN = new RateLimitPolicy("auth_login", 20, Duration.ofMinutes(5));
+    public static final RateLimitPolicy AUTH_OTP_SEND_IP = new RateLimitPolicy("auth_otp_send_ip", 15, Duration.ofMinutes(10));
+    public static final RateLimitPolicy AUTH_OTP_SEND_EMAIL = new RateLimitPolicy("auth_otp_send_email", 5, Duration.ofMinutes(10));
+    public static final RateLimitPolicy AUTH_PASSWORD_RESET = new RateLimitPolicy("auth_password_reset", 10, Duration.ofMinutes(10));
+    public static final RateLimitPolicy AUTH_PASSWORD_CHANGE = new RateLimitPolicy("auth_password_change", 10, Duration.ofMinutes(10));
+    public static final RateLimitPolicy AUTH_PROFILE_UPDATE = new RateLimitPolicy("auth_profile_update", 20, Duration.ofMinutes(10));
     public static final RateLimitPolicy RADAR_CREATE = new RateLimitPolicy("radar_create", 20, Duration.ofMinutes(10));
     public static final RateLimitPolicy CHANNEL_CREATE = new RateLimitPolicy("channel_create", 15, Duration.ofMinutes(10));
     public static final RateLimitPolicy CHANNEL_TEST = new RateLimitPolicy("channel_test", 10, Duration.ofMinutes(5));

@@ -2,13 +2,18 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { AUTH_TOKEN_STORAGE_KEY, ApiError, configureApiAuth } from '@/services/api';
 import {
+  changePasswordAccount,
   fetchAuthMe,
   loginAccount,
+  logoutAccount,
   registerAccount,
   rotateRssTokenApi,
+  updateUserProfile,
 } from '@/services/auth';
 import type {
   AuthMePayload,
+  AuthTokenPayload,
+  ChangePasswordRequest,
   LoginRequest,
   QuotaItem,
   RegisterRequest,
@@ -52,6 +57,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   let hydratePromise: Promise<void> | null = null;
   let unauthorizedRedirectHandler: (() => void) | null = null;
+  let isExplicitLogout = false;
 
   const isAuthenticated = computed<boolean>(() => Boolean(token.value && user.value));
   const isAdmin = computed<boolean>(() => user.value?.role === 'admin');
@@ -86,7 +92,7 @@ export const useAuthStore = defineStore('auth', () => {
       const hadSession = Boolean(token.value || user.value);
       clearSessionState();
       hydrated.value = true;
-      if (hadSession) {
+      if (hadSession && !isExplicitLogout) {
         unauthorizedRedirectHandler?.();
       }
     },
@@ -171,9 +177,40 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function logout(): void {
-    clearSessionState();
+  async function logout(allDevices = false): Promise<void> {
+    const activeToken = token.value;
+    isExplicitLogout = true;
+    try {
+      if (activeToken) {
+        await logoutAccount({ all_devices: allDevices });
+      }
+    } catch {
+      // Always clear local session state even if network fails or token already expired.
+    } finally {
+      clearSessionState();
+      hydrated.value = true;
+      isExplicitLogout = false;
+    }
+  }
+
+  async function updateDisplayName(displayName: string): Promise<UserProfile> {
+    const updated = await updateUserProfile({ display_name: displayName });
+    user.value = updated;
+    return updated;
+  }
+
+  async function changePassword(payload: ChangePasswordRequest): Promise<AuthTokenPayload> {
+    const authPayload = await changePasswordAccount(payload);
+    token.value = authPayload.access_token;
+    user.value = authPayload.user;
+    writeStoredToken(authPayload.access_token);
     hydrated.value = true;
+    try {
+      await refreshMe();
+    } catch {
+      // Password update succeeded; supplemental profile refresh failure does not invalidate new token.
+    }
+    return authPayload;
   }
 
   async function rotateRssToken(): Promise<RssTokenPayload> {
@@ -202,6 +239,8 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     logout,
+    updateDisplayName,
+    changePassword,
     refreshMe,
     rotateRssToken,
     setUnreadCount,

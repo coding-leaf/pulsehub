@@ -71,7 +71,13 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
             String rssToken = (existing.rssToken() != null && !existing.rssToken().isBlank())
                     ? existing.rssToken()
                     : generateHexToken(32);
-            if ("admin".equals(existing.role()) && "active".equals(existing.status()) && rssToken.equals(existing.rssToken())) {
+            boolean needsUpdate = !"admin".equals(existing.role())
+                    || !"active".equals(existing.status())
+                    || !rssToken.equals(existing.rssToken())
+                    || !Boolean.TRUE.equals(existing.emailVerified())
+                    || existing.tokenVersion() == null
+                    || existing.tokenVersion() <= 0L;
+            if (!needsUpdate) {
                 adminUser = existing;
             } else {
                 adminUser = new UserDocument(
@@ -88,7 +94,10 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
                         "active",
                         existing.createdAt() != null ? existing.createdAt() : now,
                         now,
-                        "0.3"
+                        "0.7",
+                        Boolean.TRUE,
+                        existing.effectiveTokenVersion(),
+                        existing.passwordUpdatedAt()
                 );
                 adminUser = userRepository.save(adminUser);
                 log.info("Ensured bootstrap admin privileges for user_id={}", adminUser.userId());
@@ -109,7 +118,10 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
                     "active",
                     now,
                     now,
-                    "0.3"
+                    "0.7",
+                    Boolean.TRUE,
+                    1L,
+                    now
             );
             adminUser = userRepository.save(adminUser);
             log.info("Created bootstrap admin account user_id={}", adminUser.userId());

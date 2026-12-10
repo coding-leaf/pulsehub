@@ -17,7 +17,33 @@ export interface UserProfile {
   role: UserRole;
   plan_tier: PlanTier;
   preferred_channels: string[];
+  email_verified: boolean;
   created_at: string;
+}
+
+export interface AuthConfigPayload {
+  turnstile_enabled: boolean;
+  turnstile_site_key: string | null;
+  dev_code_preview_enabled: boolean;
+  otp_cooldown_seconds: number;
+  otp_ttl_seconds: number;
+}
+
+export type EmailCodePurpose = 'register' | 'reset_password';
+
+export interface SendEmailCodeRequest {
+  email: string;
+  purpose: EmailCodePurpose;
+  turnstile_token?: string | null;
+}
+
+export interface SendEmailCodeResponse {
+  sent: boolean;
+  purpose: EmailCodePurpose;
+  cooldown_seconds: number;
+  expires_in_seconds: number;
+  delivery_mode: string;
+  dev_preview_code?: string | null;
 }
 
 export interface QuotaItem {
@@ -31,11 +57,43 @@ export interface RegisterRequest {
   email: string;
   password: string;
   display_name?: string | null;
+  email_code: string;
+  turnstile_token?: string | null;
 }
 
 export interface LoginRequest {
   email: string;
   password: string;
+  turnstile_token?: string | null;
+}
+
+export interface ResetPasswordRequest {
+  email: string;
+  email_code: string;
+  new_password: string;
+  turnstile_token?: string | null;
+}
+
+export interface ResetPasswordResponse {
+  reset: boolean;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+export interface LogoutRequest {
+  all_devices?: boolean;
+}
+
+export interface LogoutResponse {
+  logged_out: boolean;
+  all_devices: boolean;
+}
+
+export interface UpdateProfileRequest {
+  display_name: string;
 }
 
 export interface AuthTokenPayload {

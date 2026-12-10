@@ -14,6 +14,19 @@ public record UserProfileResponse(
         @JsonProperty("role") String role,
         @JsonProperty("plan_tier") String planTier,
         @JsonProperty("preferred_channels") List<String> preferredChannels,
+        @JsonProperty("email_verified") boolean emailVerified,
         @JsonProperty("created_at") Instant createdAt
 ) {
+
+    public UserProfileResponse(
+            String userId,
+            String email,
+            String displayName,
+            String role,
+            String planTier,
+            List<String> preferredChannels,
+            Instant createdAt
+    ) {
+        this(userId, email, displayName, role, planTier, preferredChannels, true, createdAt);
+    }
 }

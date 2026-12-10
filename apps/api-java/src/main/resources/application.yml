@@ -60,3 +60,10 @@ pulsehub:
     user: ${SMTP_USER:}
     pass: ${SMTP_PASS:}
     from: ${SMTP_FROM:noreply@pulsehub.local}
+  auth:
+    otp-ttl-seconds: ${PULSEHUB_AUTH_OTP_TTL_SECONDS:600}
+    otp-cooldown-seconds: ${PULSEHUB_AUTH_OTP_COOLDOWN_SECONDS:60}
+    otp-max-attempts: ${PULSEHUB_AUTH_OTP_MAX_ATTEMPTS:5}
+    dev-code-preview: ${PULSEHUB_DEV_EXPOSE_AUTH_CODE:true}
+    turnstile-site-key: ${PULSEHUB_TURNSTILE_SITE_KEY:}
+    turnstile-secret-key: ${PULSEHUB_TURNSTILE_SECRET_KEY:}

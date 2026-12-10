@@ -5,6 +5,7 @@ import RadarsView from '@/views/RadarsView.vue';
 import RadarWorkspaceView from '@/views/RadarWorkspaceView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
 import AdminView from '@/views/AdminView.vue';
+import AccountView from '@/views/AccountView.vue';
 import LoginView from '@/views/LoginView.vue';
 import { useAuthStore } from '@/stores/auth';
 
@@ -43,6 +44,12 @@ const router = createRouter({
       path: '/notifications',
       name: 'notifications',
       component: NotificationsView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/account',
+      name: 'account',
+      component: AccountView,
       meta: { requiresAuth: true },
     },
     {

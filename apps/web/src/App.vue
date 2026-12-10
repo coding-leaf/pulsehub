@@ -82,11 +82,11 @@ function closeAccountMenu(): void {
   accountMenuOpen.value = false;
 }
 
-function handleLogout(): void {
-  authStore.logout();
+async function handleLogout(): Promise<void> {
   accountMenuOpen.value = false;
+  await authStore.logout();
   if (route.meta.requiresAuth) {
-    void router.push({ path: '/' });
+    await router.push({ path: '/' });
   }
 }
 
@@ -323,6 +323,19 @@ onUnmounted(() => {
 
             <div class="mt-2.5 flex flex-col gap-1">
               <RouterLink
+                to="/account"
+                role="menuitem"
+                :class="[
+                  'rounded-lg px-2.5 py-1.5 text-xs transition-colors',
+                  route.path === '/account'
+                    ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                    : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+                ]"
+                @click="closeAccountMenu"
+              >
+                账户与配额
+              </RouterLink>
+              <RouterLink
                 to="/radars"
                 role="menuitem"
                 class="rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
@@ -446,14 +459,29 @@ onUnmounted(() => {
                   {{ authStore.user?.email }} · {{ userPlanLabel }}
                 </p>
               </div>
-              <button
-                type="button"
-                role="menuitem"
-                class="mt-2 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ph-danger)] hover:bg-[var(--ph-danger-soft)]"
-                @click="handleLogout"
-              >
-                退出登录
-              </button>
+              <div class="mt-2 flex flex-col gap-1">
+                <RouterLink
+                  to="/account"
+                  role="menuitem"
+                  :class="[
+                    'rounded-lg px-2.5 py-1.5 text-xs transition-colors',
+                    route.path === '/account'
+                      ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                      : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+                  ]"
+                  @click="closeAccountMenu"
+                >
+                  账户与配额
+                </RouterLink>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="mt-1 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ph-danger)] hover:bg-[var(--ph-danger-soft)]"
+                  @click="handleLogout"
+                >
+                  退出登录
+                </button>
+              </div>
             </div>
           </div>
         </div>

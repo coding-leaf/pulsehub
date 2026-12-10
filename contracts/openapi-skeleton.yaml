@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.1.0
+  version: 1.2.0
   description: |
-    PulseHub REST API 完整契约（v1.1 — Slice 1–5 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与库内有据 AI 追问）。
+    PulseHub REST API 完整契约（v1.2 — Slice 1–6 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
     公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
@@ -897,7 +897,7 @@ paths:
   /api/v1/admin/ai-budget/reset-circuit:
     post:
       tags: [Admin]
-      summary: 解除当日 AI 日预算熔断开关
+      summary: 解除当日 AI 日预算自动熔断开关（不清除手动一键急停）
       operationId: resetAdminAiBudgetCircuit
       security:
         - BearerAuth: []
@@ -908,6 +908,71 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminAiBudgetApiResponse"
+
+  /api/v1/admin/ai-budget/billing:
+    get:
+      tags: [Admin]
+      summary: 获取管理员 AI Token 计费账单、分业务消耗拆解与当前动态上限配置
+      operationId: getAdminAiBilling
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            default: 7
+            minimum: 1
+            maximum: 90
+      responses:
+        "200":
+          description: AI 计费与上限详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAiBillingApiResponse"
+
+  /api/v1/admin/ai-budget/config:
+    put:
+      tags: [Admin]
+      summary: 在线更新全局 AI 每日 Token/费用上限、模型输入输出单价与参考汇率（实时生效）
+      operationId: updateAdminAiBudgetConfig
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAiBudgetConfigUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的运行时配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAiBudgetConfigApiResponse"
+
+  /api/v1/admin/ai-budget/emergency-stop:
+    post:
+      tags: [Admin]
+      summary: 手动开启或恢复 AI 一键急停开关（跨日持久生效，Fail-Closed）
+      operationId: setAdminAiEmergencyStop
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminAiEmergencyStopRequest"
+      responses:
+        "200":
+          description: 更新后的运行时配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAiBudgetConfigApiResponse"
 
 components:
   securitySchemes:
@@ -1351,6 +1416,9 @@ components:
         ai_budget_used_usd: { type: number }
         ai_budget_limit_usd: { type: number }
         ai_circuit_open: { type: boolean }
+        ai_tokens_used_today: { type: integer }
+        ai_token_limit_today: { type: integer }
+        ai_emergency_stop: { type: boolean }
         sources_enabled_total: { type: integer }
         sources_open_circuit_total: { type: integer }
         dlq_count: { type: integer }
@@ -1494,6 +1562,7 @@ components:
         circuit_open: { type: boolean }
         total_cost_usd: { type: number }
         budget_limit_usd: { type: number }
+        emergency_stop: { type: boolean }
 
     AdminSourceApiResponse:
       allOf:
@@ -1854,3 +1923,133 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/QaAskPayload" }
+
+    AdminAiBudgetConfigPayload:
+      type: object
+      required:
+        - daily_budget_usd
+        - daily_token_limit
+        - prompt_usd_per_1m
+        - completion_usd_per_1m
+        - usd_to_cny_rate
+        - emergency_stop
+      properties:
+        daily_budget_usd: { type: number }
+        daily_token_limit: { type: integer }
+        prompt_usd_per_1m: { type: number }
+        completion_usd_per_1m: { type: number }
+        usd_to_cny_rate: { type: number }
+        emergency_stop: { type: boolean }
+        emergency_stop_reason: { type: string, nullable: true }
+        updated_by: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    AdminAiBudgetConfigUpdateRequest:
+      type: object
+      required:
+        - daily_budget_usd
+        - daily_token_limit
+        - prompt_usd_per_1m
+        - completion_usd_per_1m
+        - usd_to_cny_rate
+      properties:
+        daily_budget_usd: { type: number, minimum: 0.01, maximum: 10000 }
+        daily_token_limit: { type: integer, minimum: 1000, maximum: 1000000000 }
+        prompt_usd_per_1m: { type: number, minimum: 0, maximum: 1000 }
+        completion_usd_per_1m: { type: number, minimum: 0, maximum: 1000 }
+        usd_to_cny_rate: { type: number, minimum: 1, maximum: 50 }
+
+    AdminAiEmergencyStopRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        reason: { type: string, maxLength: 120, nullable: true }
+
+    AdminAiOperationBreakdownItem:
+      type: object
+      required: [operation, label, calls, prompt_tokens, completion_tokens, total_tokens, cost_usd, cost_cny, share_pct]
+      properties:
+        operation: { type: string, enum: [stage1_screen, stage2_summary, ai_qa, radar_digest, other] }
+        label: { type: string }
+        calls: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number }
+        cost_cny: { type: number }
+        share_pct: { type: number }
+
+    AdminAiDailyBillingItem:
+      type: object
+      required:
+        - day
+        - call_count
+        - prompt_tokens
+        - completion_tokens
+        - total_tokens
+        - total_cost_usd
+        - total_cost_cny
+        - budget_limit_usd
+        - token_limit
+        - circuit_open
+        - effective_blocked
+        - blocked_count
+        - breakdown
+      properties:
+        day: { type: string }
+        call_count: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        total_cost_usd: { type: number }
+        total_cost_cny: { type: number }
+        budget_limit_usd: { type: number }
+        token_limit: { type: integer }
+        circuit_open: { type: boolean }
+        effective_blocked: { type: boolean }
+        blocked_count: { type: integer }
+        breakdown:
+          type: array
+          items: { $ref: "#/components/schemas/AdminAiOperationBreakdownItem" }
+
+    AdminAiBillingPeriodSummary:
+      type: object
+      required: [call_count, prompt_tokens, completion_tokens, total_tokens, total_cost_usd, total_cost_cny, blocked_count, breakdown]
+      properties:
+        call_count: { type: integer }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        total_cost_usd: { type: number }
+        total_cost_cny: { type: number }
+        blocked_count: { type: integer }
+        breakdown:
+          type: array
+          items: { $ref: "#/components/schemas/AdminAiOperationBreakdownItem" }
+
+    AdminAiBillingPayload:
+      type: object
+      required: [config, today, period_days, period_summary, daily]
+      properties:
+        config: { $ref: "#/components/schemas/AdminAiBudgetConfigPayload" }
+        today: { $ref: "#/components/schemas/AdminAiDailyBillingItem" }
+        period_days: { type: integer }
+        period_summary: { $ref: "#/components/schemas/AdminAiBillingPeriodSummary" }
+        daily:
+          type: array
+          items: { $ref: "#/components/schemas/AdminAiDailyBillingItem" }
+
+    AdminAiBudgetConfigApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminAiBudgetConfigPayload" }
+
+    AdminAiBillingApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminAiBillingPayload" }

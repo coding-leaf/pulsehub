@@ -1,0 +1,2 @@
+{"file": ".trellis/tasks/12-10-rss-short-body-hydration/research/rss-hydration-audit.md", "reason": "Verify SSRF, proxy DNS handling, dedup-before-hydration, and per-source cap"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify offline test coverage and graceful degradation"}

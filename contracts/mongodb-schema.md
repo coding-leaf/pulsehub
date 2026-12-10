@@ -1,6 +1,6 @@
-# MongoDB 7.0 Schema Contract (`v0.6`)
+# MongoDB 7.0 Schema Contract (`v0.7`)
 
-> **版本**：`v0.6`（Slice 1–6 全量数据、求是网直连源、雷达追踪台、库内 AI 追问与管理员动态 AI Token 计费/上限/急停契约冻结）  
+> **版本**：`v0.7`（Slice 1–7 全量数据、求是网直连源、雷达追踪台、库内 AI 追问、管理员动态 AI Token 计费/上限/急停、账号安全加固/邮箱 OTP/会话吊销契约冻结）  
 > **数据库**：`pulsehub`（MongoDB 7.0）  
 > **字段命名**：全部 BSON 字段名强制使用 **`snake_case`**，Java 端须通过 `@Field("...")` 显式映射。
 
@@ -41,7 +41,7 @@
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
-| **`users`** | 个人账号、邮箱+密码登录、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `display_name`, `password_hash`, `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
+| **`users`** | 个人账号、邮箱+密码登录、邮箱验证与会话版本吊销、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `email_verified` (`boolean`, 老文档缺省默认 `true`), `display_name`, `password_hash`, `password_updated_at` (可空 ISO-8601 / UTC `Date`), `token_version` (`int64`, 老文档缺省/<=0 默认 `1`), `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
 | **`radar_rules`** | 个人主题雷达规则与追踪台状态（一键追踪源事件、未读水位线与最新阶段综述快照） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `qdrant_point_id`, `min_match_score`, `enabled`, `origin_cluster_id`, `last_viewed_at`, `last_matched_at`, `latest_digest` (`{ digest_id, summary, key_changes, citations, covered_event_count, source_event_ids, generated_at }`), `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }`<br>`idx_user_origin`: `{ user_id: 1, origin_cluster_id: 1 }` |
 | **`notification_channels`** | 用户通知渠道配置（站内 / 飞书 / 钉钉 / 企微 Webhook / 可选邮件 / 个人 RSS） | `channel_config_id`, `user_id`, `workspace_id`, `channel_type` (`in_app`\|`feishu`\|`dingtalk`\|`wecom`\|`email`\|`rss`), `label`, `target_masked`, `target_encrypted`, `enabled`, `verified`, `created_at`, `updated_at`, `schema_version` | `uk_channel_config_id`: `{ channel_config_id: 1 }` (unique)<br>`idx_user_type`: `{ user_id: 1, channel_type: 1 }` |
 | **`delivery_logs`** | 站内雷达命中消息、追踪台进展流与多渠道投递幂等审计日志（防重复告警与已读状态管理） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `radar_name`, `event_id`, `event_title`, `event_summary_lead`, `channel_key`, `channel_type`, `match_score`, `matched_terms`, `status` (`queued`\|`sent`\|`failed`\|`skipped`), `read_at`, `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_user_inapp_read`: `{ user_id: 1, channel_type: 1, read_at: 1, created_at: -1 }`<br>`idx_user_radar_inapp`: `{ user_id: 1, radar_id: 1, channel_type: 1, created_at: -1 }` |
@@ -51,9 +51,25 @@
 | **`radar_digests`** | 雷达 AI 阶段脉络综述历史（Slice 5，90 天自动 TTL 清理，最新一条镜像至 `radar_rules.latest_digest`） | `digest_id`, `radar_id`, `user_id`, `summary`, `key_changes` (`[{ fact, event_id, cite_id }]`), `citations` (`[{ cite_id, article_id, url, source_name, title, verbatim_quote }]`), `covered_event_count`, `source_event_ids`, `model`, `created_at`, `schema_version` | `uk_digest_id`: `{ digest_id: 1 }` (unique)<br>`idx_radar_created`: `{ radar_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 7776000`, 90 天) |
 | **`qa_logs`** | 库内有据 AI 追问审计日志（Slice 5，严格只基于 `safety_status=passed` 语料，30 天 TTL 清理） | `qa_id`, `user_id`, `scope_type` (`global`\|`channel`\|`event`\|`radar`), `scope_id`, `question`, `answer`, `key_points` (`[{ text, cite_id }]`), `citations`, `insufficient_evidence`, `safety_status` (`passed`\|`refused`), `model`, `latency_ms`, `created_at`, `schema_version` | `uk_qa_id`: `{ qa_id: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 2592000`, 30 天) |
 
+> **Slice 7 `users` 字段演进与向后兼容规则**：
+> - `email_verified` (`boolean`)：新注册经 6 位邮箱 OTP 校验通过后写入 `true`；引导管理员（Bootstrap Admin）默认为 `true`；历史遗留文档缺失或为 `null` 时按 `true` 处理，不破坏存量账号登录。
+> - `token_version` (`int64`)：新建账号默认 `1`；历史遗留文档缺失、`null` 或 `<= 0` 时按 `1` 处理；改密（`/password/change`）、重置密码（`/password/reset`）与全设备登出（`/logout` 且 `all_devices=true`）时原子递增 `+1`，旧 JWT（含缺失 `tv` 声明的历史 Token，按 `1` 解析）立即失效。
+> - `password_updated_at`（可空 ISO-8601 UTC 字符串 / BSON UTC `Date`）：记录最近一次改密或重置密码时间；存量文档可为 `null`。
+
 ---
 
-## 3. Qdrant 向量集合补充（写入统一归口 `worker-py`）
+## 3. Redis Auth 安全键前缀规范（Slice 7，`StringRedisTemplate` + 本地 TTL 降级）
+
+| Key 模式 | Value 格式 | TTL | 用途 |
+| :--- | :--- | :--- | :--- |
+| **`pulse:auth:otp:{purpose}:{email}`** | JSON `{ "code_hash": "...", "attempts": 0 }` | `600s`（可配置 `PULSEHUB_AUTH_OTP_TTL_SECONDS`） | 保存加盐 SHA-256 6 位验证码哈希与失败尝试计数（连续 5 次失败或单次消费后立即失效） |
+| **`pulse:auth:otp_cd:{purpose}:{email}`** | `"1"` | `60s`（可配置 `PULSEHUB_AUTH_OTP_COOLDOWN_SECONDS`） | 按 `(purpose, email)` 维度强制发送冷却窗口（冷却期内返回 `42901`） |
+| **`pulse:auth:revoked_jti:{jti}`** | `"1"` | 剩余 JWT TTL（最小 `60s`） | 单设备登出（`all_devices=false`）JWT `jti` 吊销黑名单 |
+| **`pulse:auth:tv:{user_id}`** | `"{token_version}"` | `300s` | `token_version` 高频校验缓存（缓存未命中或 Redis 异常时回源 MongoDB `users` 校验） |
+
+---
+
+## 4. Qdrant 向量集合补充（写入统一归口 `worker-py`）
 
 - **`articles_vec`**：1024 维 Cosine 向量（`BAAI/bge-m3`），确定性 Point ID 为 `int(md5(fingerprint)[:15], 16)`；Payload 包含 `article_id`、`source_id`、`cluster_id`、`channel_key`、`published_at_ts`、`safety_status`；启动时为 `safety_status`、`channel_key`、`published_at_ts` 建立 Payload Index 以支持过滤下推。
 - **`radars_vec`**（Slice 2 经 `pulse:radar_sync` 正式启用）：1024 维 Cosine 向量（`BAAI/bge-m3`），确定性 Point ID 为 `int(md5("radar:" + radar_id)[:15], 16)`；Payload 包含 `radar_id`、`user_id`、`channel_keys`、`enabled`、`min_match_score`；启动时为 `enabled`、`user_id` 建立 Payload Index。

@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.2.0
+  version: 1.3.0
   description: |
-    PulseHub REST API 完整契约（v1.2 — Slice 1–6 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问）。
+    PulseHub REST API 完整契约（v1.3 — Slice 1–7 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
     公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
@@ -21,7 +21,7 @@ tags:
   - name: Trends
     description: 零 LLM 热度趋势、突发热词 Burst 与单事件热度演变（Slice 3 已冻结）
   - name: Auth
-    description: 邮箱登录、会话与公测配额上下文（Slice 2）
+    description: 邮箱 OTP 注册、登录、找回/修改密码、会话吊销、个人资料与公测配额上下文（Slice 2 & Slice 7）
   - name: Radars
     description: 个人主题雷达 CRUD、一键追踪事件、专属追踪台与 AI 阶段综述（Slice 2 & Slice 5）
   - name: QA
@@ -234,10 +234,46 @@ paths:
         "404":
           description: 事件不存在或未放行
 
+  /api/v1/auth/config:
+    get:
+      tags: [Auth]
+      summary: 获取公开认证配置（Turnstile 开关、站点公钥、OTP 冷却与本地预览开关）
+      operationId: getAuthConfig
+      responses:
+        "200":
+          description: 公开认证配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthConfigApiResponse"
+
+  /api/v1/auth/email-code/send:
+    post:
+      tags: [Auth]
+      summary: 发送 6 位邮箱一次性验证码（支持注册与找回密码，带冷却与滑窗防刷）
+      operationId: sendEmailCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendEmailCodeRequest"
+      responses:
+        "200":
+          description: 验证码已派发（仅 env=dev 且未配置 SMTP 时返回 dev_preview_code）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendEmailCodeApiResponse"
+        "400":
+          description: 邮箱/用途非法、Turnstile 校验失败、注册邮箱已存在或找回账号不存在（code=40001）
+        "429":
+          description: 发送冷却期内或触发 IP/邮箱频控（code=42901）
+
   /api/v1/auth/register:
     post:
       tags: [Auth]
-      summary: 邮箱+密码注册（自动生成高熵 rss_token 与默认站内信渠道）
+      summary: 邮箱+6位验证码+密码注册（校验 OTP 后创建已验证账号，自动生成高熵 rss_token 与默认站内信渠道）
       operationId: register
       requestBody:
         required: true
@@ -252,11 +288,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthTokenApiResponse"
+        "400":
+          description: 验证码无效/过期、邮箱已注册或 Turnstile 校验失败（code=40001）
+        "429":
+          description: 触发注册频控（code=42901）
 
   /api/v1/auth/login:
     post:
       tags: [Auth]
-      summary: 邮箱+密码登录
+      summary: 邮箱+密码登录（支持可选 Turnstile 校验，签发含 jti/tv 的 JWT）
       operationId: login
       requestBody:
         required: true
@@ -271,6 +311,112 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuthTokenApiResponse"
+        "400":
+          description: 参数错误或 Turnstile 校验失败（code=40001）
+        "401":
+          description: 邮箱或密码错误（code=40101）
+        "429":
+          description: 触发登录频控（code=42901）
+
+  /api/v1/auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: 通过邮箱验证码重置密码（递增 token_version 立即吊销该账号全部旧会话）
+      operationId: resetPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: 密码重置成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetPasswordApiResponse"
+        "400":
+          description: 验证码无效/过期、密码不符合策略、Turnstile 失败或账号不存在（code=40001）
+        "429":
+          description: 触发重置频控（code=42901）
+
+  /api/v1/auth/password/change:
+    post:
+      tags: [Auth]
+      summary: 已登录用户修改密码（递增 token_version 并签发新 JWT，旧设备会话立即失效）
+      operationId: changePassword
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: 密码已修改并返回新会话 Token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenApiResponse"
+        "400":
+          description: 当前密码错误或新密码与旧密码相同/不符合策略（code=40001，绝不返回 40101）
+        "401":
+          description: 未登录或当前会话已吊销（code=40101）
+        "429":
+          description: 触发改密频控（code=42901）
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 退出登录（默认吊销当前 Token jti；all_devices=true 时递增 token_version 下线全部设备）
+      operationId: logout
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+      responses:
+        "200":
+          description: 登出成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutApiResponse"
+        "401":
+          description: 未登录或会话已失效（code=40101）
+
+  /api/v1/auth/profile:
+    patch:
+      tags: [Auth]
+      summary: 更新当前登录用户个人资料（显示昵称）
+      operationId: updateProfile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProfileRequest"
+      responses:
+        "200":
+          description: 更新后的用户资料
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserProfileApiResponse"
+        "400":
+          description: 昵称参数非法（code=40001）
+        "401":
+          description: 未登录或会话已失效（code=40101）
+        "429":
+          description: 触发资料更新频控（code=42901）
 
   /api/v1/auth/me:
     get:
@@ -1205,13 +1351,44 @@ components:
               type: object
               nullable: true
 
+    AuthConfigPayload:
+      type: object
+      required: [turnstile_enabled, dev_code_preview_enabled, otp_cooldown_seconds, otp_ttl_seconds]
+      properties:
+        turnstile_enabled: { type: boolean }
+        turnstile_site_key: { type: string, nullable: true }
+        dev_code_preview_enabled: { type: boolean }
+        otp_cooldown_seconds: { type: integer, example: 60 }
+        otp_ttl_seconds: { type: integer, example: 600 }
+
+    SendEmailCodeRequest:
+      type: object
+      required: [email, purpose]
+      properties:
+        email: { type: string, format: email }
+        purpose: { type: string, enum: [register, reset_password] }
+        turnstile_token: { type: string, nullable: true }
+
+    SendEmailCodePayload:
+      type: object
+      required: [sent, purpose, cooldown_seconds, expires_in_seconds, delivery_mode]
+      properties:
+        sent: { type: boolean, example: true }
+        purpose: { type: string, enum: [register, reset_password] }
+        cooldown_seconds: { type: integer, example: 60 }
+        expires_in_seconds: { type: integer, example: 600 }
+        delivery_mode: { type: string, example: dev_log, description: "邮件投递通道模式（如 smtp / dev_log）" }
+        dev_preview_code: { type: string, nullable: true, description: "仅当 env=dev 且 SMTP_HOST 为空且 dev-code-preview=true 时返回 6 位预览码，否则恒为 null" }
+
     RegisterRequest:
       type: object
-      required: [email, password]
+      required: [email, password, email_code]
       properties:
         email: { type: string, format: email }
         password: { type: string, minLength: 8, maxLength: 72 }
         display_name: { type: string, maxLength: 40, nullable: true }
+        email_code: { type: string, pattern: "^[0-9]{6}$", minLength: 6, maxLength: 6 }
+        turnstile_token: { type: string, nullable: true }
 
     LoginRequest:
       type: object
@@ -1219,13 +1396,55 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string, minLength: 1, maxLength: 72 }
+        turnstile_token: { type: string, nullable: true }
+
+    ResetPasswordRequest:
+      type: object
+      required: [email, email_code, new_password]
+      properties:
+        email: { type: string, format: email }
+        email_code: { type: string, pattern: "^[0-9]{6}$", minLength: 6, maxLength: 6 }
+        new_password: { type: string, minLength: 8, maxLength: 72 }
+        turnstile_token: { type: string, nullable: true }
+
+    ResetPasswordPayload:
+      type: object
+      required: [reset]
+      properties:
+        reset: { type: boolean, example: true }
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, minLength: 1, maxLength: 72 }
+        new_password: { type: string, minLength: 8, maxLength: 72 }
+
+    LogoutRequest:
+      type: object
+      properties:
+        all_devices: { type: boolean, default: false }
+
+    LogoutPayload:
+      type: object
+      required: [logged_out, all_devices]
+      properties:
+        logged_out: { type: boolean, example: true }
+        all_devices: { type: boolean, example: false }
+
+    UpdateProfileRequest:
+      type: object
+      required: [display_name]
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 40 }
 
     UserProfile:
       type: object
-      required: [user_id, email, display_name, role, plan_tier, preferred_channels, created_at]
+      required: [user_id, email, email_verified, display_name, role, plan_tier, preferred_channels, created_at]
       properties:
         user_id: { type: string }
         email: { type: string }
+        email_verified: { type: boolean }
         display_name: { type: string }
         role: { type: string, enum: [user, admin] }
         plan_tier: { type: string, enum: [beta_free, pro] }
@@ -1238,7 +1457,7 @@ components:
       type: object
       required: [metric, used, limit, day]
       properties:
-        metric: { type: string, enum: [radar_matches, webhook_pushes, exports, api_requests] }
+        metric: { type: string, enum: [radar_matches, webhook_pushes, exports, api_requests, ai_qa, radar_digests] }
         used: { type: integer }
         limit: { type: integer }
         day: { type: string, example: "2026-11-25" }
@@ -1692,6 +1911,41 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/EventTrendPayload" }
+
+    AuthConfigApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AuthConfigPayload" }
+
+    SendEmailCodeApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/SendEmailCodePayload" }
+
+    ResetPasswordApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ResetPasswordPayload" }
+
+    LogoutApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LogoutPayload" }
+
+    UserProfileApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/UserProfile" }
 
     AuthTokenApiResponse:
       allOf:

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 9
+- **Total Sessions**: 10
 - **Last Active**: 2026-12-10
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~224 | Active |
+| `journal-1.md` | ~248 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 10 | 2026-12-10 | Slice 8: Global AI Copy, Citation UX & Anti-Robot-Speak Overhaul | `a8fec37`, `edaafdb`, `7481e7b` | `main` |
 | 9 | 2026-12-10 | Slice 7: Auth Hardening, Email Verification & Account Center | `9b15bc9`, `d43cdf1`, `c7c17c5` | `main` |
 | 8 | 2026-12-10 | Slice 6: Admin AI Token Billing, Dynamic Caps & Emergency Stop | `62e7812`, `9e602bf`, `9a59049`, `13bb025` | `main` |
 | 7 | 2026-11-26 | Slice 5: Radar Workspace, Qstheory Source & In-Corpus AI Q&A | `5bd08c6`, `5f624c3`, `c534d4a` | `main` |

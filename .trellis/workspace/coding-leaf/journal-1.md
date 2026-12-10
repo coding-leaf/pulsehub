@@ -222,3 +222,27 @@ Upgraded authentication and account management across OpenAPI 1.3.0, MongoDB v0.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 10: Slice 8: Global AI Copy, Citation UX & Anti-Robot-Speak Overhaul
+<!-- trellis-session: v=2 fp=3d569bba4ea95600 -->
+
+**Date**: 2026-12-10
+**Task**: Slice 8: Global AI Copy, Citation UX & Anti-Robot-Speak Overhaul
+**Branch**: `main`
+
+### Summary
+
+Conducted a 3-track global audit of AI prompts/DB outputs, web citation rendering, and full-stack product copy, then delivered P0+P1 remediation: OpenAPI 1.3.1 optional CitationItem.event_id; Chinese sentence splitting (<=220 chars), corpus published_at injection, explicit max_tokens decoupling, and anti-robot prompts in worker-py; localized channel tests, emails, RSS, and clickable Markdown exports in api-java; safe zero-v-html CitedText & top SourceChipStrip across all 12 web AI surfaces plus unified Chinese terminology and error localization. Passed Swarm audit, 7 offline gates (104 Java + 64 Python tests), and live QA/export E2E verification.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a8fec37` | feat(contracts): upgrade OpenAPI to v1.3.1 with optional CitationItem.event_id |
+| `edaafdb` | feat(slice8): overhaul AI prompts, Chinese citations, Perplexity source UX, and full-stack copy |
+| `7481e7b` | docs(spec): capture Slice 8 citation splitting, max_tokens decoupling, and CitedText UX rules |
+
+### Status
+
+[OK] **Completed**

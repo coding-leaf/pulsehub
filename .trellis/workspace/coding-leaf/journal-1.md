@@ -246,3 +246,26 @@ Conducted a 3-track global audit of AI prompts/DB outputs, web citation renderin
 ### Status
 
 [OK] **Completed**
+
+
+## Session 11: Slice 9: Radar Keyword Precision, Semantic-Gated Matching & Source Card Dedup
+<!-- trellis-session: v=2 fp=1734995a718a4ac4 -->
+
+**Date**: 2026-12-10
+**Task**: Slice 9: Radar Keyword Precision, Semantic-Gated Matching & Source Card Dedup
+**Branch**: `main`
+
+### Summary
+
+Fixed false-positive radar matching caused by noisy numeric/generic keywords (#10/#美国): upgraded RadarWorkspaceService.deriveKeywords with 4-tier priority, noise/stopword filtering, and 60-char name limit; upgraded radar_matcher.py with aligned noise filtering, ASCII word boundaries, and semantic-gated hybrid scoring (preserving embedder-fallback 2-keyword matching); deduplicated SourceChipStrip cards by article/URL with compact range badges (1–3); cleaned 23 false-positive delivery_logs and synced Qdrant vectors for all 9 local radars. Passed Swarm audit and all 7 offline gates (108 Java + 67 Python tests).
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `04f3231` | feat(slice9): fix radar keyword precision, semantic-gated matching, and source card dedup |
+| `2cc65d5` | docs(spec): capture Slice 9 semantic-gated radar matching and article-grouped source chip rules |
+
+### Status
+
+[OK] **Completed**

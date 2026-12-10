@@ -31,6 +31,7 @@
 - **Interactive Citation Traceability**: Clicking any `[cite_id]` chip in `EventDetailView` smoothly scrolls to the matching source card in `CitationSourceList` and applies a clear visual highlight (`activeCiteId`).
 - **Graceful Empty / 404 / Error States**: Every public view must handle loading skeletons, empty states, retryable network errors, and `404` responses (for missing or unpassed events) cleanly without exposing internal stack traces.
 - **Precision-Safe Numeric Inputs & Non-Empty Refresh Error Feedback**: In `/admin` configuration forms, use `step="1"` for arbitrary integer caps and `step="any"` for decimal rates/prices (paired with explicit JS bounds validation) rather than coarse steps (`step="1000"` / `step="0.01"`) that trigger browser native validation rejections on valid contract values; when refreshing or switching date ranges (e.g., `7d`/`30d`) with existing data already rendered, always surface request errors via inline feedback/toast instead of gating errors behind `!data`.
+- **Context-Specific Auth Error Mapping**: In auth/account forms (`LoginView.vue`, `AccountView.vue`), intercept `503 / 50301` (`DEPENDENCY_UNAVAILABLE`) before falling back to `formatApiErrorMessage` (whose generic 503 copy describes AI budget saturation), and match narrower validation phrases (e.g. same-password `same|identical|differ`) ahead of broader keywords (`current`) so distinct backend `40001` messages are never mislabeled.
 
 ---
 

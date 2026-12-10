@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/12-10-radar-match-precision-source-dedup/research/radar-matching-audit.md", "reason": "Verify all root causes and embedder-fallback caveat in test_radar_matcher.py"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Audit fail-closed safety invariants and offline test coverage"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Audit SourceChipStrip dedup, zero v-html, and strict TypeScript compliance"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify Java and Python stopword/noise rules stay aligned"}

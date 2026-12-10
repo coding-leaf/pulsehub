@@ -1,0 +1,6 @@
+{"file": ".trellis/tasks/12-10-radar-match-precision-source-dedup/research/radar-matching-audit.md", "reason": "Complete evidence audit of Java deriveKeywords, Python radar_matcher scoring, SourceChipStrip duplication, and local MongoDB dirty state"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend fail-closed safety invariants, snake_case, and offline testing standards"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB and Qdrant schema/index guidelines"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Vue component design and accessibility rules"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend safe citation rendering (zero v-html) and copy standards"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer consistency across Java, Python, and Vue"}

@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.3.0
+  version: 1.3.1
   description: |
-    PulseHub REST API 完整契约（v1.3 — Slice 1–7 冻结：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心）。
+    PulseHub REST API 完整契约（v1.3.1 — Slice 1–7 冻结，Slice 8 向后兼容增补 CitationItem 可选 event_id 以支持站内事件脉络直链：公共广场、账号/雷达追踪台与阶段综述、28 源含求是网、趋势/预算、Admin 运维与 AI Token 计费/动态上限/一键急停、库内有据 AI 追问、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
     公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
@@ -1251,6 +1251,10 @@ components:
         source_name: { type: string }
         title: { type: string }
         verbatim_quote: { type: string }
+        event_id:
+          type: string
+          nullable: true
+          description: Optional in-app event_id (evt_*) enabling direct navigation to /events/{event_id} from Q&A or Radar Digest citations.
 
     EventDetail:
       type: object

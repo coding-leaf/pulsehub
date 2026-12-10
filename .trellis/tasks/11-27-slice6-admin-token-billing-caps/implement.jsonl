@@ -1,0 +1,13 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "MongoDB snake_case schema, atomic updates, and Fail-Closed guidelines"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Java and Python module placement"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Unified ApiResponse error codes (40001, 40301, 50302)"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Spring annotation bans, org.bson.Document projection safety, clean module design"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Light-first palette, restrained dashboard styling, Chinese copy standards"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Vue 3 composition and ECharts tree-shaking patterns"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Strict TypeScript API DTO alignment"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend accessibility, overflow safety, and build gates"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer field parity across contracts, Python, Java, and Vue"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/research/ai-billing-audit.md", "reason": "Exact codebase findings and 6 edge cases for Slice 6"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/prd.md", "reason": "Slice 6 requirements and acceptance criteria"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/design.md", "reason": "Slice 6 schema, REST API, Python/Java/Vue design"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/implement.md", "reason": "Slice 6 execution plan"}

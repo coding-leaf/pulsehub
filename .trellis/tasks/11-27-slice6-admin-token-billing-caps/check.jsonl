@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Verify snake_case BSON, atomic updates, and legacy document backward compatibility"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify Spring annotation bans, Document usage, and Fail-Closed emergency stop"}
+{"file": ".trellis/spec/frontend/design-system.md", "reason": "Verify light-first palette, min-w-0 safety, and natural Chinese copy"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify exact field parity across MongoDB, Python, Java, and Vue"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/prd.md", "reason": "Verify all Slice 6 acceptance criteria"}
+{"file": ".trellis/tasks/11-27-slice6-admin-token-billing-caps/design.md", "reason": "Verify emergency_stop precedence, dynamic cap re-evaluation, and breakdown tracking"}

@@ -173,3 +173,28 @@ Upgraded contracts to v1.1; implemented one-click event tracking, /radars/:id wo
 ### Status
 
 [OK] **Completed**
+
+
+## Session 8: Slice 6: Admin AI Token Billing, Dynamic Caps & Emergency Stop
+<!-- trellis-session: v=2 fp=dfa747de43646d9b -->
+
+**Date**: 2026-12-10
+**Task**: Slice 6: Admin AI Token Billing, Dynamic Caps & Emergency Stop
+**Branch**: `main`
+
+### Summary
+
+Completed Slice 6 dynamic AI budget caps, model pricing, manual emergency stop, per-operation breakdown, and 7d/30d billing ledger across contracts v1.2, worker-py, api-java, and web /admin. Passed independent Stage C code review, all 7 offline quality gates, and live local HTTP end-to-end verification (40301, 7d zero-fill, config update, 50302 emergency stop non-bypassable by reset-circuit, and post-resume ai_qa billing increment).
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `62e7812` | feat(contracts): upgrade to v1.2 for Slice 6 AI token billing, dynamic caps, and emergency stop |
+| `9e602bf` | feat(slice6): implement dynamic AI budget caps, emergency stop, and 7d/30d billing ledger |
+| `9a59049` | docs(spec): capture Slice 6 AI budget precedence, Redis NOGROUP resilience, and admin form rules |
+| `13bb025` | chore(trellis): update workflow and agent skill rules for Swarm authorization |
+
+### Status
+
+[OK] **Completed**

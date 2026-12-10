@@ -294,3 +294,26 @@ Closed the final 4 product and operational loops: verified and launched worker-p
 ### Status
 
 [OK] **Completed**
+
+
+## Session 13: Slice 11: RSS Short-Body Full-Article Hydration & Backfill
+<!-- trellis-session: v=2 fp=9093e3bcb72e226e -->
+
+**Date**: 2026-12-10
+**Task**: Slice 11: RSS Short-Body Full-Article Hydration & Backfill
+**Branch**: `main`
+
+### Summary
+
+Added SSRF-safe full-article HTML hydration (fetch_article_html_safe + needs_full_article_hydration) for short/teaser RSS entries (<100 chars or 点击查看原文), enforced dedup-before-hydration and MAX_HYDRATIONS_PER_SOURCE=10 in runner.py, added hydrate-short-articles CLI backfill command, and backfilled 36/36 infoq_cn articles (verified evt_5bdd3a5394b8 hydrated from 7 to 2,960 chars with live Q&A returning 10 citations). Passed all offline gates (75 Python tests + Java + Web).
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `914c6a3` | feat(slice11): add SSRF-safe RSS short-body full-article hydration and backfill CLI |
+| `86c1329` | docs(spec): capture Slice 11 dedup-before-hydration and SSRF proxy rules |
+
+### Status
+
+[OK] **Completed**

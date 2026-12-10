@@ -1,5 +1,6 @@
 package com.pulsehub.api.api;
 
+import com.pulsehub.api.api.dto.NotificationItemResponse;
 import com.pulsehub.api.api.dto.NotificationPageResponse;
 import com.pulsehub.api.api.dto.NotificationQuery;
 import com.pulsehub.api.common.ApiResponse;
@@ -33,13 +34,25 @@ public class NotificationController {
     public ApiResponse<NotificationPageResponse> listNotifications(
             @RequestParam(name = "unread_only", defaultValue = "false") boolean unreadOnly,
             @RequestParam(name = "radar_id", required = false) String radarId,
+            @RequestParam(name = "channel_scope", defaultValue = "in_app") String channelScope,
+            @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize,
             HttpServletRequest httpRequest
     ) {
         AuthenticatedUser user = AuthContext.requireUser(httpRequest);
-        NotificationQuery query = new NotificationQuery(user.userId(), unreadOnly, radarId, page, pageSize);
+        NotificationQuery query = new NotificationQuery(
+                user.userId(), unreadOnly, radarId, channelScope, status, page, pageSize);
         return ApiResponse.ok(inboxService.listNotifications(query));
+    }
+
+    @PostMapping("/{deliveryId}/retry")
+    public ApiResponse<NotificationItemResponse> retryDelivery(
+            @PathVariable("deliveryId") String deliveryId,
+            HttpServletRequest httpRequest
+    ) {
+        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+        return ApiResponse.ok(inboxService.retryFailedDelivery(user.userId(), deliveryId));
     }
 
     @PostMapping("/{deliveryId}/read")

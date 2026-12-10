@@ -14,6 +14,7 @@ import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.QaLogDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.messaging.AiRpcClient;
@@ -22,6 +23,7 @@ import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.repository.QaLogRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageRequest;
 
 class QaServiceTest {
 
@@ -43,7 +46,10 @@ class QaServiceTest {
         QuotaService quotaService = mock(QuotaService.class);
         AiRpcClient aiRpcClient = mock(AiRpcClient.class);
 
-        QaService service = new QaService(eventRepo, radarRepo, workspaceService, limiter, quotaService, aiRpcClient);
+        QaService service = new QaService(
+                eventRepo, radarRepo, mock(QaLogRepository.class),
+                workspaceService, limiter, quotaService, aiRpcClient
+        );
 
         // Short trimmed question
         assertThatThrownBy(() -> service.ask(user, new QaAskRequest(" a ", "global", null)))
@@ -86,7 +92,10 @@ class QaServiceTest {
         QuotaService quotaService = mock(QuotaService.class);
         AiRpcClient aiRpcClient = mock(AiRpcClient.class);
 
-        QaService service = new QaService(eventRepo, radarRepo, workspaceService, limiter, quotaService, aiRpcClient);
+        QaService service = new QaService(
+                eventRepo, radarRepo, mock(QaLogRepository.class),
+                workspaceService, limiter, quotaService, aiRpcClient
+        );
 
         RadarRuleDocument owned = new RadarRuleDocument(
                 "id1", "rad_1", "usr_1", "usr_1", "核电雷达", List.of("核电"), List.of(),
@@ -133,5 +142,45 @@ class QaServiceTest {
         assertThat(eventScoped.citations()).hasSize(2);
         assertThat(eventScoped.citations().get(0).eventId()).isEqualTo("evt_ok");
         assertThat(eventScoped.citations().get(1).eventId()).isEqualTo("evt_explicit");
+    }
+
+    @Test
+    void listHistoryFiltersByScopeClampsLimitAndBackfillsEventId() {
+        QaLogRepository qaLogRepo = mock(QaLogRepository.class);
+        QaService service = new QaService(
+                mock(EventRepository.class),
+                mock(RadarRuleRepository.class),
+                qaLogRepo,
+                mock(RadarWorkspaceService.class),
+                mock(SlidingWindowRateLimiter.class),
+                mock(QuotaService.class),
+                mock(AiRpcClient.class)
+        );
+
+        assertThatThrownBy(() -> service.listHistory(user, "bad_scope", null, 10))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        QaLogDocument eventLog = new QaLogDocument(
+                "id_1", "qa_hist_1", "usr_1", "event", "evt_100",
+                "事件影响如何？", "影响有限 [A1-S1]。",
+                List.of(new QaLogDocument.QaKeyPoint("影响有限", "A1-S1")),
+                List.of(new EventDocument.Citation("A1-S1", "art_1", "https://example.com/1", "新华社", "报道1", "摘录1", null)),
+                false, "passed", "gpt-4o-mini", 120L, Instant.now(), "0.5"
+        );
+        when(qaLogRepo.findByUserIdAndScopeTypeAndScopeIdOrderByCreatedAtDesc(
+                "usr_1", "event", "evt_100", PageRequest.of(0, 20)
+        )).thenReturn(List.of(eventLog));
+
+        List<QaAskResponse> eventHistory = service.listHistory(user, "event", "evt_100", 50);
+        assertThat(eventHistory).hasSize(1);
+        assertThat(eventHistory.get(0).qaId()).isEqualTo("qa_hist_1");
+        assertThat(eventHistory.get(0).citations().get(0).eventId()).isEqualTo("evt_100");
+
+        when(qaLogRepo.findByUserIdAndScopeTypeOrderByCreatedAtDesc(
+                "usr_1", "global", PageRequest.of(0, 10)
+        )).thenReturn(List.of());
+        assertThat(service.listHistory(user, null, "ignored", 0)).isEmpty();
     }
 }

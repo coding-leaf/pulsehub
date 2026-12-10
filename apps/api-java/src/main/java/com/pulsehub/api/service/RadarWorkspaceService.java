@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.RadarActivityPointDto;
+import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
 import com.pulsehub.api.api.dto.RadarDigestKeyChangeDto;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.api.dto.RadarFeedItemDto;
@@ -11,26 +12,36 @@ import com.pulsehub.api.api.dto.RadarOriginEventDto;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarTrackFromEventResponse;
 import com.pulsehub.api.api.dto.RadarWorkspaceResponse;
+import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
 import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
+import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.messaging.AiRpcClient;
 import com.pulsehub.api.messaging.RadarSyncPayload;
 import com.pulsehub.api.messaging.RadarSyncPublisher;
 import com.pulsehub.api.messaging.StreamEnvelope;
+import com.pulsehub.api.notification.MailSender;
+import com.pulsehub.api.notification.WebhookClient;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
+import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.SecretBox;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
@@ -160,32 +171,50 @@ public class RadarWorkspaceService {
     private final RadarRuleRepository radarRuleRepository;
     private final DeliveryLogRepository deliveryLogRepository;
     private final EventRepository eventRepository;
+    private final NotificationChannelRepository channelRepository;
+    private final UserRepository userRepository;
     private final MongoTemplate mongoTemplate;
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
     private final RadarSyncPublisher radarSyncPublisher;
     private final AiRpcClient aiRpcClient;
+    private final SecretBox secretBox;
+    private final MailSender mailSender;
+    private final WebhookClient webhookClient;
+    private final PulseHubProperties properties;
     private final ObjectMapper objectMapper;
 
     public RadarWorkspaceService(
             RadarRuleRepository radarRuleRepository,
             DeliveryLogRepository deliveryLogRepository,
             EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
             MongoTemplate mongoTemplate,
             QuotaService quotaService,
             SlidingWindowRateLimiter rateLimiter,
             RadarSyncPublisher radarSyncPublisher,
             AiRpcClient aiRpcClient,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            PulseHubProperties properties,
             ObjectMapper objectMapper
     ) {
         this.radarRuleRepository = radarRuleRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
+        this.channelRepository = channelRepository;
+        this.userRepository = userRepository;
         this.mongoTemplate = mongoTemplate;
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
         this.radarSyncPublisher = radarSyncPublisher;
         this.aiRpcClient = aiRpcClient;
+        this.secretBox = secretBox;
+        this.mailSender = mailSender;
+        this.webhookClient = webhookClient;
+        this.properties = properties;
         this.objectMapper = objectMapper;
     }
 
@@ -403,6 +432,213 @@ public class RadarWorkspaceService {
                 force,
                 null
         ));
+    }
+
+    public RadarDigestDeliverResponse deliverDigestForUser(AuthenticatedUser user, String radarId) {
+        RadarRuleDocument radar = requireOwnedRadar(user.userId(), radarId);
+        rateLimiter.checkAllowed(RateLimitPolicies.RADAR_DIGEST, user.userId());
+        return deliverDigestToChannels(radar, true);
+    }
+
+    public RadarDigestDeliverResponse deliverDigestToChannels(RadarRuleDocument radar, boolean forceGenerate) {
+        List<String> passedEventIds = resolvePassedRadarEventIds(radar.userId(), radar, MAX_DIGEST_EVENTS);
+        if (passedEventIds.isEmpty()) {
+            if (!forceGenerate) {
+                return new RadarDigestDeliverResponse(0, 0, null);
+            }
+            throw new PulseHubException(
+                    ErrorCode.NO_PASSED_EVENTS,
+                    "这个追踪主题暂时还没有匹配到新动态，待有新进展后再来推送主题简报"
+            );
+        }
+
+        UserDocument owner = userRepository.findByUserId(radar.userId()).orElse(null);
+        if (owner == null || !"active".equals(owner.status())) {
+            if (!forceGenerate) {
+                return new RadarDigestDeliverResponse(0, 0, null);
+            }
+            throw new PulseHubException(ErrorCode.FORBIDDEN, "account is inactive");
+        }
+        String planTier = owner.planTier() != null ? owner.planTier() : "free";
+
+        RadarRuleDocument.RadarDigestSnapshot latest = radar.latestDigest();
+        RadarDigestResponse digest;
+        if (!forceGenerate && latest != null && latest.sourceEventIds() != null
+                && new HashSet<>(latest.sourceEventIds()).containsAll(passedEventIds)) {
+            digest = toDigestResponse(latest, true);
+        } else {
+            quotaService.consume(radar.userId(), planTier, QuotaMetric.RADAR_DIGESTS);
+            digest = aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
+                    radar.userId(),
+                    radar.radarId(),
+                    radar.name(),
+                    radar.semanticQuery() != null ? radar.semanticQuery() : "",
+                    passedEventIds,
+                    forceGenerate,
+                    null
+            ));
+        }
+
+        List<NotificationChannelDocument> externalChannels = channelRepository
+                .findByUserIdAndEnabledTrueOrderByCreatedAtAsc(radar.userId())
+                .stream()
+                .filter(c -> !CHANNEL_IN_APP.equals(c.channelType()))
+                .toList();
+
+        if (externalChannels.isEmpty()) {
+            return new RadarDigestDeliverResponse(0, 0, digest);
+        }
+
+        String today = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
+        String messageText = formatDigestMessage(radar, digest);
+        String primaryEventId = (digest.sourceEventIds() != null && !digest.sourceEventIds().isEmpty())
+                ? digest.sourceEventIds().get(0)
+                : radar.originClusterId();
+        String cleanSummary = EditorialTextUtils.stripInlineCitations(digest.summary());
+
+        int deliveredCount = 0;
+        int skippedCount = 0;
+
+        for (NotificationChannelDocument channel : externalChannels) {
+            String idempotencyKey = forceGenerate
+                    ? "digest_manual:" + radar.radarId() + ":"
+                            + UUID.randomUUID().toString().replace("-", "").substring(0, 12)
+                            + ":" + channel.channelType() + ":" + channel.channelConfigId()
+                    : "digest:" + radar.radarId() + ":" + today
+                            + ":" + channel.channelType() + ":" + channel.channelConfigId();
+
+            if (!forceGenerate && deliveryLogRepository.existsByIdempotencyKey(idempotencyKey)) {
+                skippedCount++;
+                continue;
+            }
+
+            try {
+                quotaService.consume(radar.userId(), planTier, QuotaMetric.WEBHOOK_PUSHES);
+            } catch (PulseHubException ex) {
+                if (ex.getErrorCode() == ErrorCode.QUOTA_EXCEEDED) {
+                    saveDigestDeliveryLog(idempotencyKey, radar, primaryEventId, cleanSummary,
+                            channel, "skipped", 0, "webhook_pushes quota exceeded", null);
+                    skippedCount++;
+                    continue;
+                }
+                throw ex;
+            }
+
+            String rawTarget = secretBox.decrypt(channel.targetEncrypted());
+            if (rawTarget == null || rawTarget.isBlank()) {
+                saveDigestDeliveryLog(idempotencyKey, radar, primaryEventId, cleanSummary,
+                        channel, "failed", 1, "missing encrypted target", null);
+                skippedCount++;
+                continue;
+            }
+
+            boolean delivered;
+            String errorMessage = null;
+            if ("email".equals(channel.channelType())) {
+                MailSender.MailSendResult res = mailSender.send(new MailSender.MailMessage(
+                        rawTarget,
+                        "【PulseHub 每日追踪简报】" + radar.name(),
+                        messageText
+                ));
+                delivered = res.delivered();
+                if (!delivered) {
+                    errorMessage = res.detail();
+                }
+            } else {
+                WebhookClient.WebhookSendResult res = webhookClient.sendText(
+                        new WebhookClient.WebhookSendCommand(channel.channelType(), rawTarget, messageText)
+                );
+                delivered = res.delivered();
+                if (!delivered) {
+                    errorMessage = res.message();
+                }
+            }
+
+            saveDigestDeliveryLog(
+                    idempotencyKey,
+                    radar,
+                    primaryEventId,
+                    cleanSummary,
+                    channel,
+                    delivered ? "sent" : "failed",
+                    1,
+                    errorMessage,
+                    delivered ? Instant.now() : null
+            );
+            if (delivered) {
+                deliveredCount++;
+            } else {
+                skippedCount++;
+            }
+        }
+
+        return new RadarDigestDeliverResponse(deliveredCount, skippedCount, digest);
+    }
+
+    private void saveDigestDeliveryLog(
+            String idempotencyKey,
+            RadarRuleDocument radar,
+            String primaryEventId,
+            String cleanSummary,
+            NotificationChannelDocument channel,
+            String status,
+            int attemptCount,
+            String errorMessage,
+            Instant sentAt
+    ) {
+        try {
+            deliveryLogRepository.save(new DeliveryLogDocument(
+                    null,
+                    "dlv_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
+                    idempotencyKey,
+                    radar.userId(),
+                    radar.radarId(),
+                    radar.name(),
+                    primaryEventId,
+                    "【每日追踪简报】" + radar.name(),
+                    cleanSummary,
+                    "digest",
+                    channel.channelType(),
+                    channel.channelConfigId(),
+                    1.0,
+                    List.of(),
+                    status,
+                    null,
+                    attemptCount,
+                    errorMessage,
+                    sentAt,
+                    Instant.now(),
+                    "0.8"
+            ));
+        } catch (DuplicateKeyException ignored) {
+            // Concurrent duplicate already recorded
+        }
+    }
+
+    private String formatDigestMessage(RadarRuleDocument radar, RadarDigestResponse digest) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【PulseHub 脉络智汇 · 每日追踪简报】\n");
+        sb.append("追踪主题：").append(radar.name()).append("\n");
+        String cleanSummary = EditorialTextUtils.stripInlineCitations(digest.summary());
+        if (cleanSummary != null && !cleanSummary.isBlank()) {
+            sb.append("简报摘要：").append(cleanSummary).append("\n");
+        }
+        if (digest.keyChanges() != null && !digest.keyChanges().isEmpty()) {
+            sb.append("关键变化：\n");
+            int count = 0;
+            for (RadarDigestKeyChangeDto change : digest.keyChanges()) {
+                if (count >= 5) {
+                    break;
+                }
+                String cleanFact = EditorialTextUtils.stripInlineCitations(change.fact());
+                if (cleanFact != null && !cleanFact.isBlank()) {
+                    count++;
+                    sb.append(count).append(". ").append(cleanFact).append("\n");
+                }
+            }
+        }
+        sb.append("查看工作台：").append(properties.webBaseUrl()).append("/radars");
+        return sb.toString();
     }
 
     public List<String> resolvePassedRadarEventIds(String userId, RadarRuleDocument radar, int maxEvents) {

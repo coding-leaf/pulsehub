@@ -11,6 +11,7 @@ import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { fetchChannels } from '@/services/events';
 import {
   deleteRadar,
+  deliverRadarDigest,
   generateRadarDigest,
   getRadarWorkspace,
   markRadarViewed,
@@ -42,9 +43,13 @@ const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 
 const markingViewed = ref(false);
 const digestLoading = ref(false);
+const deliveringDigest = ref(false);
+const savingSchedule = ref(false);
 const digestError = ref<string | null>(null);
 const digestCitationsOpen = ref(true);
 const activeDigestCiteId = ref<string | null>(null);
+const digestScheduleEnabled = ref(false);
+const digestScheduleTime = ref('08:00');
 
 const drawerOpen = ref(false);
 const savingRule = ref(false);
@@ -120,6 +125,8 @@ function syncFormFromWorkspace(payload: RadarWorkspacePayload): void {
   form.channel_keys = [...r.channel_keys];
   form.min_match_score = r.min_match_score;
   form.enabled = r.enabled;
+  digestScheduleEnabled.value = Boolean(r.digest_schedule_enabled);
+  digestScheduleTime.value = r.digest_schedule_time || '08:00';
   keywordInput.value = '';
   entityInput.value = '';
   ruleError.value = null;
@@ -218,6 +225,73 @@ async function handleGenerateDigest(force = false): Promise<void> {
     }
   } finally {
     digestLoading.value = false;
+  }
+}
+
+async function handleDeliverDigest(): Promise<void> {
+  if (!workspace.value || deliveringDigest.value) return;
+  deliveringDigest.value = true;
+  digestError.value = null;
+
+  try {
+    const res = await deliverRadarDigest(workspace.value.radar.radar_id);
+    if (!workspace.value) return;
+    workspace.value = {
+      ...workspace.value,
+      latest_digest: res.digest,
+    };
+    digestCitationsOpen.value = res.digest.citations.length > 0;
+    if (res.delivered_channels > 0) {
+      showFeedback('success', `已将主题简报推送至 ${res.delivered_channels} 个通知渠道`);
+    } else if (res.skipped_channels > 0) {
+      showFeedback(
+        'error',
+        `本次简报未送达外部渠道（已跳过 ${res.skipped_channels} 个渠道，请检查渠道状态或配置）`,
+      );
+    } else {
+      showFeedback('error', '暂未配置启用的外部通知渠道，请先在消息中心绑定飞书、钉钉、企微或邮箱');
+    }
+    void authStore.refreshMe().catch(() => {});
+  } catch (err) {
+    digestError.value = formatApiErrorMessage(err, '推送主题简报失败，请稍后重试');
+  } finally {
+    deliveringDigest.value = false;
+  }
+}
+
+async function handleSaveDigestSchedule(): Promise<void> {
+  if (!workspace.value || savingSchedule.value) return;
+  const trimmedTime = digestScheduleTime.value.trim() || '08:00';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedTime)) {
+    showFeedback('error', '请输入有效的时间格式（HH:mm，例如 08:00）');
+    return;
+  }
+
+  savingSchedule.value = true;
+  try {
+    const updated = await updateRadar(workspace.value.radar.radar_id, {
+      digest_schedule_enabled: digestScheduleEnabled.value,
+      digest_schedule_time: trimmedTime,
+    });
+    if (!workspace.value) return;
+    workspace.value = {
+      ...workspace.value,
+      radar: updated,
+    };
+    digestScheduleEnabled.value = Boolean(updated.digest_schedule_enabled);
+    digestScheduleTime.value = updated.digest_schedule_time || trimmedTime;
+    showFeedback(
+      'success',
+      digestScheduleEnabled.value
+        ? `已开启每日 ${digestScheduleTime.value}（北京时间）定时简报推送`
+        : '已关闭每日定时简报推送',
+    );
+  } catch (err) {
+    digestScheduleEnabled.value = Boolean(workspace.value.radar.digest_schedule_enabled);
+    digestScheduleTime.value = workspace.value.radar.digest_schedule_time || '08:00';
+    showFeedback('error', formatApiErrorMessage(err, '保存定时推送设置失败，请稍后重试'));
+  } finally {
+    savingSchedule.value = false;
   }
 }
 
@@ -569,11 +643,12 @@ onUnmounted(() => {
             </p>
           </div>
 
-          <div v-if="workspace.latest_digest" class="flex flex-wrap items-center gap-2 text-[11px]">
-            <span class="ph-tabular text-[var(--ph-text-muted)]">
+          <div class="flex flex-wrap items-center gap-2 text-[11px]">
+            <span v-if="workspace.latest_digest" class="ph-tabular text-[var(--ph-text-muted)]">
               覆盖 {{ workspace.latest_digest.covered_event_count }} 起事件 · 更新于 {{ formatDateTime(workspace.latest_digest.generated_at) }}
             </span>
             <button
+              v-if="workspace.latest_digest"
               type="button"
               :disabled="digestLoading"
               class="rounded-lg border border-[var(--ph-border)] px-2.5 py-1 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
@@ -581,7 +656,59 @@ onUnmounted(() => {
             >
               重新生成
             </button>
+            <button
+              type="button"
+              :disabled="deliveringDigest || digestLoading"
+              class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-2.5 py-1 font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:opacity-50"
+              @click="handleDeliverDigest"
+            >
+              {{ deliveringDigest ? '推送中…' : '推送简报到通知渠道' }}
+            </button>
           </div>
+        </div>
+
+        <!-- Daily Scheduled Digest Settings Bar -->
+        <div class="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/60 px-3.5 py-2.5 text-xs">
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--ph-text)]">
+              <input
+                v-model="digestScheduleEnabled"
+                type="checkbox"
+                :disabled="savingSchedule"
+                class="h-3.5 w-3.5 rounded accent-[var(--ph-accent)]"
+                @change="handleSaveDigestSchedule"
+              />
+              <span>每日定时推送简报</span>
+            </label>
+
+            <div class="flex items-center gap-2">
+              <label for="digest-schedule-time" class="sr-only">每日推送时间（北京时间）</label>
+              <input
+                id="digest-schedule-time"
+                v-model="digestScheduleTime"
+                type="time"
+                :disabled="savingSchedule || !digestScheduleEnabled"
+                class="ph-tabular rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-2 py-1 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none disabled:opacity-50"
+              />
+              <span class="text-[11px] text-[var(--ph-text-muted)]">北京时间（默认 08:00）</span>
+              <button
+                v-if="digestScheduleEnabled"
+                type="button"
+                :disabled="savingSchedule"
+                class="rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
+                @click="handleSaveDigestSchedule"
+              >
+                {{ savingSchedule ? '保存中…' : '保存时间' }}
+              </button>
+            </div>
+          </div>
+
+          <span
+            v-if="workspace.radar.last_scheduled_digest_day"
+            class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+          >
+            最近定时推送：{{ workspace.radar.last_scheduled_digest_day }}
+          </span>
         </div>
 
         <div

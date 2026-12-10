@@ -183,6 +183,7 @@ public class RadarMatchDeliveryService {
                 event.summaryLead(),
                 !isBlank(match.channelKey()) ? match.channelKey() : event.channelKey(),
                 channel.channelType(),
+                channel.channelConfigId(),
                 match.matchScore(),
                 match.matchedTerms() != null ? match.matchedTerms() : List.of(),
                 isInApp ? "sent" : "queued",
@@ -191,7 +192,7 @@ public class RadarMatchDeliveryService {
                 null,
                 isInApp ? now : null,
                 now,
-                "0.3"
+                "0.8"
         );
 
         DeliveryLogDocument saved;

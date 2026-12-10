@@ -8,7 +8,11 @@ export interface RadarUpsertRequest {
   channel_keys?: string[];
   min_match_score?: number;
   enabled?: boolean;
+  digest_schedule_enabled?: boolean;
+  digest_schedule_time?: string;
 }
+
+export type RadarCreateRequest = RadarUpsertRequest;
 
 export interface RadarPatchRequest {
   name?: string;
@@ -18,6 +22,8 @@ export interface RadarPatchRequest {
   channel_keys?: string[];
   min_match_score?: number;
   enabled?: boolean;
+  digest_schedule_enabled?: boolean;
+  digest_schedule_time?: string;
 }
 
 export interface RadarItem {
@@ -29,6 +35,9 @@ export interface RadarItem {
   channel_keys: string[];
   min_match_score: number;
   enabled: boolean;
+  digest_schedule_enabled?: boolean;
+  digest_schedule_time?: string;
+  last_scheduled_digest_day?: string | null;
   origin_cluster_id?: string | null;
   last_viewed_at?: string | null;
   last_matched_at?: string | null;
@@ -55,6 +64,12 @@ export interface RadarDigestPayload {
   source_event_ids: string[];
   cached?: boolean;
   generated_at: string;
+}
+
+export interface RadarDigestDeliverPayload {
+  delivered_channels: number;
+  skipped_channels: number;
+  digest: RadarDigestPayload;
 }
 
 export interface RadarTrackFromEventPayload {

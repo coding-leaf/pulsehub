@@ -19,6 +19,7 @@ import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
@@ -28,6 +29,8 @@ import org.springframework.stereotype.Service;
 public class RadarService {
 
     private static final double DEFAULT_MIN_SCORE = 0.62;
+    public static final String DEFAULT_DIGEST_SCHEDULE_TIME = "08:00";
+    private static final Pattern DIGEST_TIME_PATTERN = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
 
     private final RadarRuleRepository radarRuleRepository;
     private final QuotaService quotaService;
@@ -68,6 +71,8 @@ public class RadarService {
         }
 
         Instant now = Instant.now();
+        boolean scheduleEnabled = Boolean.TRUE.equals(request.digestScheduleEnabled());
+        String scheduleTime = normalizeDigestScheduleTime(request.digestScheduleTime(), DEFAULT_DIGEST_SCHEDULE_TIME);
         RadarRuleDocument doc = new RadarRuleDocument(
                 null,
                 "rad_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
@@ -85,9 +90,12 @@ public class RadarService {
                 null,
                 null,
                 null,
+                scheduleEnabled,
+                scheduleTime,
+                null,
                 now,
                 now,
-                "0.5"
+                "0.8"
         );
         RadarRuleDocument saved = radarRuleRepository.save(doc);
         publishSyncEvent("radar.upserted", saved);
@@ -117,6 +125,15 @@ public class RadarService {
                 ? request.minMatchScore()
                 : existing.minMatchScore();
         boolean enabled = request.enabled() != null ? request.enabled() : existing.enabled();
+        boolean scheduleEnabled = request.digestScheduleEnabled() != null
+                ? request.digestScheduleEnabled()
+                : Boolean.TRUE.equals(existing.digestScheduleEnabled());
+        String existingScheduleTime = (existing.digestScheduleTime() != null && !existing.digestScheduleTime().isBlank())
+                ? existing.digestScheduleTime()
+                : DEFAULT_DIGEST_SCHEDULE_TIME;
+        String scheduleTime = request.digestScheduleTime() != null
+                ? normalizeDigestScheduleTime(request.digestScheduleTime(), existingScheduleTime)
+                : existingScheduleTime;
 
         RadarRuleDocument updated = new RadarRuleDocument(
                 existing.id(),
@@ -135,9 +152,12 @@ public class RadarService {
                 existing.lastViewedAt(),
                 existing.lastMatchedAt(),
                 existing.latestDigest(),
+                scheduleEnabled,
+                scheduleTime,
+                existing.lastScheduledDigestDay(),
                 existing.createdAt(),
                 Instant.now(),
-                existing.schemaVersion() != null ? existing.schemaVersion() : "0.5"
+                existing.schemaVersion() != null ? existing.schemaVersion() : "0.8"
         );
         RadarRuleDocument saved = radarRuleRepository.save(updated);
         publishSyncEvent("radar.upserted", saved);
@@ -186,12 +206,26 @@ public class RadarService {
         return items == null ? List.of() : items;
     }
 
+    private static String normalizeDigestScheduleTime(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String trimmed = raw.trim();
+        if (!DIGEST_TIME_PATTERN.matcher(trimmed).matches()) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "digest_schedule_time must be HH:mm (00:00-23:59)");
+        }
+        return trimmed;
+    }
+
     public static RadarResponse toResponse(RadarRuleDocument doc) {
         return toResponse(doc, 0, 0);
     }
 
     public static RadarResponse toResponse(RadarRuleDocument doc, int unreadCount, int totalMatchedCount) {
         RadarRuleDocument.RadarDigestSnapshot digest = doc.latestDigest();
+        String scheduleTime = (doc.digestScheduleTime() != null && !doc.digestScheduleTime().isBlank())
+                ? doc.digestScheduleTime()
+                : DEFAULT_DIGEST_SCHEDULE_TIME;
         return new RadarResponse(
                 doc.radarId(),
                 doc.name(),
@@ -208,6 +242,9 @@ public class RadarService {
                 totalMatchedCount,
                 digest != null ? digest.summary() : null,
                 digest != null ? digest.generatedAt() : null,
+                Boolean.TRUE.equals(doc.digestScheduleEnabled()),
+                scheduleTime,
+                doc.lastScheduledDigestDay(),
                 doc.createdAt(),
                 doc.updatedAt()
         );

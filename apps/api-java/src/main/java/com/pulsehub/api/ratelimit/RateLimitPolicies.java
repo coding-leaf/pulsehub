@@ -22,6 +22,7 @@ public final class RateLimitPolicies {
     public static final RateLimitPolicy ADMIN_CRAWL = new RateLimitPolicy("admin_crawl", 2, Duration.ofSeconds(30));
     public static final RateLimitPolicy AI_QA = new RateLimitPolicy("ai_qa", 10, Duration.ofSeconds(60));
     public static final RateLimitPolicy RADAR_DIGEST = new RateLimitPolicy("radar_digest", 5, Duration.ofSeconds(60));
+    public static final RateLimitPolicy NOTIFICATION_RETRY = new RateLimitPolicy("notification_retry", 15, Duration.ofMinutes(10));
 
     private RateLimitPolicies() {
     }

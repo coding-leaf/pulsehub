@@ -19,6 +19,8 @@ import com.pulsehub.api.api.dto.NotificationChannelResponse;
 import com.pulsehub.api.api.dto.NotificationItemResponse;
 import com.pulsehub.api.api.dto.NotificationPageResponse;
 import com.pulsehub.api.api.dto.NotificationQuery;
+import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
+import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.GlobalExceptionHandler;
@@ -160,5 +162,28 @@ class RadarAndNotificationControllerTest {
                 .thenThrow(new PulseHubException(ErrorCode.NOT_FOUND, "rss feed not found"));
         mockMvc.perform(get("/api/v1/rss/tok_bad.xml"))
                 .andExpect(status().isNotFound());
+
+        when(radarWorkspaceService.deliverDigestForUser(any(), eq("rad_001")))
+                .thenReturn(new RadarDigestDeliverResponse(
+                        1, 0,
+                        new RadarDigestResponse("dig_1", "摘要", List.of(), List.of(), 1, List.of("evt_1"), false, Instant.now())
+                ));
+        mockMvc.perform(post("/api/v1/radars/rad_001/digest/deliver")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.delivered_channels").value(1))
+                .andExpect(jsonPath("$.data.skipped_channels").value(0));
+
+        when(inboxService.retryFailedDelivery("usr_001", "dlv_fail"))
+                .thenReturn(new NotificationItemResponse(
+                        "dlv_fail", "rad_001", "核电雷达", "evt_1", "核电新进展", "客观导语",
+                        "business_industry", "email", 0.88, List.of("核电"), "sent", 2, null, false, null, Instant.now()
+                ));
+        mockMvc.perform(post("/api/v1/notifications/dlv_fail/retry")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("sent"))
+                .andExpect(jsonPath("$.data.channel_type").value("email"))
+                .andExpect(jsonPath("$.data.attempt_count").value(2));
     }
 }

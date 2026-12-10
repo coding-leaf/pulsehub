@@ -1,5 +1,6 @@
 import { requestApi, requestVoid } from '@/services/api';
 import type {
+  RadarDigestDeliverPayload,
   RadarDigestPayload,
   RadarItem,
   RadarPatchRequest,
@@ -66,6 +67,15 @@ export async function generateRadarDigest(
     {
       method: 'POST',
       body: JSON.stringify({ force }),
+    },
+  );
+}
+
+export async function deliverRadarDigest(radarId: string): Promise<RadarDigestDeliverPayload> {
+  return requestApi<RadarDigestDeliverPayload>(
+    `/api/v1/radars/${encodeURIComponent(radarId)}/digest/deliver`,
+    {
+      method: 'POST',
     },
   );
 }

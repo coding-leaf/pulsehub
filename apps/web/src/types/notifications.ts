@@ -2,7 +2,9 @@ export type NotificationChannelType = 'in_app' | 'feishu' | 'dingtalk' | 'wecom'
 
 export type CreatableNotificationChannelType = 'feishu' | 'dingtalk' | 'wecom' | 'email';
 
-export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'skipped';
+export type DeliveryStatus = 'queued' | 'sent' | 'failed' | 'retrying' | 'skipped';
+
+export type NotificationChannelScope = 'in_app' | 'external' | 'all';
 
 export interface NotificationChannelCreateRequest {
   channel_type: CreatableNotificationChannelType;
@@ -42,6 +44,9 @@ export interface NotificationItem {
   event_title: string;
   event_summary_lead?: string | null;
   channel_key: string;
+  channel_type?: NotificationChannelType | string;
+  attempt_count?: number;
+  error_message?: string | null;
   match_score: number;
   matched_terms: string[];
   status: DeliveryStatus;
@@ -61,6 +66,8 @@ export interface NotificationPagePayload {
 export interface NotificationListQuery {
   unread_only?: boolean;
   radar_id?: string;
+  channel_scope?: NotificationChannelScope;
+  status?: DeliveryStatus;
   page?: number;
   page_size?: number;
 }

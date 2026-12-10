@@ -1,5 +1,6 @@
 package com.pulsehub.api.api;
 
+import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
 import com.pulsehub.api.api.dto.RadarDigestRequest;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.api.dto.RadarPatchRequest;
@@ -88,6 +89,15 @@ public class RadarController {
         AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         boolean force = request != null && request.isForce();
         return ApiResponse.ok(radarWorkspaceService.generateDigest(user, radarId, force));
+    }
+
+    @PostMapping("/{radarId}/digest/deliver")
+    public ApiResponse<RadarDigestDeliverResponse> deliverDigest(
+            @PathVariable("radarId") String radarId,
+            HttpServletRequest httpRequest
+    ) {
+        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+        return ApiResponse.ok(radarWorkspaceService.deliverDigestForUser(user, radarId));
     }
 
     @PostMapping

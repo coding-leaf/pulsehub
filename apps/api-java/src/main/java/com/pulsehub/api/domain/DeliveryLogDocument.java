@@ -3,12 +3,13 @@ package com.pulsehub.api.domain;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.PersistenceCreator;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 /**
- * Idempotent multi-channel delivery log and in-app inbox item aligned with contracts/mongodb-schema.md (v0.3).
+ * Idempotent multi-channel delivery log and in-app inbox item aligned with contracts/mongodb-schema.md (v0.8).
  */
 @Document(collection = "delivery_logs")
 public record DeliveryLogDocument(
@@ -23,6 +24,7 @@ public record DeliveryLogDocument(
         @Field("event_summary_lead") String eventSummaryLead,
         @Field("channel_key") String channelKey,
         @Field("channel_type") String channelType,
+        @Field("channel_config_id") String channelConfigId,
         @Field("match_score") double matchScore,
         @Field("matched_terms") List<String> matchedTerms,
         @Field("status") String status,
@@ -33,4 +35,40 @@ public record DeliveryLogDocument(
         @Field("created_at") Instant createdAt,
         @Field("schema_version") String schemaVersion
 ) {
+
+    @PersistenceCreator
+    public DeliveryLogDocument {
+    }
+
+    /**
+     * Backward-compatible 20-arg constructor for pre-Slice-10 callers and tests.
+     */
+    public DeliveryLogDocument(
+            String id,
+            String deliveryId,
+            String idempotencyKey,
+            String userId,
+            String radarId,
+            String radarName,
+            String eventId,
+            String eventTitle,
+            String eventSummaryLead,
+            String channelKey,
+            String channelType,
+            double matchScore,
+            List<String> matchedTerms,
+            String status,
+            Instant readAt,
+            int attemptCount,
+            String errorMessage,
+            Instant sentAt,
+            Instant createdAt,
+            String schemaVersion
+    ) {
+        this(
+                id, deliveryId, idempotencyKey, userId, radarId, radarName, eventId, eventTitle,
+                eventSummaryLead, channelKey, channelType, null, matchScore, matchedTerms,
+                status, readAt, attemptCount, errorMessage, sentAt, createdAt, schemaVersion
+        );
+    }
 }

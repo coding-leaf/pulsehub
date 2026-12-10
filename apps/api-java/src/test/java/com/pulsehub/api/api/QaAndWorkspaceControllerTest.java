@@ -177,5 +177,20 @@ class QaAndWorkspaceControllerTest {
                                 """))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value(50302));
+
+        when(qaService.listHistory(any(), eq("event"), eq("evt_1"), eq(10)))
+                .thenReturn(List.of(new QaAskResponse(
+                        "qa_hist_1", "event", "evt_1", "时间节点？", "昨日公布 [A1-S1]。",
+                        List.of(new QaKeyPointDto("昨日公布", "A1-S1")),
+                        List.of(new CitationDto("A1-S1", "art_1", "https://example.com/1", "求是网", "标题", "摘录", "evt_1")),
+                        false, "passed", Instant.now()
+                )));
+        mockMvc.perform(get("/api/v1/qa/history")
+                        .header("Authorization", "Bearer " + token)
+                        .param("scope_type", "event")
+                        .param("scope_id", "evt_1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].qa_id").value("qa_hist_1"))
+                .andExpect(jsonPath("$.data.items[0].citations[0].event_id").value("evt_1"));
     }
 }

@@ -10,6 +10,7 @@ import {
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  retryNotificationDelivery,
   testNotificationChannel,
   updateNotificationChannel,
 } from '@/services/notifications';
@@ -27,6 +28,7 @@ import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 type ActiveTab = 'hits' | 'channels';
+type ChannelScopeFilter = 'in_app' | 'external';
 
 const PAGE_SIZE = 15;
 
@@ -90,12 +92,14 @@ const notifications = ref<NotificationItem[]>([]);
 const radars = ref<RadarItem[]>([]);
 const channels = ref<ChannelItem[]>([]);
 const selectedRadarId = ref('');
+const channelScope = ref<ChannelScopeFilter>('in_app');
 const unreadOnly = ref(false);
 const page = ref(1);
 const total = ref(0);
 const hitsLoading = ref(true);
 const hitsError = ref<string | null>(null);
 const markingAll = ref(false);
+const retryingDeliveryId = ref<string | null>(null);
 
 // Tab 2: RSS & Delivery Channels
 const deliveryChannels = ref<NotificationChannelItem[]>([]);
@@ -140,13 +144,22 @@ function showFeedback(type: 'success' | 'error', text: string): void {
   feedback.value = { type, text };
 }
 
+function resolveDeliveryChannelLabel(channelType?: string): string {
+  if (!channelType) return '外部渠道';
+  if (channelType === 'webhook') return 'Webhook 机器人';
+  const meta = CHANNEL_TYPE_META[channelType as NotificationChannelType];
+  return meta?.label ?? channelType;
+}
+
 async function loadNotifications(): Promise<void> {
   hitsLoading.value = true;
   hitsError.value = null;
   try {
     const payload = await fetchNotifications({
-      unread_only: unreadOnly.value || undefined,
+      unread_only: channelScope.value === 'in_app' && unreadOnly.value ? true : undefined,
       radar_id: selectedRadarId.value || undefined,
+      channel_scope: channelScope.value,
+      status: channelScope.value === 'external' ? 'failed' : undefined,
       page: page.value,
       page_size: PAGE_SIZE,
     });
@@ -182,6 +195,35 @@ function switchTab(tab: ActiveTab): void {
 function handleFilterChange(): void {
   page.value = 1;
   void loadNotifications();
+}
+
+function switchChannelScope(scope: ChannelScopeFilter): void {
+  if (channelScope.value === scope) return;
+  channelScope.value = scope;
+  page.value = 1;
+  void loadNotifications();
+}
+
+async function handleRetryDelivery(item: NotificationItem): Promise<void> {
+  if (retryingDeliveryId.value || (item.attempt_count ?? 0) >= 3) return;
+  retryingDeliveryId.value = item.delivery_id;
+  try {
+    const updated = await retryNotificationDelivery(item.delivery_id);
+    if (updated.status === 'sent') {
+      showFeedback('success', `已重新发送至「${resolveDeliveryChannelLabel(item.channel_type)}」`);
+    } else {
+      showFeedback(
+        'error',
+        updated.error_message ? `重新发送失败：${updated.error_message}` : '重新发送失败，请检查渠道配置',
+      );
+    }
+    await loadNotifications();
+  } catch (err) {
+    showFeedback('error', formatApiErrorMessage(err, '重新发送失败，请稍后重试'));
+    await loadNotifications();
+  } finally {
+    retryingDeliveryId.value = null;
+  }
 }
 
 function goToPage(nextPage: number): void {
@@ -485,6 +527,41 @@ onMounted(() => {
       <!-- Filters Bar -->
       <div class="ph-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
         <div class="flex flex-wrap items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="消息类型筛选"
+            class="inline-flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-recessed)] p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="channelScope === 'in_app'"
+              :class="[
+                'rounded-md px-2.5 py-1 transition-colors',
+                channelScope === 'in_app'
+                  ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-text)] ring-1 ring-[var(--ph-border-strong)]'
+                  : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+              ]"
+              @click="switchChannelScope('in_app')"
+            >
+              站内收件箱
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="channelScope === 'external'"
+              :class="[
+                'rounded-md px-2.5 py-1 transition-colors',
+                channelScope === 'external'
+                  ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-text)] ring-1 ring-[var(--ph-border-strong)]'
+                  : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+              ]"
+              @click="switchChannelScope('external')"
+            >
+              外部推送异常
+            </button>
+          </div>
+
           <label class="flex items-center gap-2 text-xs text-[var(--ph-text-secondary)]">
             <span>按雷达筛选</span>
             <select
@@ -499,7 +576,10 @@ onMounted(() => {
             </select>
           </label>
 
-          <label class="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ph-text-secondary)]">
+          <label
+            v-if="channelScope === 'in_app'"
+            class="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ph-text-secondary)]"
+          >
             <input
               v-model="unreadOnly"
               type="checkbox"
@@ -511,6 +591,7 @@ onMounted(() => {
         </div>
 
         <button
+          v-if="channelScope === 'in_app'"
           type="button"
           :disabled="markingAll || authStore.unreadCount === 0"
           class="rounded-lg border border-[var(--ph-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -543,13 +624,21 @@ onMounted(() => {
       <!-- Empty -->
       <div v-else-if="notifications.length === 0" class="ph-card rounded-2xl p-10 text-center">
         <h2 class="text-base font-semibold text-[var(--ph-text)]">
-          {{ unreadOnly ? '暂无未读命中消息' : '暂无雷达命中记录' }}
+          {{
+            channelScope === 'external'
+              ? '暂无外部推送异常记录'
+              : unreadOnly
+                ? '暂无未读命中消息'
+                : '暂无雷达命中记录'
+          }}
         </h2>
         <p class="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--ph-text-secondary)]">
           {{
-            unreadOnly
-              ? '所有已收到的雷达提醒均已处理完毕，可取消“仅看未读”查看历史记录。'
-              : '当有新的多源事件符合你的雷达规则时，命中消息会第一时间展示在这里。'
+            channelScope === 'external'
+              ? '当前所有外部通知渠道推送正常，若飞书、钉钉、企微或邮箱出现投递失败，可在此一键重试。'
+              : unreadOnly
+                ? '所有已收到的雷达提醒均已处理完毕，可取消“仅看未读”查看历史记录。'
+                : '当有新的多源事件符合你的雷达规则时，命中消息会第一时间展示在这里。'
           }}
         </p>
       </div>
@@ -561,22 +650,35 @@ onMounted(() => {
           :key="item.delivery_id"
           :class="[
             'ph-card-interactive cursor-pointer rounded-xl p-4 sm:p-5',
-            !item.is_read ? 'border-l-[3px] border-l-[var(--ph-accent)]' : '',
+            channelScope === 'in_app' && !item.is_read ? 'border-l-[3px] border-l-[var(--ph-accent)]' : '',
+            channelScope === 'external' ? 'border-l-[3px] border-l-[var(--ph-danger)]' : '',
           ]"
           @click="handleOpenEvent(item)"
         >
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
             <div class="flex flex-wrap items-center gap-2">
               <span
-                v-if="!item.is_read"
+                v-if="channelScope === 'in_app' && !item.is_read"
                 class="inline-flex h-2 w-2 rounded-full bg-[var(--ph-accent)]"
                 aria-label="未读"
               />
               <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-medium text-[var(--ph-accent)]">
                 {{ item.radar_name }}
               </span>
+              <span
+                v-if="channelScope === 'external' || (item.channel_type && item.channel_type !== 'in_app')"
+                class="rounded-md bg-[var(--ph-danger-soft)] px-2 py-0.5 font-medium text-[var(--ph-danger)]"
+              >
+                {{ resolveDeliveryChannelLabel(item.channel_type) }}
+              </span>
               <span>{{ resolveChannelLabel(item.channel_key, channels) }}</span>
               <span class="ph-tabular">匹配度 {{ Math.round(item.match_score * 100) }}%</span>
+              <span
+                v-if="channelScope === 'external'"
+                class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[var(--ph-text-secondary)]"
+              >
+                尝试 {{ item.attempt_count ?? 1 }} / 3
+              </span>
             </div>
             <span class="ph-tabular">{{ formatDateTime(item.created_at) }}</span>
           </div>
@@ -584,7 +686,7 @@ onMounted(() => {
           <h2
             :class="[
               'mt-2 text-[15px] leading-snug text-[var(--ph-text)]',
-              !item.is_read ? 'font-semibold' : 'font-medium',
+              channelScope === 'in_app' && !item.is_read ? 'font-semibold' : 'font-medium',
             ]"
           >
             <button
@@ -597,7 +699,14 @@ onMounted(() => {
           </h2>
 
           <p
-            v-if="item.event_summary_lead"
+            v-if="channelScope === 'external' && item.error_message"
+            class="mt-2 rounded-lg border border-[var(--ph-danger)]/25 bg-[var(--ph-danger-soft)] px-3 py-2 text-xs text-[var(--ph-danger)]"
+          >
+            失败原因：{{ item.error_message }}
+          </p>
+
+          <p
+            v-else-if="item.event_summary_lead"
             class="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
           >
             {{ stripInlineCiteTags(item.event_summary_lead) }}
@@ -616,7 +725,22 @@ onMounted(() => {
 
             <div class="flex items-center gap-3 text-xs">
               <button
-                v-if="!item.is_read"
+                v-if="channelScope === 'external' && item.status === 'failed'"
+                type="button"
+                :disabled="retryingDeliveryId === item.delivery_id || (item.attempt_count ?? 0) >= 3"
+                class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-2.5 py-1 font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                @click.stop="handleRetryDelivery(item)"
+              >
+                {{
+                  retryingDeliveryId === item.delivery_id
+                    ? '重发中…'
+                    : (item.attempt_count ?? 0) >= 3
+                      ? '已达重试上限'
+                      : '重新发送'
+                }}
+              </button>
+              <button
+                v-if="channelScope === 'in_app' && !item.is_read"
                 type="button"
                 class="font-medium text-[var(--ph-text-muted)] hover:text-[var(--ph-accent)]"
                 @click.stop="handleMarkRead(item)"

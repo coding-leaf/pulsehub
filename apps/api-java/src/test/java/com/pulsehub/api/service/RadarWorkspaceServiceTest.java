@@ -11,26 +11,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarTrackFromEventResponse;
 import com.pulsehub.api.api.dto.RadarWorkspaceResponse;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
 import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
+import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.messaging.AiRpcClient;
 import com.pulsehub.api.messaging.RadarSyncPublisher;
+import com.pulsehub.api.notification.MailSender;
+import com.pulsehub.api.notification.WebhookClient;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
+import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.SecretBox;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
@@ -58,9 +67,31 @@ class RadarWorkspaceServiceTest {
             RadarSyncPublisher syncPublisher,
             AiRpcClient aiRpcClient
     ) {
+        PulseHubProperties props = new PulseHubProperties(
+                "0.1.0", "test", "nosql",
+                "http://127.0.0.1:8080", "http://127.0.0.1:5173",
+                List.of("http://127.0.0.1:5173"),
+                new PulseHubProperties.SecurityProperties("test-jwt-secret-key-32-bytes-minimum", 86400L, "", "", ""),
+                null,
+                new PulseHubProperties.WebhookProperties(false),
+                null
+        );
         return new RadarWorkspaceService(
-                radarRepo, deliveryRepo, eventRepo, mongoTemplate,
-                quotaService, rateLimiter, syncPublisher, aiRpcClient, objectMapper
+                radarRepo,
+                deliveryRepo,
+                eventRepo,
+                mock(NotificationChannelRepository.class),
+                mock(UserRepository.class),
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                syncPublisher,
+                aiRpcClient,
+                new SecretBox(props),
+                mock(MailSender.class),
+                mock(WebhookClient.class),
+                props,
+                objectMapper
         );
     }
 
@@ -469,6 +500,87 @@ class RadarWorkspaceServiceTest {
         assertThat(RadarWorkspaceService.isNoiseKeyword("核心PCE")).isFalse();
         assertThat(RadarWorkspaceService.isNoiseKeyword("Muse")).isFalse();
         assertThat(RadarWorkspaceService.isNoiseKeyword("Meta")).isFalse();
+    }
+
+    @Test
+    void deliverDigestToChannelsSendsCleanChineseSummaryAndRecordsDailyIdempotency() {
+        RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        NotificationChannelRepository channelRepo = mock(NotificationChannelRepository.class);
+        UserRepository userRepo = mock(UserRepository.class);
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        RadarSyncPublisher syncPublisher = mock(RadarSyncPublisher.class);
+        AiRpcClient aiRpcClient = mock(AiRpcClient.class);
+        MailSender mailSender = mock(MailSender.class);
+        WebhookClient webhookClient = mock(WebhookClient.class);
+
+        PulseHubProperties props = new PulseHubProperties(
+                "0.1.0", "test", "nosql",
+                "http://127.0.0.1:8080", "http://127.0.0.1:5173",
+                List.of("http://127.0.0.1:5173"),
+                new PulseHubProperties.SecurityProperties("test-jwt-secret-key-32-bytes-minimum", 86400L, "", "", ""),
+                null,
+                new PulseHubProperties.WebhookProperties(false),
+                null
+        );
+        SecretBox secretBox = new SecretBox(props);
+        RadarWorkspaceService service = new RadarWorkspaceService(
+                radarRepo, deliveryRepo, eventRepo, channelRepo, userRepo,
+                mongoTemplate, quotaService, limiter, syncPublisher, aiRpcClient,
+                secretBox, mailSender, webhookClient, props, objectMapper
+        );
+
+        RadarRuleDocument radar = new RadarRuleDocument(
+                "id1", "rad_sched", "usr_1", "usr_1", "核电雷达", List.of("核电"), List.of(),
+                "核电", List.of(), null, 0.62, true, "evt_1", null, null,
+                new RadarRuleDocument.RadarDigestSnapshot(
+                        "dig_1",
+                        "近期核电项目密集推进 [A1-S1]。",
+                        List.of(new RadarRuleDocument.RadarDigestSnapshot.DigestKeyChange("华龙一号并网 [A1-S1]", "evt_1", "A1-S1")),
+                        List.of(), 1, List.of("evt_1"), Instant.now()
+                ),
+                true, "08:00", null, Instant.now(), Instant.now(), "0.8"
+        );
+
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
+                .thenReturn(List.of(new Document("event_id", "evt_1")));
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(sampleEvent("evt_1", "passed", "核电新进展")));
+        when(userRepo.findByUserId("usr_1")).thenReturn(Optional.of(
+                new UserDocument("u1", "usr_1", "usr_1", "alice@example.com", "Alice", "hash",
+                        "user", "beta_free", List.of(), null, "active", Instant.now(), Instant.now(), "0.7")
+        ));
+
+        NotificationChannelDocument inApp = new NotificationChannelDocument(
+                "c0", "chn_inapp", "usr_1", "usr_1", "in_app", "站内", "", "", true, true, Instant.now(), Instant.now(), "0.3"
+        );
+        NotificationChannelDocument emailCh = new NotificationChannelDocument(
+                "c1", "chn_email", "usr_1", "usr_1", "email", "邮箱",
+                "a***@example.com", secretBox.encrypt("alice@example.com"), true, true, Instant.now(), Instant.now(), "0.3"
+        );
+        when(channelRepo.findByUserIdAndEnabledTrueOrderByCreatedAtAsc("usr_1"))
+                .thenReturn(List.of(inApp, emailCh));
+        when(deliveryRepo.existsByIdempotencyKey(any())).thenReturn(false);
+        when(mailSender.send(any())).thenReturn(new MailSender.MailSendResult(true, "ok"));
+
+        RadarDigestDeliverResponse res = service.deliverDigestToChannels(radar, false);
+        assertThat(res.deliveredChannels()).isEqualTo(1);
+        assertThat(res.skippedChannels()).isEqualTo(0);
+        assertThat(res.digest()).isNotNull();
+
+        ArgumentCaptor<MailSender.MailMessage> mailCaptor = ArgumentCaptor.forClass(MailSender.MailMessage.class);
+        verify(mailSender).send(mailCaptor.capture());
+        assertThat(mailCaptor.getValue().textBody()).doesNotContain("[A1-S1]");
+        assertThat(mailCaptor.getValue().textBody()).contains("近期核电项目密集推进");
+
+        ArgumentCaptor<DeliveryLogDocument> logCaptor = ArgumentCaptor.forClass(DeliveryLogDocument.class);
+        verify(deliveryRepo).save(logCaptor.capture());
+        assertThat(logCaptor.getValue().idempotencyKey()).startsWith("digest:rad_sched:");
+        assertThat(logCaptor.getValue().channelConfigId()).isEqualTo("chn_email");
+        assertThat(logCaptor.getValue().status()).isEqualTo("sent");
     }
 
     private static EventDocument sampleEvent(String eventId, String safetyStatus, String title) {

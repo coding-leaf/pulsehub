@@ -29,6 +29,9 @@ public record RadarRuleDocument(
         @Field("last_viewed_at") Instant lastViewedAt,
         @Field("last_matched_at") Instant lastMatchedAt,
         @Field("latest_digest") RadarDigestSnapshot latestDigest,
+        @Field("digest_schedule_enabled") Boolean digestScheduleEnabled,
+        @Field("digest_schedule_time") String digestScheduleTime,
+        @Field("last_scheduled_digest_day") String lastScheduledDigestDay,
         @Field("created_at") Instant createdAt,
         @Field("updated_at") Instant updatedAt,
         @Field("schema_version") String schemaVersion
@@ -36,6 +39,37 @@ public record RadarRuleDocument(
 
     @PersistenceCreator
     public RadarRuleDocument {
+    }
+
+    /**
+     * Backward-compatible 19-arg constructor for pre-Slice-10 callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            RadarDigestSnapshot latestDigest,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities, semanticQuery, channelKeys,
+                qdrantPointId, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                latestDigest, false, "08:00", null, createdAt, updatedAt, schemaVersion
+        );
     }
 
     /**

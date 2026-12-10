@@ -12,6 +12,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.api.dto.NotificationItemResponse;
+import com.pulsehub.api.api.dto.NotificationPageResponse;
+import com.pulsehub.api.api.dto.NotificationQuery;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
@@ -24,6 +27,7 @@ import com.pulsehub.api.messaging.RadarMatchPayload;
 import com.pulsehub.api.messaging.StreamEnvelope;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
+import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
@@ -41,7 +45,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 
 class NotificationAndDeliveryTest {
 
@@ -376,5 +383,88 @@ class NotificationAndDeliveryTest {
                 PROPS.webhook(), new PulseHubProperties.SmtpProperties("smtp.example.com", 465, "u", "p", "a@b.c")
         );
         assertThat(cfg.mailSender(withSmtp)).isInstanceOf(SmtpMailSender.class);
+    }
+
+    @Test
+    void inboxServiceFiltersExternalFailedAndRetriesWithCasAndFailClosedSafety() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        NotificationChannelRepository channelRepo = mock(NotificationChannelRepository.class);
+        SecretBox secretBox = new SecretBox(PROPS);
+        MailSender mailSender = mock(MailSender.class);
+        WebhookClient webhookClient = mock(WebhookClient.class);
+        SlidingWindowRateLimiter rateLimiter = mock(SlidingWindowRateLimiter.class);
+
+        NotificationInboxService inboxService = new NotificationInboxService(
+                mongoTemplate, deliveryRepo, eventRepo, channelRepo,
+                secretBox, mailSender, webhookClient, rateLimiter, PROPS
+        );
+
+        DeliveryLogDocument failedEmail = new DeliveryLogDocument(
+                "d1", "dlv_fail_1", "rm:usr_1:rad_1:evt_1:email:chn_email_1",
+                "usr_1", "rad_1", "核电雷达", "evt_1", "核电突破", "摘要",
+                "business_industry", "email", "chn_email_1",
+                0.88, List.of("核电"), "failed", null, 1, "SMTP timeout", null, Instant.now(), "0.8"
+        );
+
+        when(mongoTemplate.count(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(1L);
+        when(deliveryRepo.countByUserIdAndChannelTypeAndReadAtIsNull("usr_1", "in_app")).thenReturn(2L);
+        when(mongoTemplate.find(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(List.of(failedEmail));
+
+        NotificationPageResponse page = inboxService.listNotifications(
+                new NotificationQuery("usr_1", false, null, "external", "failed", 1, 20)
+        );
+        assertThat(page.unreadCount()).isEqualTo(2L);
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().get(0).channelType()).isEqualTo("email");
+        assertThat(page.items().get(0).attemptCount()).isEqualTo(1);
+        assertThat(page.items().get(0).errorMessage()).isEqualTo("SMTP timeout");
+
+        // Max attempts reached -> rejected
+        DeliveryLogDocument maxedOut = new DeliveryLogDocument(
+                "d2", "dlv_max", "rm:k", "usr_1", "rad_1", "核电雷达", "evt_1", "核电突破", "摘要",
+                "business_industry", "email", "chn_email_1",
+                0.88, List.of(), "failed", null, 3, "err", null, Instant.now(), "0.8"
+        );
+        when(deliveryRepo.findByDeliveryIdAndUserId("dlv_max", "usr_1")).thenReturn(Optional.of(maxedOut));
+        assertThatThrownBy(() -> inboxService.retryFailedDelivery("usr_1", "dlv_max"))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Eligible retry -> CAS "failed" -> "retrying", fail-closed safety check, resend via MailSender -> "sent"
+        DeliveryLogDocument retryingDoc = new DeliveryLogDocument(
+                "d1", "dlv_fail_1", "rm:usr_1:rad_1:evt_1:email:chn_email_1",
+                "usr_1", "rad_1", "核电雷达", "evt_1", "核电突破", "摘要",
+                "business_industry", "email", "chn_email_1",
+                0.88, List.of("核电"), "retrying", null, 2, "SMTP timeout", null, Instant.now(), "0.8"
+        );
+        DeliveryLogDocument sentDoc = new DeliveryLogDocument(
+                "d1", "dlv_fail_1", "rm:usr_1:rad_1:evt_1:email:chn_email_1",
+                "usr_1", "rad_1", "核电雷达", "evt_1", "核电突破", "摘要",
+                "business_industry", "email", "chn_email_1",
+                0.88, List.of("核电"), "sent", null, 2, null, Instant.now(), Instant.now(), "0.8"
+        );
+        when(deliveryRepo.findByDeliveryIdAndUserId("dlv_fail_1", "usr_1")).thenReturn(Optional.of(failedEmail));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(DeliveryLogDocument.class)))
+                .thenReturn(retryingDoc)
+                .thenReturn(sentDoc);
+        when(eventRepo.findByEventIdAndSafetyStatus("evt_1", "passed")).thenReturn(Optional.of(
+                new EventDocument(null, "evt_1", "evt_1", "business_industry", "核电突破", "摘要", null,
+                        List.of(), List.of(), List.of(), List.of(), List.of(), 1, 1, "passed", true, 80.0,
+                        Instant.now(), Instant.now(), "0.5")
+        ));
+        when(channelRepo.findByChannelConfigIdAndUserId("chn_email_1", "usr_1")).thenReturn(Optional.of(
+                new NotificationChannelDocument("c1", "chn_email_1", "usr_1", "usr_1", "email", "邮箱",
+                        "a***@example.com", secretBox.encrypt("alice@example.com"), true, true, Instant.now(), Instant.now(), "0.3")
+        ));
+        when(mailSender.send(any())).thenReturn(new MailSender.MailSendResult(true, "ok"));
+
+        NotificationItemResponse retried = inboxService.retryFailedDelivery("usr_1", "dlv_fail_1");
+        assertThat(retried.status()).isEqualTo("sent");
+        assertThat(retried.attemptCount()).isEqualTo(2);
+        assertThat(retried.errorMessage()).isNull();
+        verify(mailSender).send(any());
     }
 }

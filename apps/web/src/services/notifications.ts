@@ -4,6 +4,7 @@ import type {
   NotificationChannelCreateRequest,
   NotificationChannelItem,
   NotificationChannelPatchRequest,
+  NotificationItem,
   NotificationListQuery,
   NotificationPagePayload,
 } from '@/types/notifications';
@@ -14,12 +15,23 @@ export async function fetchNotifications(
   const params = new URLSearchParams();
   if (query.unread_only) params.set('unread_only', 'true');
   if (query.radar_id) params.set('radar_id', query.radar_id);
+  if (query.channel_scope) params.set('channel_scope', query.channel_scope);
+  if (query.status) params.set('status', query.status);
   if (query.page && query.page > 0) params.set('page', String(query.page));
   if (query.page_size && query.page_size > 0) params.set('page_size', String(query.page_size));
 
   const qs = params.toString();
   const url = qs ? `/api/v1/notifications?${qs}` : '/api/v1/notifications';
   return requestApi<NotificationPagePayload>(url);
+}
+
+export async function retryNotificationDelivery(deliveryId: string): Promise<NotificationItem> {
+  return requestApi<NotificationItem>(
+    `/api/v1/notifications/${encodeURIComponent(deliveryId)}/retry`,
+    {
+      method: 'POST',
+    },
+  );
 }
 
 export async function markNotificationRead(deliveryId: string): Promise<void> {

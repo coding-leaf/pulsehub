@@ -23,6 +23,22 @@ export function formatDateTime(iso?: string | null): string {
   return dateTimeFormatter.format(parsed);
 }
 
+export function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const parsed = new Date(iso);
+  const timeMs = parsed.getTime();
+  if (Number.isNaN(timeMs)) return iso;
+  const diffSeconds = Math.floor((Date.now() - timeMs) / 1000);
+  if (diffSeconds < 60) return '刚刚';
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours} 小时前`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays} 天前`;
+  return dateTimeFormatter.format(parsed);
+}
+
 export function resolveChannelLabel(channelKey: string, channels: ChannelItem[] = []): string {
   const matched = channels.find((item) => item.channel_key === channelKey);
   if (matched) return matched.display_name;

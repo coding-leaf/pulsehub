@@ -3,6 +3,7 @@ package com.pulsehub.api.api.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 
@@ -13,6 +14,22 @@ public record RadarPatchRequest(
         @Size(max = 20) List<@Size(max = 32) String> entities,
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") @DecimalMin("0.40") @DecimalMax("0.95") Double minMatchScore,
-        Boolean enabled
+        Boolean enabled,
+        @JsonProperty("digest_schedule_enabled") Boolean digestScheduleEnabled,
+        @JsonProperty("digest_schedule_time")
+        @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$", message = "digest_schedule_time must be HH:mm")
+        String digestScheduleTime
 ) {
+
+    public RadarPatchRequest(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            Double minMatchScore,
+            Boolean enabled
+    ) {
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null, null);
+    }
 }

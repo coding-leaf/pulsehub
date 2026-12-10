@@ -27,3 +27,13 @@ export interface QaAskPayload {
   safety_status: QaSafetyStatus;
   created_at: string;
 }
+
+export interface QaHistoryPayload {
+  items: QaAskPayload[];
+}
+
+export interface QaHistoryQuery {
+  scope_type: QaScopeType;
+  scope_id?: string | null;
+  limit?: number;
+}

@@ -6,11 +6,11 @@ import CiteChip from '@/components/event/CiteChip.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
-import { askInCorpusQa } from '@/services/qa';
+import { askInCorpusQa, fetchQaHistory } from '@/services/qa';
 import { useAuthStore } from '@/stores/auth';
 import type { QaAskPayload, QaScopeType } from '@/types/qa';
 import { buildCitationIndex, extractCitedIds, lookupCitation } from '@/utils/citations';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTime, formatRelativeTime } from '@/utils/format';
 
 let panelCounter = 0;
 
@@ -44,10 +44,13 @@ const loading = ref(false);
 const validationError = ref<string | null>(null);
 const requestError = ref<{ text: string; needsLogin?: boolean } | null>(null);
 const result = ref<QaAskPayload | null>(null);
+const historyItems = ref<QaAskPayload[]>([]);
+const historyLoading = ref(false);
 const activeCiteId = ref<string | null>(null);
 const citationsOpen = ref(true);
 
 let highlightTimer: number | null = null;
+let historyRequestSeq = 0;
 
 const loginRedirectLocation = computed(() => ({
   path: '/login',
@@ -146,6 +149,10 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
     });
     result.value = payload;
     citationsOpen.value = payload.citations.length > 0;
+    historyItems.value = [
+      payload,
+      ...historyItems.value.filter((item) => item.qa_id !== payload.qa_id),
+    ].slice(0, 10);
     void authStore.refreshMe().catch(() => {});
   } catch (err) {
     if (err instanceof ApiError) {
@@ -189,6 +196,41 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
   }
 }
 
+async function loadHistory(): Promise<void> {
+  if (!authStore.isAuthenticated) {
+    historyItems.value = [];
+    historyLoading.value = false;
+    return;
+  }
+  const reqId = ++historyRequestSeq;
+  historyLoading.value = true;
+  try {
+    const payload = await fetchQaHistory({
+      scope_type: props.scopeType,
+      scope_id: props.scopeId ?? null,
+      limit: 10,
+    });
+    if (reqId !== historyRequestSeq) return;
+    historyItems.value = (payload.items ?? []).slice(0, 10);
+  } catch {
+    if (reqId !== historyRequestSeq) return;
+    historyItems.value = [];
+  } finally {
+    if (reqId === historyRequestSeq) {
+      historyLoading.value = false;
+    }
+  }
+}
+
+function selectHistoryItem(item: QaAskPayload): void {
+  validationError.value = null;
+  requestError.value = null;
+  activeCiteId.value = null;
+  clearHighlightTimer();
+  result.value = item;
+  citationsOpen.value = item.citations.length > 0;
+}
+
 watch(
   () => [props.scopeType, props.scopeId] as const,
   () => {
@@ -198,6 +240,20 @@ watch(
     activeCiteId.value = null;
     clearHighlightTimer();
   },
+);
+
+watch(
+  () => [authStore.isAuthenticated, props.scopeType, props.scopeId] as const,
+  ([authenticated]) => {
+    if (authenticated) {
+      void loadHistory();
+    } else {
+      historyRequestSeq++;
+      historyItems.value = [];
+      historyLoading.value = false;
+    }
+  },
+  { immediate: true },
 );
 
 onUnmounted(() => {
@@ -281,6 +337,38 @@ onUnmounted(() => {
         </button>
       </div>
     </form>
+
+    <!-- Recent Q&A History Strip -->
+    <div
+      v-if="authStore.isAuthenticated && (historyLoading || historyItems.length > 0)"
+      class="mt-3.5 border-t border-[var(--ph-border)] pt-3"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-medium text-[var(--ph-text-muted)]">最近提问</span>
+        <span v-if="historyLoading" class="text-[11px] text-[var(--ph-text-muted)]">加载中…</span>
+      </div>
+      <div v-if="historyItems.length > 0" class="mt-2 flex flex-wrap gap-1.5">
+        <button
+          v-for="item in historyItems"
+          :key="item.qa_id"
+          type="button"
+          :title="item.question"
+          :aria-pressed="result?.qa_id === item.qa_id"
+          :class="[
+            'inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px] transition-colors',
+            result?.qa_id === item.qa_id
+              ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] font-medium text-[var(--ph-accent)]'
+              : 'border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/70 text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
+          ]"
+          @click="selectHistoryItem(item)"
+        >
+          <span class="max-w-[220px] truncate">{{ item.question }}</span>
+          <span class="shrink-0 text-[10px] text-[var(--ph-text-muted)]">
+            {{ formatRelativeTime(item.created_at) }}
+          </span>
+        </button>
+      </div>
+    </div>
 
     <!-- Validation Error -->
     <p v-if="validationError" role="alert" class="mt-3 text-xs text-[var(--ph-danger)]">

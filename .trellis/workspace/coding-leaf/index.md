@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 11
+- **Total Sessions**: 12
 - **Last Active**: 2026-12-10
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~271 | Active |
+| `journal-1.md` | ~296 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 12 | 2026-12-10 | Slice 10: Product Closed-Loop Automation, QA History, Scheduled Digests & Onboarding | `7fb7911`, `2fe2712`, `f549742`, `078af68` | `main` |
 | 11 | 2026-12-10 | Slice 9: Radar Keyword Precision, Semantic-Gated Matching & Source Card Dedup | `04f3231`, `2cc65d5` | `main` |
 | 10 | 2026-12-10 | Slice 8: Global AI Copy, Citation UX & Anti-Robot-Speak Overhaul | `a8fec37`, `edaafdb`, `7481e7b` | `main` |
 | 9 | 2026-12-10 | Slice 7: Auth Hardening, Email Verification & Account Center | `9b15bc9`, `d43cdf1`, `c7c17c5` | `main` |

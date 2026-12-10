@@ -269,3 +269,28 @@ Fixed false-positive radar matching caused by noisy numeric/generic keywords (#1
 ### Status
 
 [OK] **Completed**
+
+
+## Session 12: Slice 10: Product Closed-Loop Automation, QA History, Scheduled Digests & Onboarding
+<!-- trellis-session: v=2 fp=be73392cc573bee4 -->
+
+**Date**: 2026-12-10
+**Task**: Slice 10: Product Closed-Loop Automation, QA History, Scheduled Digests & Onboarding
+**Branch**: `main`
+
+### Summary
+
+Closed the final 4 product and operational loops: verified and launched worker-py run-scheduler alongside consume; added per-scope GET /api/v1/qa/history backed by qa_logs with QaAskPanel recent-questions restore; added daily Asia/Shanghai scheduled radar digests (RadarDigestSchedulerService + atomic claim + POST /digest/deliver demo trigger); exposed external failed deliveries in /notifications with rate-limited atomic CAS POST /retry; added dismissible Plaza onboarding guide and rewrote README.md for Slice 1-10. Passed Swarm audit, 7 offline gates (111 Java + 67 Python tests), and live HTTP E2E checks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7fb7911` | feat(contracts): upgrade to OpenAPI 1.4.0 and MongoDB v0.8 for QA history, digest schedule, and notification retry |
+| `2fe2712` | feat(slice10): add QA history, scheduled radar digests, notification retry, and Plaza onboarding |
+| `f549742` | docs: rewrite README.md for Slice 1-10 architecture and local/prod runbooks |
+| `078af68` | docs(spec): capture Slice 10 scheduled digest, CAS retry, and QA history rules |
+
+### Status
+
+[OK] **Completed**

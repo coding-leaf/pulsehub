@@ -317,3 +317,31 @@ Added SSRF-safe full-article HTML hydration (fetch_article_html_safe + needs_ful
 ### Status
 
 [OK] **Completed**
+
+
+## Session 14: Generate PulseHub Requirements & Design Word Docs
+<!-- trellis-session: v=2 fp=0c678672a8253d2f -->
+
+**Date**: 2026-12-12
+**Task**: Generate PulseHub Requirements & Design Word Docs
+**Branch**: `main`
+
+### Summary
+
+Generated template-aligned Requirements (19p, 15 figs) and System Design (39p, 23 figs) Word deliverables verified via Word COM PDF export, kept binary docs untracked.
+
+### Main Changes
+
+- Archived research, PRD, and design artifacts under .trellis/tasks/archive/2026-12/12-12-pulsehub-req-design-docs
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] Microsoft Word 16.0 COM TOC update + PyMuPDF 0-blank/0-field-error visual check
+
+### Status
+
+[OK] **Completed**

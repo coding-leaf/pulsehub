@@ -427,6 +427,11 @@ def test_consume_radar_sync_dlq_and_cli_consume_once(monkeypatch) -> None:
     sync_raw = json.loads((FIXTURES_DIR / "stream_radar_sync.json").read_text(encoding="utf-8"))
     publish_event(stores2.redis, STREAM_RADAR_SYNC, StreamEnvelope.from_redis_fields(sync_raw))
 
+    monkeypatch.setenv("SILICONFLOW_API_KEY", "test-offline-key")
+    monkeypatch.setattr(
+        "pulsehub_worker.pipeline.clustering.SiliconFlowEmbedder",
+        lambda _settings: _DeterministicEmbedder(),
+    )
     monkeypatch.setattr(
         "pulsehub_worker.storage.stores.StorageContext.from_settings",
         classmethod(lambda cls, _settings: stores2),
@@ -579,6 +584,7 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
         "uk_radar_id",
         "idx_user_enabled",
         "idx_user_origin",
+        "idx_schedule_enabled",
     }
     assert {idx["name"] for idx in stores.notification_channels.indexes} == {
         "uk_channel_config_id",

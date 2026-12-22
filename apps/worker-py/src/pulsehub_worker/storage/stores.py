@@ -753,6 +753,11 @@ class MongoStore:
             [("user_id", 1), ("origin_cluster_id", 1)],
             name="idx_user_origin",
         )
+        _safe_create_index(
+            radar_rules,
+            [("enabled", 1), ("digest_schedule_enabled", 1)],
+            name="idx_schedule_enabled",
+        )
 
         delivery_logs = self.db["delivery_logs"]
         _safe_create_index(

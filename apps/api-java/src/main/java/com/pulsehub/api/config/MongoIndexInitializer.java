@@ -129,6 +129,10 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("user_id", Sort.Direction.ASC)
                 .on("origin_cluster_id", Sort.Direction.ASC)
                 .named("idx_user_origin"));
+        radars.ensureIndex(new Index()
+                .on("enabled", Sort.Direction.ASC)
+                .on("digest_schedule_enabled", Sort.Direction.ASC)
+                .named("idx_schedule_enabled"));
 
         IndexOperations deliveries = mongoTemplate.indexOps("delivery_logs");
         deliveries.ensureIndex(new Index()

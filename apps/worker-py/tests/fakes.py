@@ -449,7 +449,7 @@ class FakeQueryResponse:
 def _cosine(a: list[float], b: list[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=False))
     na = math.sqrt(sum(float(x) * float(x) for x in a))
     nb = math.sqrt(sum(float(y) * float(y) for y in b))
     if na <= 1e-12 or nb <= 1e-12:
@@ -497,11 +497,7 @@ class FakeQdrant:
         return type(
             "FakeCollectionsResp",
             (),
-            {
-                "collections": [
-                    type("FakeCol", (), {"name": name})() for name in self.collections
-                ]
-            },
+            {"collections": [type("FakeCol", (), {"name": name})() for name in self.collections]},
         )()
 
     def collection_exists(self, collection_name: str) -> bool:

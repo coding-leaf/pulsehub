@@ -12,7 +12,8 @@ const props = withDefaults(
   {
     inputId: 'personal-rss-url',
     layout: 'stacked',
-    description: '使用专属私密链接在任意 RSS 阅读器中订阅你的主题雷达命中更新。请勿公开分享该链接。',
+    description:
+      '使用专属私密链接在任意 RSS 阅读器中订阅你的主题雷达命中更新。请勿公开分享该链接。',
   },
 );
 
@@ -89,14 +90,9 @@ onUnmounted(() => {
 
 <template>
   <section
-    :class="[
-      'ph-card min-w-0',
-      props.layout === 'stacked' ? 'rounded-2xl p-6' : 'rounded-xl p-5',
-    ]"
+    :class="['ph-card min-w-0', props.layout === 'stacked' ? 'rounded-2xl p-6' : 'rounded-xl p-5']"
   >
-    <h2 class="text-base font-semibold text-[var(--ph-text)]">
-      个人 RSS 订阅
-    </h2>
+    <h2 class="text-base font-semibold text-[var(--ph-text)]">个人 RSS 订阅</h2>
     <p
       :class="[
         'text-xs leading-relaxed',
@@ -197,9 +193,7 @@ onUnmounted(() => {
       aria-live="polite"
       :class="[
         'mt-3 text-xs',
-        localFeedback.type === 'error'
-          ? 'text-[var(--ph-danger)]'
-          : 'text-[var(--ph-success)]',
+        localFeedback.type === 'error' ? 'text-[var(--ph-danger)]' : 'text-[var(--ph-success)]',
       ]"
     >
       {{ localFeedback.text }}

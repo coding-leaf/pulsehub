@@ -100,13 +100,10 @@ export async function updateAdminChannel(
   channelKey: string,
   payload: AdminChannelPatchRequest,
 ): Promise<AdminChannelItem> {
-  return requestApi<AdminChannelItem>(
-    `/api/v1/admin/channels/${encodeURIComponent(channelKey)}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    },
-  );
+  return requestApi<AdminChannelItem>(`/api/v1/admin/channels/${encodeURIComponent(channelKey)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function resetAdminSourceCircuit(sourceId: string): Promise<AdminOpsCommandPayload> {

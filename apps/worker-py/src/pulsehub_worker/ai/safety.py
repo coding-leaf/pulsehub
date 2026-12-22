@@ -211,14 +211,18 @@ def screen_clusters(
             len(cluster_map),
             exc,
         )
-        return ScreenStats(total=len(pending), passed=0, blocked=stats.blocked, deferred=len(cluster_map))
+        return ScreenStats(
+            total=len(pending), passed=0, blocked=stats.blocked, deferred=len(cluster_map)
+        )
     except Exception as exc:
         logger.warning(
             "Stage-1 transient infra error calling LLM; leaving %d clusters in pending: %s",
             len(cluster_map),
             exc,
         )
-        return ScreenStats(total=len(pending), passed=0, blocked=stats.blocked, deferred=len(cluster_map))
+        return ScreenStats(
+            total=len(pending), passed=0, blocked=stats.blocked, deferred=len(cluster_map)
+        )
 
     results_by_id: dict[str, dict[str, Any]] = {}
     items = parsed.get("results")
@@ -256,8 +260,7 @@ def screen_clusters(
             continue
 
         llm_flagged_advice = bool(
-            item.get("contains_investment_advice")
-            or item.get("contains_stock_recommendation")
+            item.get("contains_investment_advice") or item.get("contains_stock_recommendation")
         )
         if llm_flagged_advice or has_investment_advice_signal(cluster_samples[cid]):
             _block(cid, "stage1_investment_advice_or_stock_recommendation_blocked", article_ids)

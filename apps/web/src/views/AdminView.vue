@@ -153,9 +153,7 @@ onMounted(() => {
     <!-- Top Header -->
     <header class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
-          运维控制台
-        </h1>
+        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">运维控制台</h1>
         <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
           监测平台运行状态、内容合规管控、用户与审计治理、白名单信源健康度与死信队列
         </p>
@@ -190,7 +188,11 @@ onMounted(() => {
     />
 
     <!-- Top 6 Core Status Cards -->
-    <div v-if="overviewLoading && !overview" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+    <div
+      v-if="overviewLoading && !overview"
+      class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+      aria-busy="true"
+    >
       <div v-for="idx in 6" :key="idx" class="ph-card h-28 animate-pulse rounded-xl p-5">
         <div class="h-3.5 w-20 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="mt-4 h-7 w-16 rounded bg-[var(--ph-surface-subtle)]" />
@@ -236,7 +238,9 @@ onMounted(() => {
       <article class="ph-card rounded-xl p-5">
         <div class="flex items-center justify-between gap-2">
           <p class="text-xs font-medium text-[var(--ph-text-secondary)]">已放行事件</p>
-          <span class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]">
+          <span
+            class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+          >
             已拦截 {{ overview.blocked_clusters_total }}
           </span>
         </div>
@@ -289,7 +293,9 @@ onMounted(() => {
             死信 / {{ failedRuns24h }} 失败
           </span>
         </p>
-        <p class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]">Redis 死信队列与近 24h 异常运行数</p>
+        <p class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]">
+          Redis 死信队列与近 24h 异常运行数
+        </p>
       </article>
     </section>
 

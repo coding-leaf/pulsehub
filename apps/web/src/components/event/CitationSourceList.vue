@@ -39,11 +39,16 @@ function canLinkEvent(eventId?: string | null): eventId is string {
         >
           参考来源
         </h2>
-        <p v-if="orderedCitations.length > 0" class="mt-0.5 text-[11px] text-[var(--ph-text-muted)]">
+        <p
+          v-if="orderedCitations.length > 0"
+          class="mt-0.5 text-[11px] text-[var(--ph-text-muted)]"
+        >
           点击正文中的数字角标可定位对应原文
         </p>
       </div>
-      <span class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--ph-text-secondary)]">
+      <span
+        class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--ph-text-secondary)]"
+      >
         {{ orderedCitations.length }}
       </span>
     </div>
@@ -120,7 +125,9 @@ function canLinkEvent(eventId?: string | null): eventId is string {
           <span v-else>{{ entry.item.title }}</span>
         </h3>
 
-        <blockquote class="mt-2 border-l border-[var(--ph-border-strong)] pl-2.5 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+        <blockquote
+          class="mt-2 border-l border-[var(--ph-border-strong)] pl-2.5 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
+        >
           {{ entry.item.verbatim_quote }}
         </blockquote>
       </li>

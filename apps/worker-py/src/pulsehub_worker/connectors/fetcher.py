@@ -18,14 +18,14 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, Field
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from pulsehub_worker.utils.http_safe import (
-    QSTHEORY_TAIL_RE,
-    extract_html_text,
-)
 from pulsehub_worker.pipeline.cover_image import (
     extract_eastmoney_cover_image,
     extract_rss_cover_image,
     sanitize_image_url,
+)
+from pulsehub_worker.utils.http_safe import (
+    QSTHEORY_TAIL_RE,
+    extract_html_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -302,8 +302,8 @@ def _extract_qstheory_links(homepage_html: str, base_url: str) -> list[tuple[str
                 hex_id = m.group(2) or m.group(4)
                 if date_str and hex_id:
                     _add(date_str, hex_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("BeautifulSoup parse failed for qstheory homepage %s: %s", base_url, exc)
 
     for m in _QSTHEORY_ARTICLE_RE.finditer(homepage_html):
         date_str = m.group(1) or m.group(3)
@@ -343,9 +343,7 @@ def _parse_qstheory_article_html(
     if not title:
         return None
 
-    published_raw = _extract_meta_content(
-        soup, "publishdate", "pubdate", "article:published_time"
-    )
+    published_raw = _extract_meta_content(soup, "publishdate", "pubdate", "article:published_time")
     if not published_raw:
         published_raw = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]} 08:00:00"
 
@@ -354,7 +352,9 @@ def _parse_qstheory_article_html(
     cover_raw = _extract_meta_content(soup, "og:image", "twitter:image")
     cover_url = sanitize_image_url(cover_raw, base_url=article_url)
     if not cover_url:
-        content_node = soup.find(attrs={"class": re.compile(r"highlight|content|article|main", re.I)})
+        content_node = soup.find(
+            attrs={"class": re.compile(r"highlight|content|article|main", re.I)}
+        )
         cover_url = extract_rss_cover_image(
             None,
             str(content_node) if content_node is not None else article_html,
@@ -408,7 +408,9 @@ def _fetch_qstheory_html(
                     client=active_client,
                 )
                 article_html = _decode_html_bytes(resp.content)
-                candidate = _parse_qstheory_article_html(article_html, article_url, date_str, source)
+                candidate = _parse_qstheory_article_html(
+                    article_html, article_url, date_str, source
+                )
                 if candidate is not None:
                     items.append(candidate)
             except Exception as exc:

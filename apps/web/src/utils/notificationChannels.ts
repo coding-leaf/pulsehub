@@ -96,9 +96,7 @@ export const CREATABLE_CHANNEL_TYPES: CreatableNotificationChannelType[] = [
 export function filterExternalChannels(
   channels: NotificationChannelItem[],
 ): NotificationChannelItem[] {
-  return channels.filter(
-    (item) => item.channel_type !== 'in_app' && item.channel_type !== 'rss',
-  );
+  return channels.filter((item) => item.channel_type !== 'in_app' && item.channel_type !== 'rss');
 }
 
 export function filterEnabledExternalChannels(

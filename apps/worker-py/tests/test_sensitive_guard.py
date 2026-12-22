@@ -180,7 +180,10 @@ def test_tier2_leader_name_sanitization_no_double_titles() -> None:
     )
     assert sanitize_leader_names("习近平在开幕式上致辞") == "国家领导人在开幕式上致辞"
     assert sanitize_leader_names("习 近 平 主 席 出访") == "国家领导人 出访"
-    assert sanitize_leader_names("国务院总理李强出席夏季达沃斯论坛") == "国务院领导人出席夏季达沃斯论坛"
+    assert (
+        sanitize_leader_names("国务院总理李强出席夏季达沃斯论坛")
+        == "国务院领导人出席夏季达沃斯论坛"
+    )
     assert sanitize_leader_names("国家领导人主席在峰会上发言") == "国家领导人在峰会上发言"
 
     for sample in (
@@ -259,10 +262,16 @@ def test_stage1_hard_blocks_tier1_without_llm_and_passes_sanitized_leader_news()
     assert stats.passed == 1
     assert llm.calls == 1
 
-    assert stores.event_clusters.find_one({"cluster_id": "evt_t1_8964"})["safety_status"] == "blocked"
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_t1_8964"})["safety_status"] == "blocked"
+    )
     assert stores.raw_articles.find_one({"article_id": "art_t1_1"})["safety_status"] == "blocked"
-    assert stores.qdrant.points[stores.qdrant_collection][301]["payload"]["safety_status"] == "blocked"
-    assert stores.event_clusters.find_one({"cluster_id": "evt_t1_pooh"})["safety_status"] == "blocked"
+    assert (
+        stores.qdrant.points[stores.qdrant_collection][301]["payload"]["safety_status"] == "blocked"
+    )
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_t1_pooh"})["safety_status"] == "blocked"
+    )
 
     official = stores.event_clusters.find_one({"cluster_id": "evt_t2_official"})
     assert official["safety_status"] == "passed"
@@ -318,7 +327,16 @@ def test_trends_strictly_exclude_tier1_and_tier2_keywords_and_ngrams() -> None:
             "article_velocity": 5,
             "source_diversity": 3,
             "heat_score": 90.0,
-            "keywords_snapshot": ["习近平", "习近", "近平", "习 近 平", "8964", "８９６４", "小熊维尼", "算力网络"],
+            "keywords_snapshot": [
+                "习近平",
+                "习近",
+                "近平",
+                "习 近 平",
+                "8964",
+                "８９６４",
+                "小熊维尼",
+                "算力网络",
+            ],
         }
     )
 
@@ -407,7 +425,9 @@ def test_stage2_summarizer_sanitizes_leader_names_and_blocks_redline_output() ->
     outcome2 = summarize_cluster(stores2, bad_llm, "evt_sum_red")
     assert outcome2.status == "blocked"
     assert outcome2.safety_status == "blocked"
-    assert stores2.event_clusters.find_one({"cluster_id": "evt_sum_red"})["safety_status"] == "blocked"
+    assert (
+        stores2.event_clusters.find_one({"cluster_id": "evt_sum_red"})["safety_status"] == "blocked"
+    )
 
 
 def test_qa_and_digest_enforce_tier1_refusal_and_tier2_sanitization() -> None:

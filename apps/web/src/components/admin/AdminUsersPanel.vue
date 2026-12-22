@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { formatApiErrorMessage } from '@/services/api';
-import {
-  fetchAdminUsers,
-  revokeAdminUserSessions,
-  updateAdminUser,
-} from '@/services/admin';
+import { fetchAdminUsers, revokeAdminUserSessions, updateAdminUser } from '@/services/admin';
 import { useAuthStore } from '@/stores/auth';
 import type {
   AdminUserItem,
@@ -188,10 +184,16 @@ function mapAdminUserError(err: unknown, fallback: string): string {
       if (lower.includes('last') && lower.includes('admin')) {
         return '系统至少需保留一名处于启用状态的管理员，无法禁用或降级最后一名管理员';
       }
-      if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && lower.includes('disable')) {
+      if (
+        (lower.includes('own') || lower.includes('self') || lower.includes('yourself')) &&
+        lower.includes('disable')
+      ) {
         return '不允许禁用当前登录的管理员账号';
       }
-      if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && (lower.includes('demote') || lower.includes('role'))) {
+      if (
+        (lower.includes('own') || lower.includes('self') || lower.includes('yourself')) &&
+        (lower.includes('demote') || lower.includes('role'))
+      ) {
         return '不允许将当前登录的管理员降级为普通成员';
       }
       return null;
@@ -228,9 +230,7 @@ async function confirmPendingAction(): Promise<void> {
         ...action.patch,
         reason: trimmedReason || undefined,
       });
-      users.value = users.value.map((item) =>
-        item.user_id === updated.user_id ? updated : item,
-      );
+      users.value = users.value.map((item) => (item.user_id === updated.user_id ? updated : item));
       feedback.value = {
         type: 'success',
         text: `已更新「${updated.email}」（角色：${updated.role === 'admin' ? '管理员' : '成员'} · 套餐：${updated.plan_tier === 'pro' ? '专业版' : '公测免费版'} · 状态：${updated.status === 'active' ? '正常' : '已禁用'} · 会话 v${updated.token_version}）`,
@@ -309,10 +309,13 @@ defineExpose({ reload });
         <div>
           <h2 class="text-sm font-semibold text-[var(--ph-text)]">平台用户与权限治理</h2>
           <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-            禁用账号、变更角色或强制踢下线均会即时递增 <code class="font-mono">token_version</code> 并刷新会话缓存
+            禁用账号、变更角色或强制踢下线均会即时递增
+            <code class="font-mono">token_version</code> 并刷新会话缓存
           </p>
         </div>
-        <span class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-secondary)]">
+        <span
+          class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+        >
           共 {{ total }} 位用户
         </span>
       </div>
@@ -383,11 +386,18 @@ defineExpose({ reload });
 
       <!-- Loading Skeleton -->
       <div v-if="loading && !loaded" class="space-y-2" aria-busy="true">
-        <div v-for="idx in 6" :key="idx" class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+        <div
+          v-for="idx in 6"
+          :key="idx"
+          class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
       <!-- Initial Error -->
-      <div v-else-if="loadError && !loaded" class="rounded-xl border border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="loadError && !loaded"
+        class="rounded-xl border border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm text-[var(--ph-text)]">{{ loadError }}</p>
         <button
           type="button"
@@ -399,7 +409,10 @@ defineExpose({ reload });
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="users.length === 0" class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="users.length === 0"
+        class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm font-medium text-[var(--ph-text)]">当前筛选条件下暂无匹配用户</p>
         <p class="mt-1 text-xs text-[var(--ph-text-muted)]">可调整筛选条件或清空关键词后重试</p>
       </div>
@@ -409,7 +422,9 @@ defineExpose({ reload });
         <div class="min-w-0 overflow-x-auto">
           <table class="w-full min-w-[880px] border-collapse text-left text-xs">
             <thead>
-              <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+              <tr
+                class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+              >
                 <th class="px-4 py-3">用户</th>
                 <th class="px-3 py-3">角色</th>
                 <th class="px-3 py-3">套餐</th>
@@ -475,7 +490,9 @@ defineExpose({ reload });
                 <td class="ph-tabular px-3 py-3 text-right text-[var(--ph-text-secondary)]">
                   {{ item.radar_count }}
                 </td>
-                <td class="ph-tabular px-3 py-3 text-right font-mono text-[11px] text-[var(--ph-text-muted)]">
+                <td
+                  class="ph-tabular px-3 py-3 text-right font-mono text-[11px] text-[var(--ph-text-muted)]"
+                >
                   v{{ item.token_version }}
                 </td>
                 <td class="ph-tabular px-3 py-3 whitespace-nowrap text-[var(--ph-text-secondary)]">
@@ -613,8 +630,14 @@ defineExpose({ reload });
         <form class="mt-4 space-y-3.5" @submit.prevent="confirmPendingAction">
           <div>
             <div class="flex items-center justify-between gap-2">
-              <label for="admin-user-action-reason" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-                操作原因 <span class="font-normal text-[var(--ph-text-muted)]">（选填，将写入审计日志）</span>
+              <label
+                for="admin-user-action-reason"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
+                操作原因
+                <span class="font-normal text-[var(--ph-text-muted)]"
+                  >（选填，将写入审计日志）</span
+                >
               </label>
               <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
                 {{ actionReason.length }} / 200

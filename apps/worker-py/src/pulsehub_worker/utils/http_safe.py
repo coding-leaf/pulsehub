@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
 from collections.abc import Callable
@@ -21,6 +22,8 @@ FETCH_HEADERS = {
 }
 
 QSTHEORY_TAIL_RE = re.compile(r"\s*网站编辑\s*[-–—].*$", re.DOTALL)
+
+logger = logging.getLogger(__name__)
 
 
 def is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -156,8 +159,8 @@ def extract_html_text(html_or_text: str) -> str:
         )
         if extracted and len(extracted.strip()) >= 80:
             return extracted.strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("trafilatura extraction failed; falling back to BeautifulSoup: %s", exc)
 
     parser = "lxml"
     try:

@@ -31,7 +31,9 @@ const WORKER_ROLE_LABELS: Record<string, string> = {
   scheduler: '定时调度进程 (scheduler)',
 };
 
-const dependencyEntries = computed<Array<{ key: string; label: string; info: AdminDependencyStatus }>>(() => {
+const dependencyEntries = computed<
+  Array<{ key: string; label: string; info: AdminDependencyStatus }>
+>(() => {
   if (!health.value) return [];
   return [
     { key: 'mongo', label: 'MongoDB 文档存储', info: health.value.dependencies.mongo },
@@ -301,11 +303,7 @@ defineExpose({ reload });
 
       <!-- Dependency Probe Cards -->
       <div class="grid gap-3 sm:grid-cols-2">
-        <article
-          v-for="dep in dependencyEntries"
-          :key="dep.key"
-          class="ph-card rounded-xl p-5"
-        >
+        <article v-for="dep in dependencyEntries" :key="dep.key" class="ph-card rounded-xl p-5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-xs font-semibold text-[var(--ph-text)]">{{ dep.label }}</h3>
             <span
@@ -320,7 +318,10 @@ defineExpose({ reload });
           <p class="ph-tabular mt-2.5 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
             {{ formatLatency(dep.info.latency_ms) }}
           </p>
-          <p class="mt-1 truncate text-[11px] text-[var(--ph-text-muted)]" :title="dep.info.detail ?? ''">
+          <p
+            class="mt-1 truncate text-[11px] text-[var(--ph-text-muted)]"
+            :title="dep.info.detail ?? ''"
+          >
             {{ dep.info.detail || '探活响应正常' }}
           </p>
         </article>
@@ -363,7 +364,9 @@ defineExpose({ reload });
                   {{ worker.online ? '在线' : '离线' }}
                 </span>
               </div>
-              <div class="ph-tabular mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
+              <div
+                class="ph-tabular mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]"
+              >
                 <span class="truncate font-mono" :title="worker.consumer ?? ''">
                   {{ worker.consumer || '—' }}
                 </span>
@@ -452,7 +455,9 @@ defineExpose({ reload });
           <div class="min-w-0 overflow-x-auto">
             <table class="w-full min-w-[540px] border-collapse text-left text-xs">
               <thead>
-                <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+                <tr
+                  class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+                >
                   <th class="px-4 py-2.5">Stream 名称</th>
                   <th class="px-3 py-2.5 text-right">总长度 (XLEN)</th>
                   <th class="px-3 py-2.5 text-right">待确认 (Pending)</th>

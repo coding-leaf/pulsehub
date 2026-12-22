@@ -36,9 +36,9 @@ const confirmDeleteDlqIds = ref<string[] | null>(null);
 const dlqBusy = computed(() =>
   Boolean(
     replayingEntryId.value ||
-      deletingEntryId.value ||
-      batchReplayingDlq.value ||
-      batchDeletingDlq.value,
+    deletingEntryId.value ||
+    batchReplayingDlq.value ||
+    batchDeletingDlq.value,
   ),
 );
 
@@ -131,7 +131,9 @@ async function handleBatchReplayDlq(): Promise<void> {
         text: `已批量重放 ${res.succeeded} / ${res.requested} 条死信`,
       });
     } else {
-      const firstErr = res.errors[0] ? `（首个错误 ${res.errors[0].entry_id}：${res.errors[0].error}）` : '';
+      const firstErr = res.errors[0]
+        ? `（首个错误 ${res.errors[0].entry_id}：${res.errors[0].error}）`
+        : '';
       emit('feedback', {
         type: 'error',
         text: `批量重放完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条${firstErr}`,
@@ -208,7 +210,9 @@ defineExpose({ reload });
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--ph-text-secondary)]">
         <span>Redis 死信队列（<code class="text-[var(--ph-text)]">pulse:dlq</code>）</span>
-        <span class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text)]">
+        <span
+          class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text)]"
+        >
           当前滞留 {{ dlqData?.total_count ?? props.fallbackCount }} 条
         </span>
         <span
@@ -227,7 +231,11 @@ defineExpose({ reload });
           class="rounded-lg border border-[var(--ph-accent)]/50 bg-[var(--ph-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-45"
           @click="handleBatchReplayDlq"
         >
-          {{ batchReplayingDlq ? '批量重放中...' : `批量重放${selectedDlqIds.length > 0 ? ` (${selectedDlqIds.length})` : ''}` }}
+          {{
+            batchReplayingDlq
+              ? '批量重放中...'
+              : `批量重放${selectedDlqIds.length > 0 ? ` (${selectedDlqIds.length})` : ''}`
+          }}
         </button>
 
         <button
@@ -237,7 +245,11 @@ defineExpose({ reload });
           class="rounded-lg border border-[var(--ph-danger)]/45 bg-[var(--ph-danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--ph-danger)] transition-colors hover:border-[var(--ph-danger)] disabled:cursor-not-allowed disabled:opacity-45"
           @click="requestDeleteDlq(selectedDlqIds)"
         >
-          {{ batchDeletingDlq ? '批量删除中...' : `批量删除${selectedDlqIds.length > 0 ? ` (${selectedDlqIds.length})` : ''}` }}
+          {{
+            batchDeletingDlq
+              ? '批量删除中...'
+              : `批量删除${selectedDlqIds.length > 0 ? ` (${selectedDlqIds.length})` : ''}`
+          }}
         </button>
 
         <button
@@ -251,12 +263,7 @@ defineExpose({ reload });
       </div>
     </div>
 
-    <FeedbackBanner
-      v-if="dlqError && dlqLoaded"
-      type="error"
-      :text="dlqError"
-      :dismissible="false"
-    >
+    <FeedbackBanner v-if="dlqError && dlqLoaded" type="error" :text="dlqError" :dismissible="false">
       <template #actions>
         <button
           type="button"
@@ -304,7 +311,11 @@ defineExpose({ reload });
     </div>
 
     <div v-if="dlqLoading && !dlqLoaded" class="ph-card space-y-2 rounded-xl p-5" aria-busy="true">
-      <div v-for="idx in 4" :key="idx" class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+      <div
+        v-for="idx in 4"
+        :key="idx"
+        class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+      />
     </div>
 
     <div v-else-if="dlqError && !dlqLoaded" class="ph-card rounded-xl p-8 text-center">
@@ -318,7 +329,10 @@ defineExpose({ reload });
       </button>
     </div>
 
-    <div v-else-if="!dlqData || dlqData.items.length === 0" class="ph-card rounded-xl p-10 text-center">
+    <div
+      v-else-if="!dlqData || dlqData.items.length === 0"
+      class="ph-card rounded-xl p-10 text-center"
+    >
       <p class="text-sm font-medium text-[var(--ph-text)]">当前无积压死信</p>
       <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
         当异步任务超出最大重试次数时将自动进入死信队列，可在此查看载荷、重放或清理
@@ -329,7 +343,9 @@ defineExpose({ reload });
       <div class="min-w-0 overflow-x-auto">
         <table class="w-full min-w-[820px] border-collapse text-left text-xs">
           <thead>
-            <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+            <tr
+              class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+            >
               <th class="w-10 px-4 py-3">
                 <input
                   type="checkbox"
@@ -412,15 +428,21 @@ defineExpose({ reload });
 
               <tr v-if="expandedDlqIds[item.entry_id]" class="bg-[var(--ph-bg)]">
                 <td colspan="7" class="px-5 py-3.5">
-                  <div class="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--ph-text-muted)]">
+                  <div
+                    class="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--ph-text-muted)]"
+                  >
                     <span>entry_id: {{ item.entry_id }}</span>
-                    <span v-if="item.origin_entry_id">origin_entry_id: {{ item.origin_entry_id }}</span>
+                    <span v-if="item.origin_entry_id"
+                      >origin_entry_id: {{ item.origin_entry_id }}</span
+                    >
                     <span v-if="item.trace_id">trace_id: {{ item.trace_id }}</span>
                   </div>
                   <p class="mb-1.5 text-[11px] font-medium text-[var(--ph-text-muted)]">
                     脱敏原始载荷 (raw_payload)
                   </p>
-                  <pre class="max-h-64 overflow-auto rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-[var(--ph-text-secondary)]">{{ formatDlqRawPayload(item.raw_payload) }}</pre>
+                  <pre
+                    class="max-h-64 overflow-auto rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-[var(--ph-text-secondary)]"
+                    >{{ formatDlqRawPayload(item.raw_payload) }}</pre>
                 </td>
               </tr>
             </template>

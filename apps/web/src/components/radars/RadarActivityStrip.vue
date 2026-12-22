@@ -7,9 +7,7 @@ const props = defineProps<{
   totalMatchedCount: number;
 }>();
 
-const maxActivityCount = computed(() =>
-  Math.max(1, ...props.activity.map((pt) => pt.count)),
-);
+const maxActivityCount = computed(() => Math.max(1, ...props.activity.map((pt) => pt.count)));
 
 function formatShortDay(dateStr: string): string {
   if (dateStr.length >= 10) return dateStr.slice(5, 10);
@@ -25,7 +23,10 @@ function activityBarHeightPercent(count: number): number {
 <template>
   <section class="ph-card min-w-0 rounded-2xl p-5" aria-labelledby="activity-7d-heading">
     <div class="flex items-center justify-between gap-2">
-      <h2 id="activity-7d-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+      <h2
+        id="activity-7d-heading"
+        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+      >
         近 7 日追踪活跃度
       </h2>
       <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
@@ -33,10 +34,7 @@ function activityBarHeightPercent(count: number): number {
       </span>
     </div>
 
-    <div
-      v-if="activity.length > 0"
-      class="mt-4 grid grid-cols-7 items-end gap-2 pt-2"
-    >
+    <div v-if="activity.length > 0" class="mt-4 grid grid-cols-7 items-end gap-2 pt-2">
       <div
         v-for="pt in activity"
         :key="pt.date"
@@ -46,7 +44,9 @@ function activityBarHeightPercent(count: number): number {
         <span class="ph-tabular font-mono text-[10px] text-[var(--ph-text-muted)]">
           {{ pt.count }}
         </span>
-        <div class="flex h-16 w-full max-w-[32px] items-end rounded-md bg-[var(--ph-surface-subtle)] p-1">
+        <div
+          class="flex h-16 w-full max-w-[32px] items-end rounded-md bg-[var(--ph-surface-subtle)] p-1"
+        >
           <div
             :style="{ height: `${activityBarHeightPercent(pt.count)}%` }"
             :class="[

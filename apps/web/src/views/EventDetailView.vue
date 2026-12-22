@@ -17,21 +17,13 @@ const TrendSparklineChart = defineAsyncComponent(
   () => import('@/components/trends/TrendSparklineChart.vue'),
 );
 import { ApiError, formatApiErrorMessage } from '@/services/api';
-import {
-  downloadEventMarkdown,
-  fetchEventDetail,
-  requestEventSummary,
-} from '@/services/events';
+import { downloadEventMarkdown, fetchEventDetail, requestEventSummary } from '@/services/events';
 import { fetchEventTrend } from '@/services/trends';
 import { useAuthStore } from '@/stores/auth';
 import { useChannelsStore } from '@/stores/channels';
 import { useRadarsStore } from '@/stores/radars';
 import type { AdminEventBlockPayload } from '@/types/admin';
-import type {
-  EventDetail,
-  EventTrendPoint,
-  SummaryStatus,
-} from '@/types/events';
+import type { EventDetail, EventTrendPoint, SummaryStatus } from '@/types/events';
 import { formatDateTime, SUMMARY_STATUS_META } from '@/utils/format';
 
 const route = useRoute();
@@ -276,9 +268,7 @@ function handleAdminBlocked(res: AdminEventBlockPayload): void {
 function findCiteIdBySourceName(sourceName: string): string | null {
   const cites = detail.value?.citations ?? [];
   const normalized = sourceName.trim().toLowerCase();
-  const matched = cites.find(
-    (item) => item.source_name.trim().toLowerCase() === normalized,
-  );
+  const matched = cites.find((item) => item.source_name.trim().toLowerCase() === normalized);
   return matched?.cite_id ?? null;
 }
 
@@ -315,7 +305,12 @@ onUnmounted(() => {
 <template>
   <div class="mx-auto max-w-[1220px]">
     <!-- Loading Skeleton -->
-    <div v-if="loading" class="grid gap-10 lg:grid-cols-12" aria-busy="true" aria-label="正在加载事件脉络详情">
+    <div
+      v-if="loading"
+      class="grid gap-10 lg:grid-cols-12"
+      aria-busy="true"
+      aria-label="正在加载事件脉络详情"
+    >
       <div class="animate-pulse space-y-6 lg:col-span-8">
         <div class="h-4 w-28 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="h-9 w-5/6 rounded bg-[var(--ph-surface-subtle)]" />
@@ -333,7 +328,9 @@ onUnmounted(() => {
           <div class="h-24 rounded-lg bg-[var(--ph-surface-subtle)]" />
         </div>
       </div>
-      <div class="animate-pulse space-y-4 lg:col-span-4 lg:border-l lg:border-[var(--ph-border)] lg:pl-6">
+      <div
+        class="animate-pulse space-y-4 lg:col-span-4 lg:border-l lg:border-[var(--ph-border)] lg:pl-6"
+      >
         <div class="h-6 w-32 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
         <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
@@ -350,13 +347,12 @@ onUnmounted(() => {
       <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-danger)] uppercase">
         BLOCKED
       </p>
-      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">
-        事件已执行不可逆应急下架
-      </h1>
+      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">事件已执行不可逆应急下架</h1>
       <p class="mt-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        事件 <code class="font-mono text-[var(--ph-text)]">{{ blockedResult.event_id }}</code>
-        （原因：<code class="font-mono">{{ blockedResult.safety_reason }}</code>）已拦截关联原文
-        {{ blockedResult.articles_blocked }} 篇，{{
+        事件
+        <code class="font-mono text-[var(--ph-text)]">{{ blockedResult.event_id }}</code>
+        （原因：<code class="font-mono">{{ blockedResult.safety_reason }}</code
+        >）已拦截关联原文 {{ blockedResult.articles_blocked }} 篇，{{
           blockedResult.qdrant_sync_queued ? '已派发向量清理同步指令，' : ''
         }}正在返回热点广场…
       </p>
@@ -373,10 +369,12 @@ onUnmounted(() => {
       v-else-if="notFound"
       class="mx-auto max-w-lg rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-10 text-center"
     >
-      <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase">404</p>
-      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">
-        事件不存在或暂不可展示
-      </h1>
+      <p
+        class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase"
+      >
+        404
+      </p>
+      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">事件不存在或暂不可展示</h1>
       <p class="mt-1.5 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
         该事件可能已下线或暂未公开，请返回热点广场浏览其他事件。
       </p>
@@ -460,7 +458,14 @@ onUnmounted(() => {
                 class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-55"
                 @click="handleTrackEvent()"
               >
-                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <svg
+                  class="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
                   <circle cx="12" cy="12" r="9" />
                   <circle cx="12" cy="12" r="4" />
                   <path d="M12 12l4-4" />
@@ -474,7 +479,14 @@ onUnmounted(() => {
                 class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-text)] transition-colors hover:border-[var(--ph-border-strong)] hover:bg-[var(--ph-surface-subtle)] disabled:cursor-not-allowed disabled:opacity-55"
                 @click="handleExportMarkdown()"
               >
-                <svg class="h-3.5 w-3.5 text-[var(--ph-text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <svg
+                  class="h-3.5 w-3.5 text-[var(--ph-text-muted)]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  aria-hidden="true"
+                >
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
@@ -494,27 +506,39 @@ onUnmounted(() => {
           </div>
 
           <div class="flex flex-wrap items-center gap-2.5 pt-1">
-            <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--ph-accent)]">
+            <span
+              class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--ph-accent)]"
+            >
               {{ channelLabel }}
             </span>
             <span
               v-if="statusMeta && detail.summary_status !== 'ready'"
-              :class="['rounded-md px-2 py-0.5 text-xs font-medium', STATUS_PILL_STYLE[detail.summary_status]]"
+              :class="[
+                'rounded-md px-2 py-0.5 text-xs font-medium',
+                STATUS_PILL_STYLE[detail.summary_status],
+              ]"
             >
               {{ statusMeta.label }}
             </span>
-            <time :datetime="detail.updated_at" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
+            <time
+              :datetime="detail.updated_at"
+              class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]"
+            >
               更新于 {{ formatDateTime(detail.updated_at) }}
             </time>
           </div>
 
-          <h1 class="text-2xl font-semibold leading-snug tracking-[-0.02em] text-[var(--ph-text)] sm:text-[30px]">
+          <h1
+            class="text-2xl font-semibold leading-snug tracking-[-0.02em] text-[var(--ph-text)] sm:text-[30px]"
+          >
             {{ detail.title }}
           </h1>
 
           <!-- Perplexity-Style Horizontal Source Strip -->
           <div class="pt-1">
-            <p class="ph-tabular mb-2 text-[11px] font-medium tracking-wide text-[var(--ph-text-muted)]">
+            <p
+              class="ph-tabular mb-2 text-[11px] font-medium tracking-wide text-[var(--ph-text-muted)]"
+            >
               共整合 {{ detail.distinct_sources }} 家媒体 · {{ detail.article_count }} 篇报道
             </p>
             <div class="flex flex-wrap items-center gap-2">
@@ -579,7 +603,10 @@ onUnmounted(() => {
 
         <!-- Borderless Objective Summary Lead -->
         <section aria-labelledby="summary-lead-heading" class="space-y-3">
-          <h2 id="summary-lead-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+          <h2
+            id="summary-lead-heading"
+            class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+          >
             核心摘要
           </h2>
           <div
@@ -645,7 +672,9 @@ onUnmounted(() => {
 
       <!-- Right Sticky Citations Rail (4 cols on xl, borderless open rail) -->
       <aside class="min-w-0 xl:sticky xl:top-20 xl:col-span-4">
-        <div class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-6.5rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6">
+        <div
+          class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-6.5rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6"
+        >
           <CitationSourceList
             :citations="detail.citations"
             :active-cite-id="activeCiteId"

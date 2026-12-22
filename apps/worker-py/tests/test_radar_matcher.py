@@ -134,7 +134,9 @@ def test_slice2_stream_fixtures_and_schema_versions() -> None:
 
     default_env = StreamEnvelope.create("radar.matched", {"ok": True})
     assert default_env.schema_version == "1.0"
-    v02_env = StreamEnvelope.create("summary.requested", {"cluster_id": "evt_1"}, schema_version="0.2")
+    v02_env = StreamEnvelope.create(
+        "summary.requested", {"cluster_id": "evt_1"}, schema_version="0.2"
+    )
     assert v02_env.schema_version == "0.2"
 
 
@@ -299,17 +301,24 @@ def test_sync_radar_rule_upsert_backfill_top5_disable_and_delete() -> None:
     disabled_outcome = sync_radar_rule(stores, disabled_env, embedder=_DeterministicEmbedder())
     assert disabled_outcome.action == "disabled_deleted"
     assert expected_pid not in stores.qdrant.points["radars_vec"]
-    assert stores.radar_rules.find_one({"radar_id": radar_payload["radar_id"]})["qdrant_point_id"] is None
+    assert (
+        stores.radar_rules.find_one({"radar_id": radar_payload["radar_id"]})["qdrant_point_id"]
+        is None
+    )
 
     # Re-upsert and then radar.deleted
     stores.radar_rules.update_one(
         {"radar_id": radar_payload["radar_id"]},
         {"$set": {"enabled": True}},
     )
-    sync_radar_rule(stores, StreamEnvelope.from_redis_fields(sync_raw), embedder=_DeterministicEmbedder())
+    sync_radar_rule(
+        stores, StreamEnvelope.from_redis_fields(sync_raw), embedder=_DeterministicEmbedder()
+    )
     assert expected_pid in stores.qdrant.points["radars_vec"]
 
-    del_env = StreamEnvelope.create("radar.deleted", {"radar_id": radar_payload["radar_id"]}, producer="api-java")
+    del_env = StreamEnvelope.create(
+        "radar.deleted", {"radar_id": radar_payload["radar_id"]}, producer="api-java"
+    )
     del_outcome = sync_radar_rule(stores, del_env)
     assert del_outcome.action == "deleted"
     assert expected_pid not in stores.qdrant.points["radars_vec"]
@@ -475,7 +484,9 @@ def test_runner_triggers_radar_matching_and_isolates_exceptions(monkeypatch) -> 
     )
 
     class _FakeRunnerLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+        def complete_json(
+            self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None
+        ):
             if '"results"' in system_prompt:
                 cids = re.findall(r"evt_[0-9a-f]+", user_prompt)
                 return json.dumps(
@@ -537,7 +548,9 @@ def test_runner_triggers_radar_matching_and_isolates_exceptions(monkeypatch) -> 
     assert report.stage2_ready == 1
     matches = stores.redis.streams.get(STREAM_RADAR_MATCHES, [])
     assert len(matches) == 1
-    assert StreamEnvelope.from_redis_fields(matches[0][1]).payload_dict()["radar_id"] == "rad_runner_1"
+    assert (
+        StreamEnvelope.from_redis_fields(matches[0][1]).payload_dict()["radar_id"] == "rad_runner_1"
+    )
 
     # Exception in match_event_against_radars must NOT fail run_once
     def _boom(*_args, **_kwargs):

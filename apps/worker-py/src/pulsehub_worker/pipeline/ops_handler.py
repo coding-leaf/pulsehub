@@ -32,8 +32,10 @@ def _handle_crawl_trigger(
         source_id = None
 
     eff_embedder = embedder if embedder is not None else build_embedder(settings)
-    eff_llm = llm if llm is not None else (
-        DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
+    eff_llm = (
+        llm
+        if llm is not None
+        else (DeepSeekLlmClient(settings) if settings.deepseek_api_key else None)
     )
 
     kwargs: dict[str, Any] = {

@@ -24,7 +24,11 @@ const QUOTA_ORDER: QuotaMeta[] = [
   { metric: 'ai_qa', label: 'AI 问答', description: '热点事件与追踪雷达问答次数' },
   { metric: 'radar_digests', label: '主题简报', description: '主题雷达每日汇总简报生成' },
   { metric: 'radar_matches', label: '雷达命中', description: '热点事件命中规则与站内投递' },
-  { metric: 'webhook_pushes', label: '外部消息推送', description: '飞书、钉钉、企微与邮件自动提醒' },
+  {
+    metric: 'webhook_pushes',
+    label: '外部消息推送',
+    description: '飞书、钉钉、企微与邮件自动提醒',
+  },
   { metric: 'exports', label: '简报导出', description: '事件简报 (.md) 下载导出' },
   { metric: 'api_requests', label: '每日访问额度', description: '个人账户每日 API 请求次数' },
 ];
@@ -284,11 +288,11 @@ onMounted(() => {
 <template>
   <div class="min-w-0 space-y-6">
     <!-- Page Header -->
-    <header class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--ph-border)] pb-5">
+    <header
+      class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--ph-border)] pb-5"
+    >
       <div class="min-w-0">
-        <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">
-          个人中心
-        </p>
+        <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">个人中心</p>
         <h1 class="mt-1 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
           账户与配额中心
         </h1>
@@ -345,7 +349,9 @@ onMounted(() => {
                     {{ roleLabel }}
                   </span>
                 </div>
-                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ph-text-muted)]">
+                <div
+                  class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--ph-text-muted)]"
+                >
                   <span class="truncate">{{ authStore.user?.email || '—' }}</span>
                   <span
                     v-if="isEmailVerified"
@@ -378,8 +384,15 @@ onMounted(() => {
           </div>
 
           <!-- Inline Display Name Edit Form -->
-          <form class="mt-6 border-t border-[var(--ph-border)] pt-5" novalidate @submit.prevent="handleSaveDisplayName">
-            <label for="account-display-name" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <form
+            class="mt-6 border-t border-[var(--ph-border)] pt-5"
+            novalidate
+            @submit.prevent="handleSaveDisplayName"
+          >
+            <label
+              for="account-display-name"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               修改显示昵称
             </label>
             <div class="mt-2 flex flex-wrap items-center gap-2.5">
@@ -430,11 +443,13 @@ onMounted(() => {
         <section class="ph-card min-w-0 rounded-2xl p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 class="text-base font-semibold text-[var(--ph-text)]">
-                今日配额与雷达用量
-              </h2>
+              <h2 class="text-base font-semibold text-[var(--ph-text)]">今日配额与雷达用量</h2>
               <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-                统计日期 <span class="ph-tabular font-medium text-[var(--ph-text-secondary)]">{{ quotaDayLabel }}</span> · 每日 08:00（北京时间）重置
+                统计日期
+                <span class="ph-tabular font-medium text-[var(--ph-text-secondary)]">{{
+                  quotaDayLabel
+                }}</span>
+                · 每日 08:00（北京时间）重置
               </p>
             </div>
             <RouterLink
@@ -483,7 +498,9 @@ onMounted(() => {
                 <span class="truncate text-xs font-semibold text-[var(--ph-text)]">
                   {{ item.label }}
                 </span>
-                <span class="ph-tabular shrink-0 text-xs font-medium text-[var(--ph-text-secondary)]">
+                <span
+                  class="ph-tabular shrink-0 text-xs font-medium text-[var(--ph-text-secondary)]"
+                >
                   {{ item.used }} / {{ item.limit }}
                 </span>
               </div>
@@ -505,17 +522,16 @@ onMounted(() => {
                     :style="{ width: `${item.percent}%` }"
                   />
                 </div>
-                <span class="ph-tabular w-9 shrink-0 text-right text-[11px] text-[var(--ph-text-muted)]">
+                <span
+                  class="ph-tabular w-9 shrink-0 text-right text-[11px] text-[var(--ph-text-muted)]"
+                >
                   {{ item.percent }}%
                 </span>
               </div>
             </div>
           </div>
           <!-- Bound Push Channels Summary -->
-          <PushChannelsSummaryBanner
-            class="mt-4"
-            variant="inline"
-          />
+          <PushChannelsSummaryBanner class="mt-4" variant="inline" />
         </section>
       </div>
 
@@ -523,16 +539,17 @@ onMounted(() => {
       <div class="min-w-0 space-y-6 lg:col-span-5">
         <!-- 3. Password & Session Security Card -->
         <section class="ph-card min-w-0 rounded-2xl p-6">
-          <h2 class="text-base font-semibold text-[var(--ph-text)]">
-            密码与会话安全
-          </h2>
+          <h2 class="text-base font-semibold text-[var(--ph-text)]">密码与会话安全</h2>
           <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
             修改密码后，其他已登录设备将自动退出，当前设备保持在线。
           </p>
 
           <form class="mt-5 space-y-3.5" novalidate @submit.prevent="handleChangePassword">
             <div>
-              <label for="account-current-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="account-current-password"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 当前密码
               </label>
               <PasswordInput
@@ -547,7 +564,10 @@ onMounted(() => {
             </div>
 
             <div>
-              <label for="account-new-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="account-new-password"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 新密码
               </label>
               <PasswordInput
@@ -567,7 +587,10 @@ onMounted(() => {
             </div>
 
             <div>
-              <label for="account-confirm-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="account-confirm-password"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 确认新密码
               </label>
               <PasswordInput
@@ -608,9 +631,7 @@ onMounted(() => {
 
           <!-- Session Revocation Controls -->
           <div class="mt-6 border-t border-[var(--ph-border)] pt-5">
-            <h3 class="text-xs font-semibold text-[var(--ph-text)]">
-              设备会话管理
-            </h3>
+            <h3 class="text-xs font-semibold text-[var(--ph-text)]">设备会话管理</h3>
             <p class="mt-1 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
               退出后当前设备将立即失效；如怀疑账号异常，可一键下线所有设备。
             </p>

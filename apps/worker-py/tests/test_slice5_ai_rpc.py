@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from fakes import make_fake_stores
 from pulsehub_worker.ai.digest_engine import (
     NO_PASSED_EVENTS_MESSAGE,
@@ -616,14 +617,20 @@ def test_ai_requests_stream_rpc_reply_dlq_and_cli_consume(monkeypatch) -> None:
     )
 
     class _DualLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+        def complete_json(
+            self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None
+        ):
             if "key_changes" in system_prompt:
                 return json.dumps(
                     {
                         "contains_investment_advice": False,
                         "summary": "制造业数字化方案公布 [A1-S1]。",
                         "key_changes": [
-                            {"fact": "方案公布普及率达到85%。", "event_id": "evt_passed_1", "cite_id": "A1-S1"}
+                            {
+                                "fact": "方案公布普及率达到85%。",
+                                "event_id": "evt_passed_1",
+                                "cite_id": "A1-S1",
+                            }
                         ],
                     }
                 )
@@ -739,7 +746,9 @@ def test_consume_ai_requests_forever_retries_transient_group_init_failure(monkey
     )
 
     class _OkLlm:
-        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+        def complete_json(
+            self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None
+        ):
             return json.dumps(
                 {
                     "insufficient_evidence": False,

@@ -132,12 +132,7 @@ defineExpose({ reload });
       @dismiss="feedback = null"
     />
 
-    <FeedbackBanner
-      v-if="loadError && loaded"
-      type="error"
-      :text="loadError"
-      :dismissible="false"
-    >
+    <FeedbackBanner v-if="loadError && loaded" type="error" :text="loadError" :dismissible="false">
       <template #actions>
         <button
           type="button"
@@ -155,7 +150,9 @@ defineExpose({ reload });
         <div class="min-w-0">
           <h2 class="text-sm font-semibold text-[var(--ph-text)]">按事件 ID 快捷应急下架</h2>
           <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
-            直接输入事件或事件簇 ID（如 <code class="font-mono text-[var(--ph-text-secondary)]">evt_...</code>）立即执行四端联动不可逆拦截
+            直接输入事件或事件簇 ID（如
+            <code class="font-mono text-[var(--ph-text-secondary)]">evt_...</code
+            >）立即执行四端联动不可逆拦截
           </p>
         </div>
       </div>
@@ -219,11 +216,18 @@ defineExpose({ reload });
 
       <!-- Loading Skeleton -->
       <div v-if="loading && !loaded" class="space-y-2" aria-busy="true">
-        <div v-for="idx in 6" :key="idx" class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+        <div
+          v-for="idx in 6"
+          :key="idx"
+          class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
       <!-- Initial Error -->
-      <div v-else-if="loadError && !loaded" class="rounded-xl border border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="loadError && !loaded"
+        class="rounded-xl border border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm text-[var(--ph-text)]">{{ loadError }}</p>
         <button
           type="button"
@@ -235,7 +239,10 @@ defineExpose({ reload });
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="items.length === 0" class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="items.length === 0"
+        class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm font-medium text-[var(--ph-text)]">未检索到符合条件的公开事件</p>
         <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
           可更换关键词重试，或使用上方「按事件 ID 快捷应急下架」直接处理指定事件
@@ -247,7 +254,9 @@ defineExpose({ reload });
         <div class="min-w-0 overflow-x-auto">
           <table class="w-full min-w-[740px] border-collapse text-left text-xs">
             <thead>
-              <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+              <tr
+                class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+              >
                 <th class="px-4 py-3">事件标题 / ID</th>
                 <th class="px-3 py-3">频道</th>
                 <th class="px-3 py-3 text-right">媒体 / 报道</th>
@@ -275,7 +284,9 @@ defineExpose({ reload });
                 <td class="px-3 py-3 whitespace-nowrap text-[var(--ph-text-secondary)]">
                   {{ resolveChannelLabel(item.channel_key) }}
                 </td>
-                <td class="ph-tabular px-3 py-3 text-right whitespace-nowrap text-[var(--ph-text-secondary)]">
+                <td
+                  class="ph-tabular px-3 py-3 text-right whitespace-nowrap text-[var(--ph-text-secondary)]"
+                >
                   {{ item.distinct_sources }} 家 / {{ item.article_count }} 篇
                 </td>
                 <td class="ph-tabular px-3 py-3 whitespace-nowrap text-[var(--ph-text-secondary)]">

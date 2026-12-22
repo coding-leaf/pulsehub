@@ -174,10 +174,7 @@ const activeBreakdownItems = computed<AdminAiOperationBreakdownItem[]>(() => {
   });
 
   const otherItem = byKey.get('other');
-  if (
-    otherItem &&
-    (otherItem.calls > 0 || otherItem.total_tokens > 0 || otherItem.cost_usd > 0)
-  ) {
+  if (otherItem && (otherItem.calls > 0 || otherItem.total_tokens > 0 || otherItem.cost_usd > 0)) {
     ordered.push(otherItem);
   }
 
@@ -427,10 +424,10 @@ defineExpose({
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-2.5">
-              <h2 class="text-sm font-semibold text-[var(--ph-text)]">
-                今日 AI 运行态与急停开关
-              </h2>
-              <span :class="['rounded-md px-2 py-0.5 text-[11px] font-medium', statusMeta.badgeClass]">
+              <h2 class="text-sm font-semibold text-[var(--ph-text)]">今日 AI 运行态与急停开关</h2>
+              <span
+                :class="['rounded-md px-2 py-0.5 text-[11px] font-medium', statusMeta.badgeClass]"
+              >
                 {{ statusMeta.label }}
               </span>
             </div>
@@ -514,7 +511,9 @@ defineExpose({
                 / {{ formatTokens(billing.today.token_limit) }} Tokens
               </span>
             </p>
-            <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+            <div
+              class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]"
+            >
               <div
                 :class="['h-full rounded-full transition-all', statusMeta.barClass]"
                 :style="{ width: `${todayTokenPercent}%` }"
@@ -542,7 +541,9 @@ defineExpose({
                 / {{ formatUsd(billing.today.budget_limit_usd) }}
               </span>
             </p>
-            <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+            <div
+              class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]"
+            >
               <div
                 :class="['h-full rounded-full transition-all', statusMeta.barClass]"
                 :style="{ width: `${todayCostPercent}%` }"
@@ -550,7 +551,8 @@ defineExpose({
             </div>
             <p class="ph-tabular mt-2 text-[11px] text-[var(--ph-text-muted)]">
               ≈ {{ formatCny(billing.today.total_cost_cny) }} / 上限约
-              {{ formatCny(todayCostLimitCny) }}（汇率 {{ billing.config.usd_to_cny_rate.toFixed(2) }}）
+              {{ formatCny(todayCostLimitCny) }}（汇率
+              {{ billing.config.usd_to_cny_rate.toFixed(2) }}）
             </p>
           </div>
         </div>
@@ -560,9 +562,7 @@ defineExpose({
       <article class="ph-card min-w-0 rounded-xl p-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <h2 class="text-sm font-semibold text-[var(--ph-text)]">
-              运行时限额与计费单价配置
-            </h2>
+            <h2 class="text-sm font-semibold text-[var(--ph-text)]">运行时限额与计费单价配置</h2>
             <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
               修改单价仅作用于后续新账单，保存后免重启实时生效
             </p>
@@ -647,7 +647,9 @@ defineExpose({
             </label>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-3">
+          <div
+            class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-3"
+          >
             <p class="text-[11px] text-[var(--ph-text-muted)]">
               上次更新：{{ billing.config.updated_by || '系统默认' }} ·
               {{ formatDateTime(billing.config.updated_at) }}
@@ -730,15 +732,21 @@ defineExpose({
               <span class="truncate text-xs font-semibold text-[var(--ph-text)]">
                 {{ item.label }}
               </span>
-              <span class="ph-tabular shrink-0 rounded-md bg-[var(--ph-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]">
+              <span
+                class="ph-tabular shrink-0 rounded-md bg-[var(--ph-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+              >
                 占比 {{ item.share_pct.toFixed(1) }}%
               </span>
             </div>
 
-            <div class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+            <div
+              class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]"
+            >
               <div
                 class="h-full rounded-full bg-[var(--ph-accent)] transition-all"
-                :style="{ width: `${Math.min(100, Math.max(item.share_pct > 0 ? 3 : 0, item.share_pct))}%` }"
+                :style="{
+                  width: `${Math.min(100, Math.max(item.share_pct > 0 ? 3 : 0, item.share_pct))}%`,
+                }"
               />
             </div>
 
@@ -754,8 +762,8 @@ defineExpose({
             </div>
 
             <p class="ph-tabular mt-1.5 text-[11px] text-[var(--ph-text-muted)]">
-              调用 {{ formatTokens(item.calls) }} 次 · 输入
-              {{ formatTokens(item.prompt_tokens) }} / 输出
+              调用 {{ formatTokens(item.calls) }} 次 · 输入 {{ formatTokens(item.prompt_tokens) }} /
+              输出
               {{ formatTokens(item.completion_tokens) }}
             </p>
           </div>
@@ -766,9 +774,7 @@ defineExpose({
       <article class="ph-card min-w-0 rounded-xl p-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
-            <h2 class="text-sm font-semibold text-[var(--ph-text)]">
-              计费趋势与每日明细账单
-            </h2>
+            <h2 class="text-sm font-semibold text-[var(--ph-text)]">计费趋势与每日明细账单</h2>
             <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
               按 UTC 日期统计 Token 消耗量、折算费用与拦截记录
             </p>
@@ -850,7 +856,9 @@ defineExpose({
         <div class="mt-5 min-w-0 overflow-x-auto rounded-lg border border-[var(--ph-border)]">
           <table class="w-full min-w-[740px] border-collapse text-left text-xs">
             <thead>
-              <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+              <tr
+                class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+              >
                 <th class="px-4 py-2.5">日期</th>
                 <th class="px-3 py-2.5 text-right">调用次数</th>
                 <th class="px-3 py-2.5 text-right">输入 Token</th>
@@ -863,7 +871,9 @@ defineExpose({
             </thead>
             <tbody class="divide-y divide-[var(--ph-border)]">
               <tr v-for="row in sortedDailyDesc" :key="row.day">
-                <td class="ph-tabular whitespace-nowrap px-4 py-2.5 font-medium text-[var(--ph-text)]">
+                <td
+                  class="ph-tabular whitespace-nowrap px-4 py-2.5 font-medium text-[var(--ph-text)]"
+                >
                   {{ row.day }}
                 </td>
                 <td class="ph-tabular px-3 py-2.5 text-right text-[var(--ph-text-secondary)]">
@@ -878,9 +888,13 @@ defineExpose({
                 <td class="ph-tabular px-3 py-2.5 text-right font-medium text-[var(--ph-text)]">
                   {{ formatTokens(row.total_tokens) }}
                 </td>
-                <td class="ph-tabular whitespace-nowrap px-3 py-2.5 text-right text-[var(--ph-text)]">
+                <td
+                  class="ph-tabular whitespace-nowrap px-3 py-2.5 text-right text-[var(--ph-text)]"
+                >
                   {{ formatUsd(row.total_cost_usd) }}
-                  <span class="text-[var(--ph-text-muted)]">/ {{ formatCny(row.total_cost_cny) }}</span>
+                  <span class="text-[var(--ph-text-muted)]"
+                    >/ {{ formatCny(row.total_cost_cny) }}</span
+                  >
                 </td>
                 <td class="ph-tabular px-3 py-2.5 text-right text-[var(--ph-text-secondary)]">
                   {{ formatTokens(row.blocked_count) }}
@@ -898,10 +912,10 @@ defineExpose({
               </tr>
             </tbody>
             <tfoot>
-              <tr class="border-t-2 border-[var(--ph-border-strong)] bg-[var(--ph-bg)] font-semibold text-[var(--ph-text)]">
-                <td class="whitespace-nowrap px-4 py-3">
-                  {{ billing.period_days }} 日合计
-                </td>
+              <tr
+                class="border-t-2 border-[var(--ph-border-strong)] bg-[var(--ph-bg)] font-semibold text-[var(--ph-text)]"
+              >
+                <td class="whitespace-nowrap px-4 py-3">{{ billing.period_days }} 日合计</td>
                 <td class="ph-tabular px-3 py-3 text-right">
                   {{ formatTokens(billing.period_summary.call_count) }}
                 </td>
@@ -923,7 +937,9 @@ defineExpose({
                 <td class="ph-tabular px-3 py-3 text-right">
                   {{ formatTokens(billing.period_summary.blocked_count) }}
                 </td>
-                <td class="px-4 py-3 text-right text-[11px] font-normal text-[var(--ph-text-muted)]">
+                <td
+                  class="px-4 py-3 text-right text-[11px] font-normal text-[var(--ph-text-muted)]"
+                >
                   汇总
                 </td>
               </tr>

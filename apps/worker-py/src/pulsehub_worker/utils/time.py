@@ -14,7 +14,11 @@ def utc_now() -> datetime:
 def ensure_utc(value: Any, fallback: datetime | None = None) -> datetime | None:
     """Normalize a datetime or ISO-8601 string to timezone-aware UTC, returning fallback otherwise."""
     if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        return (
+            value.replace(tzinfo=timezone.utc)
+            if value.tzinfo is None
+            else value.astimezone(timezone.utc)
+        )
     if isinstance(value, str):
         cleaned = value.strip()
         if cleaned:

@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { formatApiErrorMessage } from '@/services/api';
-import {
-  createAdminChannel,
-  fetchAdminChannels,
-  updateAdminChannel,
-} from '@/services/admin';
+import { createAdminChannel, fetchAdminChannels, updateAdminChannel } from '@/services/admin';
 import type { AdminChannelItem } from '@/types/admin';
 import { formatDateTime } from '@/utils/format';
 
@@ -297,7 +293,8 @@ defineExpose({ reload });
         <div>
           <h2 class="text-sm font-semibold text-[var(--ph-text)]">频道与合规策略管理</h2>
           <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-            直接控制公开广场顶部分类标签（资讯频道）的排序、名称与启停，以及 AI 审核与摘要时的财经禁投顾、禁荐股等合规规则（不提供硬删除以避免悬空历史事件）。
+            直接控制公开广场顶部分类标签（资讯频道）的排序、名称与启停，以及 AI
+            审核与摘要时的财经禁投顾、禁荐股等合规规则（不提供硬删除以避免悬空历史事件）。
             <span class="text-[var(--ph-text-secondary)]">{{ LOCKED_COMPLIANCE_HINT }}。</span>
           </p>
         </div>
@@ -323,11 +320,18 @@ defineExpose({ reload });
 
       <!-- Loading Skeleton -->
       <div v-if="loading && !loaded" class="space-y-2" aria-busy="true">
-        <div v-for="idx in 5" :key="idx" class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+        <div
+          v-for="idx in 5"
+          :key="idx"
+          class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
       <!-- Initial Error -->
-      <div v-else-if="loadError && !loaded" class="rounded-xl border border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="loadError && !loaded"
+        class="rounded-xl border border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm text-[var(--ph-text)]">{{ loadError }}</p>
         <button
           type="button"
@@ -339,9 +343,14 @@ defineExpose({ reload });
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="sortedChannels.length === 0" class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="sortedChannels.length === 0"
+        class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm font-medium text-[var(--ph-text)]">暂无频道配置</p>
-        <p class="mt-1 text-xs text-[var(--ph-text-muted)]">点击右上角「新建频道」添加第一个资讯频道</p>
+        <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
+          点击右上角「新建频道」添加第一个资讯频道
+        </p>
       </div>
 
       <!-- Table -->
@@ -349,7 +358,9 @@ defineExpose({ reload });
         <div class="min-w-0 overflow-x-auto">
           <table class="w-full min-w-[760px] border-collapse text-left text-xs">
             <thead>
-              <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+              <tr
+                class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+              >
                 <th class="px-4 py-3 text-right whitespace-nowrap">排序</th>
                 <th class="px-3 py-3">频道名称 / 标识</th>
                 <th class="px-3 py-3">描述</th>
@@ -365,7 +376,9 @@ defineExpose({ reload });
                 :key="item.channel_key"
                 class="transition-colors hover:bg-[var(--ph-surface-subtle)]/50"
               >
-                <td class="ph-tabular px-4 py-3 text-right font-mono text-[var(--ph-text-secondary)]">
+                <td
+                  class="ph-tabular px-4 py-3 text-right font-mono text-[var(--ph-text-secondary)]"
+                >
                   {{ item.sort_order }}
                 </td>
                 <td class="px-3 py-3">
@@ -388,20 +401,31 @@ defineExpose({ reload });
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span
                       v-if="item.compliance_policy?.forbid_investment_advice"
-                      :title="item.channel_key === LOCKED_COMPLIANCE_CHANNEL ? LOCKED_COMPLIANCE_HINT : '禁止输出投资建议'"
+                      :title="
+                        item.channel_key === LOCKED_COMPLIANCE_CHANNEL
+                          ? LOCKED_COMPLIANCE_HINT
+                          : '禁止输出投资建议'
+                      "
                       class="rounded-md bg-[var(--ph-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-warning)]"
                     >
                       禁投顾
                     </span>
                     <span
                       v-if="item.compliance_policy?.forbid_stock_recommendation"
-                      :title="item.channel_key === LOCKED_COMPLIANCE_CHANNEL ? LOCKED_COMPLIANCE_HINT : '禁止推荐个股'"
+                      :title="
+                        item.channel_key === LOCKED_COMPLIANCE_CHANNEL
+                          ? LOCKED_COMPLIANCE_HINT
+                          : '禁止推荐个股'
+                      "
                       class="rounded-md bg-[var(--ph-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-warning)]"
                     >
                       禁荐股
                     </span>
                     <span
-                      v-if="!item.compliance_policy?.forbid_investment_advice && !item.compliance_policy?.forbid_stock_recommendation"
+                      v-if="
+                        !item.compliance_policy?.forbid_investment_advice &&
+                        !item.compliance_policy?.forbid_stock_recommendation
+                      "
                       class="text-[11px] text-[var(--ph-text-muted)]"
                     >
                       常规合规
@@ -439,7 +463,9 @@ defineExpose({ reload });
                       ]"
                       @click="handleToggleEnabled(item)"
                     >
-                      {{ togglingKey === item.channel_key ? '处理中' : item.enabled ? '停用' : '启用' }}
+                      {{
+                        togglingKey === item.channel_key ? '处理中' : item.enabled ? '停用' : '启用'
+                      }}
                     </button>
                     <button
                       type="button"
@@ -469,11 +495,18 @@ defineExpose({ reload });
       <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <h3 id="admin-channel-modal-title" class="text-base font-semibold text-[var(--ph-text)]">
+            <h3
+              id="admin-channel-modal-title"
+              class="text-base font-semibold text-[var(--ph-text)]"
+            >
               {{ modalMode === 'create' ? '新建频道' : '编辑频道' }}
             </h3>
             <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-              {{ modalMode === 'create' ? '创建新的资讯频道并设置合规约束' : `修改频道 ${form.channel_key} 的展示与合规配置` }}
+              {{
+                modalMode === 'create'
+                  ? '创建新的资讯频道并设置合规约束'
+                  : `修改频道 ${form.channel_key} 的展示与合规配置`
+              }}
             </p>
           </div>
           <button
@@ -488,7 +521,10 @@ defineExpose({ reload });
 
         <form class="mt-4 space-y-3.5" novalidate @submit.prevent="handleSubmit">
           <div>
-            <label for="admin-channel-key" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="admin-channel-key"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               频道标识 (channel_key) <span class="text-[var(--ph-danger)]">*</span>
             </label>
             <input
@@ -505,7 +541,10 @@ defineExpose({ reload });
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div class="sm:col-span-2">
-              <label for="admin-channel-name" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-channel-name"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 显示名称 <span class="text-[var(--ph-danger)]">*</span>
               </label>
               <input
@@ -520,7 +559,10 @@ defineExpose({ reload });
             </div>
 
             <div>
-              <label for="admin-channel-sort" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-channel-sort"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 排序 (0–999)
               </label>
               <input
@@ -538,7 +580,10 @@ defineExpose({ reload });
 
           <div>
             <div class="flex items-center justify-between gap-2">
-              <label for="admin-channel-desc" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-channel-desc"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 频道描述
               </label>
               <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
@@ -567,7 +612,9 @@ defineExpose({ reload });
           </label>
 
           <!-- Compliance Policy -->
-          <div class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-3.5 space-y-2.5">
+          <div
+            class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-3.5 space-y-2.5"
+          >
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-semibold text-[var(--ph-text)]">合规约束策略</span>
               <span
@@ -581,7 +628,11 @@ defineExpose({ reload });
             <label
               :title="isLockedComplianceChannel ? LOCKED_COMPLIANCE_HINT : undefined"
               class="flex items-center gap-2 text-xs"
-              :class="isLockedComplianceChannel ? 'cursor-not-allowed text-[var(--ph-text-secondary)]' : 'cursor-pointer text-[var(--ph-text)]'"
+              :class="
+                isLockedComplianceChannel
+                  ? 'cursor-not-allowed text-[var(--ph-text-secondary)]'
+                  : 'cursor-pointer text-[var(--ph-text)]'
+              "
             >
               <input
                 v-model="form.forbid_investment_advice"
@@ -595,7 +646,11 @@ defineExpose({ reload });
             <label
               :title="isLockedComplianceChannel ? LOCKED_COMPLIANCE_HINT : undefined"
               class="flex items-center gap-2 text-xs"
-              :class="isLockedComplianceChannel ? 'cursor-not-allowed text-[var(--ph-text-secondary)]' : 'cursor-pointer text-[var(--ph-text)]'"
+              :class="
+                isLockedComplianceChannel
+                  ? 'cursor-not-allowed text-[var(--ph-text-secondary)]'
+                  : 'cursor-pointer text-[var(--ph-text)]'
+              "
             >
               <input
                 v-model="form.forbid_stock_recommendation"

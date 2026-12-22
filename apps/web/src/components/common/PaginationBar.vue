@@ -32,7 +32,9 @@ const emit = defineEmits<{
     ]"
   >
     <span class="ph-tabular">
-      第 {{ page }} / {{ totalPages }} 页<template v-if="showTotal && total !== undefined">（共 {{ total }} 条）</template>
+      第 {{ page }} / {{ totalPages }} 页<template v-if="showTotal && total !== undefined"
+        >（共 {{ total }} 条）</template
+      >
     </span>
     <div class="flex items-center gap-2">
       <button

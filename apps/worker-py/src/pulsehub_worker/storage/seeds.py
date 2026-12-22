@@ -112,8 +112,17 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
     _source("qbitai", "量子位", "domestic", "rss", "https://www.qbitai.com/feed", "ai_tech"),
     _source("36kr", "36氪", "domestic", "rss", "https://36kr.com/feed", "ai_tech"),
     _source("infoq_cn", "InfoQ 中国", "domestic", "rss", "https://www.infoq.cn/feed", "ai_tech"),
-    _source("solidot", "Solidot", "domestic", "rss", "https://www.solidot.org/index.rss", "ai_tech"),
-    _source("people_tech", "人民网科技", "domestic", "rss", "http://www.people.com.cn/rss/it.xml", "ai_tech"),
+    _source(
+        "solidot", "Solidot", "domestic", "rss", "https://www.solidot.org/index.rss", "ai_tech"
+    ),
+    _source(
+        "people_tech",
+        "人民网科技",
+        "domestic",
+        "rss",
+        "http://www.people.com.cn/rss/it.xml",
+        "ai_tech",
+    ),
     _source(
         "mit_tech_review",
         "MIT Technology Review",

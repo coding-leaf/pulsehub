@@ -10,13 +10,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import (
     audit_cited_text_and_items,
     build_numbered_corpus,
     sync_used_citations,
 )
-from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
@@ -35,7 +35,9 @@ MAX_KEY_CHANGES_PER_EVENT = 2
 
 NO_PASSED_EVENTS_MESSAGE = "这个追踪主题暂时还没有匹配到新动态，待有新进展后再来生成主题简报。"
 BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
-SAFETY_REFUSED_MESSAGE = "本次主题简报涉及投顾或敏感内容限制，暂无法展示，请直接查看下方原报道进展。"
+SAFETY_REFUSED_MESSAGE = (
+    "本次主题简报涉及投顾或敏感内容限制，暂无法展示，请直接查看下方原报道进展。"
+)
 
 _DIGEST_SYSTEM_PROMPT = """你是 PulseHub 的专题主编，负责基于追踪事件的参考素材撰写简明、清晰的阶段主题简报。
 你必须严格遵守以下规则：
@@ -139,7 +141,10 @@ def _select_passed_events_and_articles(
     for bucket in by_cluster.values():
         bucket.sort(
             key=lambda a: (
-                ensure_utc(a.get("published_at") or a.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)),
+                ensure_utc(
+                    a.get("published_at") or a.get("fetched_at"),
+                    datetime.min.replace(tzinfo=timezone.utc),
+                ),
                 int(a.get("content_len") or 0),
             ),
             reverse=True,
@@ -225,10 +230,7 @@ def generate_radar_digest(
             "message": "主题简报暂时生成失败，请稍后重试",
         }
 
-    if (
-        parsed.get("contains_investment_advice")
-        or parsed.get("contains_stock_recommendation")
-    ):
+    if parsed.get("contains_investment_advice") or parsed.get("contains_stock_recommendation"):
         return {
             "ok": False,
             "error_code": "SAFETY_REFUSED",

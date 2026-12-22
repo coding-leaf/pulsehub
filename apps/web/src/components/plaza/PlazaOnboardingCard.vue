@@ -9,20 +9,16 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section
-    v-if="!dismissed"
-    aria-label="快速上手 PulseHub"
-    class="ph-card rounded-2xl p-4 sm:p-5"
-  >
+  <section v-if="!dismissed" aria-label="快速上手 PulseHub" class="ph-card rounded-2xl p-4 sm:p-5">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
-          <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]">
+          <span
+            class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]"
+          >
             新手指引
           </span>
-          <h2 class="text-sm font-semibold text-[var(--ph-text)]">
-            快速上手 PulseHub
-          </h2>
+          <h2 class="text-sm font-semibold text-[var(--ph-text)]">快速上手 PulseHub</h2>
         </div>
         <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
           三步建立你的多源资讯追踪与每日定时简报工作流
@@ -39,15 +35,20 @@ const emit = defineEmits<{
     </div>
 
     <div class="mt-3.5 grid gap-3 sm:grid-cols-3">
-      <div class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5">
+      <div
+        class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5"
+      >
         <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)]">
-          <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
+          <span
+            class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]"
+          >
             1
           </span>
           <span>浏览热点与 AI 问答</span>
         </div>
         <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-secondary)]">
-          在下方广场检索多源聚合事件、查看时间线与原文出处，或切换至「AI 问答」针对感兴趣的话题直接提问。
+          在下方广场检索多源聚合事件、查看时间线与原文出处，或切换至「AI
+          问答」针对感兴趣的话题直接提问。
         </p>
       </div>
 
@@ -55,8 +56,12 @@ const emit = defineEmits<{
         to="/radars"
         class="group rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5 transition-colors hover:border-[var(--ph-accent)]/50"
       >
-        <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]">
-          <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
+        <div
+          class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]"
+        >
+          <span
+            class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]"
+          >
             2
           </span>
           <span>创建个人关注雷达 →</span>
@@ -70,8 +75,12 @@ const emit = defineEmits<{
         to="/notifications"
         class="group rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5 transition-colors hover:border-[var(--ph-accent)]/50"
       >
-        <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]">
-          <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
+        <div
+          class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]"
+        >
+          <span
+            class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]"
+          >
             3
           </span>
           <span>配置推送与定时简报 →</span>

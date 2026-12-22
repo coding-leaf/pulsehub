@@ -118,7 +118,10 @@ async function handleDeleteChannel(channel: NotificationChannelItem): Promise<vo
   }
 }
 
-function validateChannelTarget(type: CreatableNotificationChannelType, target: string): string | null {
+function validateChannelTarget(
+  type: CreatableNotificationChannelType,
+  target: string,
+): string | null {
   if (!target) {
     return type === 'email' ? '请填写接收邮箱地址' : '请填写群机器人推送地址';
   }
@@ -214,10 +217,17 @@ onMounted(() => {
       </div>
 
       <div v-if="channelsLoading" class="mt-4 space-y-2.5">
-        <div v-for="idx in 2" :key="idx" class="h-16 animate-pulse rounded-xl bg-[var(--ph-surface-subtle)]" />
+        <div
+          v-for="idx in 2"
+          :key="idx"
+          class="h-16 animate-pulse rounded-xl bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
-      <div v-else-if="channelsError" class="mt-4 rounded-xl bg-[var(--ph-danger-soft)] px-4 py-3 text-xs text-[var(--ph-danger)]">
+      <div
+        v-else-if="channelsError"
+        class="mt-4 rounded-xl bg-[var(--ph-danger-soft)] px-4 py-3 text-xs text-[var(--ph-danger)]"
+      >
         {{ channelsError }}
       </div>
 
@@ -229,7 +239,9 @@ onMounted(() => {
         >
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]">
+              <span
+                class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+              >
                 {{ CHANNEL_TYPE_META[ch.channel_type]?.label || ch.channel_type }}
               </span>
               <span class="text-sm font-medium text-[var(--ph-text)]">
@@ -249,7 +261,11 @@ onMounted(() => {
             </div>
 
             <p class="mt-1 truncate text-xs text-[var(--ph-text-muted)]">
-              {{ ch.channel_type === 'in_app' ? '默认站内收件箱提醒（支持启停，不可删除）' : ch.target_masked }}
+              {{
+                ch.channel_type === 'in_app'
+                  ? '默认站内收件箱提醒（支持启停，不可删除）'
+                  : ch.target_masked
+              }}
             </p>
           </div>
 
@@ -344,7 +360,10 @@ onMounted(() => {
                   ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
                   : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
               ]"
-              @click="channelForm.channel_type = typeKey; channelFormError = null"
+              @click="
+                channelForm.channel_type = typeKey;
+                channelFormError = null;
+              "
             >
               {{ CHANNEL_TYPE_META[typeKey].label }}
             </button>
@@ -359,7 +378,9 @@ onMounted(() => {
           <p class="text-xs font-medium text-[var(--ph-text)]">
             {{ selectedTypeMeta.setupTitle }}
           </p>
-          <ol class="mt-2 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+          <ol
+            class="mt-2 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
+          >
             <li v-for="(step, idx) in selectedTypeMeta.setupSteps" :key="idx">
               {{ step }}
             </li>
@@ -368,7 +389,10 @@ onMounted(() => {
 
         <div class="grid gap-4 sm:grid-cols-3">
           <div class="sm:col-span-1">
-            <label for="channel-label" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="channel-label"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               备注名称 <span class="font-normal text-[var(--ph-text-muted)]">(选填)</span>
             </label>
             <input
@@ -382,7 +406,10 @@ onMounted(() => {
           </div>
 
           <div class="sm:col-span-2">
-            <label for="channel-target" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="channel-target"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               {{ selectedTypeMeta.targetLabel }} <span class="text-[var(--ph-danger)]">*</span>
             </label>
             <input

@@ -253,8 +253,7 @@ function openCreateSourceModal(): void {
   sourceForm.region = 'domestic';
   sourceForm.connector_type = 'rss';
   sourceForm.base_url = '';
-  sourceForm.default_channel_key =
-    sourceChannelOptions.value[0]?.channel_key ?? 'general_hot';
+  sourceForm.default_channel_key = sourceChannelOptions.value[0]?.channel_key ?? 'general_hot';
   sourceForm.max_items_per_run = 20;
   sourceForm.use_proxy = false;
   sourceForm.enabled = true;
@@ -293,7 +292,8 @@ async function handleSubmitSource(): Promise<void> {
   const maxItems = Number(sourceForm.max_items_per_run);
 
   if (sourceModalMode.value === 'create' && !SOURCE_ID_PATTERN.test(sourceId)) {
-    sourceModalError.value = '信源 ID 需以小写字母开头，仅含小写字母、数字、下划线或连字符（2–48 位）';
+    sourceModalError.value =
+      '信源 ID 需以小写字母开头，仅含小写字母、数字、下划线或连字符（2–48 位）';
     return;
   }
   if (!name || name.length > 80) {
@@ -517,8 +517,16 @@ defineExpose({ reload });
       </div>
     </div>
 
-    <div v-if="sourcesLoading && !sourcesLoaded" class="ph-card space-y-2 rounded-xl p-5" aria-busy="true">
-      <div v-for="idx in 6" :key="idx" class="h-10 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+    <div
+      v-if="sourcesLoading && !sourcesLoaded"
+      class="ph-card space-y-2 rounded-xl p-5"
+      aria-busy="true"
+    >
+      <div
+        v-for="idx in 6"
+        :key="idx"
+        class="h-10 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+      />
     </div>
 
     <div v-else-if="sourcesError && !sourcesLoaded" class="ph-card rounded-xl p-8 text-center">
@@ -541,7 +549,9 @@ defineExpose({ reload });
       <div class="min-w-0 overflow-x-auto">
         <table class="w-full min-w-[780px] border-collapse text-left text-xs">
           <thead>
-            <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+            <tr
+              class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+            >
               <th class="px-4 py-3">信源名称</th>
               <th class="px-3 py-3">频道</th>
               <th class="px-3 py-3">区域</th>
@@ -590,9 +600,7 @@ defineExpose({ reload });
                       · 预估 {{ sourceTestResults[source.source_id].preview_count }} 条
                     </template>
                   </span>
-                  <span v-else>
-                    异常 {{ sourceTestResults[source.source_id].latency_ms }}ms
-                  </span>
+                  <span v-else> 异常 {{ sourceTestResults[source.source_id].latency_ms }}ms </span>
                 </div>
               </td>
               <td class="px-3 py-3 text-[var(--ph-text-secondary)]">
@@ -651,7 +659,13 @@ defineExpose({ reload });
                     ]"
                     @click="handleToggleSource(source)"
                   >
-                    {{ busySourceAction[source.source_id] === 'toggle' ? '处理中' : source.enabled ? '停用' : '启用' }}
+                    {{
+                      busySourceAction[source.source_id] === 'toggle'
+                        ? '处理中'
+                        : source.enabled
+                          ? '停用'
+                          : '启用'
+                    }}
                   </button>
 
                   <button
@@ -727,7 +741,11 @@ defineExpose({ reload });
               {{ sourceModalMode === 'create' ? '新建白名单信源' : '编辑信源配置' }}
             </h3>
             <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-              {{ sourceModalMode === 'create' ? '采集地址须通过严格 SSRF 校验，仅支持公开 http/https URL' : `修改信源 ${sourceForm.source_id} 的抓取参数` }}
+              {{
+                sourceModalMode === 'create'
+                  ? '采集地址须通过严格 SSRF 校验，仅支持公开 http/https URL'
+                  : `修改信源 ${sourceForm.source_id} 的抓取参数`
+              }}
             </p>
           </div>
           <button
@@ -743,7 +761,10 @@ defineExpose({ reload });
         <form class="mt-4 space-y-3.5" novalidate @submit.prevent="handleSubmitSource">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label for="admin-source-id" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-id"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 信源 ID (source_id) <span class="text-[var(--ph-danger)]">*</span>
               </label>
               <input
@@ -758,7 +779,10 @@ defineExpose({ reload });
             </div>
 
             <div>
-              <label for="admin-source-name" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-name"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 信源名称 <span class="text-[var(--ph-danger)]">*</span>
               </label>
               <input
@@ -774,7 +798,10 @@ defineExpose({ reload });
           </div>
 
           <div>
-            <label for="admin-source-url" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="admin-source-url"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               采集地址 (base_url) <span class="text-[var(--ph-danger)]">*</span>
             </label>
             <input
@@ -790,7 +817,10 @@ defineExpose({ reload });
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label for="admin-source-region" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-region"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 区域
               </label>
               <select
@@ -805,7 +835,10 @@ defineExpose({ reload });
             </div>
 
             <div>
-              <label for="admin-source-connector" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-connector"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 连接器类型
               </label>
               <select
@@ -823,7 +856,10 @@ defineExpose({ reload });
 
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label for="admin-source-channel" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-channel"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 默认频道
               </label>
               <select
@@ -843,7 +879,10 @@ defineExpose({ reload });
             </div>
 
             <div>
-              <label for="admin-source-max" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              <label
+                for="admin-source-max"
+                class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+              >
                 单轮上限 (1–50)
               </label>
               <input
@@ -903,7 +942,13 @@ defineExpose({ reload });
               :disabled="sourceModalSubmitting"
               class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-55 dark:text-[#0f1414]"
             >
-              {{ sourceModalSubmitting ? '保存中...' : sourceModalMode === 'create' ? '确认新建' : '保存修改' }}
+              {{
+                sourceModalSubmitting
+                  ? '保存中...'
+                  : sourceModalMode === 'create'
+                    ? '确认新建'
+                    : '保存修改'
+              }}
             </button>
           </div>
         </form>
@@ -926,7 +971,8 @@ defineExpose({ reload });
         <p class="mt-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
           将从白名单中移除信源
           <strong class="text-[var(--ph-text)]">{{ confirmDeleteSource.name }}</strong>
-          （<code class="font-mono">{{ confirmDeleteSource.source_id }}</code>）。已入库的历史报道与事件不受影响，后续不再调度抓取。
+          （<code class="font-mono">{{ confirmDeleteSource.source_id }}</code
+          >）。已入库的历史报道与事件不受影响，后续不再调度抓取。
         </p>
         <div class="mt-5 flex items-center justify-end gap-2">
           <button

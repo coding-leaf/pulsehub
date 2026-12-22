@@ -47,9 +47,7 @@ export async function downloadEventMarkdown(eventId: string, filename?: string):
   const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
   const objectUrl = URL.createObjectURL(blob);
 
-  const safeBase = (filename || `pulsehub-${eventId}`)
-    .replace(/[\\/:*?"<>|]/g, '-')
-    .trim();
+  const safeBase = (filename || `pulsehub-${eventId}`).replace(/[\\/:*?"<>|]/g, '-').trim();
   const resolvedName = safeBase.endsWith('.md') ? safeBase : `${safeBase}.md`;
 
   try {

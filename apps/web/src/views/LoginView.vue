@@ -267,9 +267,7 @@ function mapAuthError(err: unknown, context: 'send_code' | AuthMode): string {
 
   return formatApiErrorMessage(err, fallback, {
     unavailable:
-      context === 'send_code'
-        ? '验证邮件发送失败，请稍后重试'
-        : '认证服务暂不可用，请稍后重试',
+      context === 'send_code' ? '验证邮件发送失败，请稍后重试' : '认证服务暂不可用，请稍后重试',
     unauthorized: '邮箱或密码不正确，请检查后重试',
     match(apiErr, msg) {
       if (
@@ -534,9 +532,17 @@ onUnmounted(() => {
           class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]"
           aria-hidden="true"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+          <svg
+            class="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.1"
+          >
             <circle cx="12" cy="12" r="3" />
-            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+            <path
+              d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+            />
           </svg>
         </span>
         <div class="min-w-0">
@@ -629,7 +635,9 @@ onUnmounted(() => {
           <p class="text-[11px] font-medium text-[var(--ph-accent)]">
             本地演示验证码（本地演示模式自动生成，无需查收邮件）
           </p>
-          <p class="ph-tabular mt-0.5 font-mono text-base font-semibold tracking-[0.22em] text-[var(--ph-text)]">
+          <p
+            class="ph-tabular mt-0.5 font-mono text-base font-semibold tracking-[0.22em] text-[var(--ph-text)]"
+          >
             {{ devPreviewCode }}
           </p>
         </div>
@@ -664,7 +672,10 @@ onUnmounted(() => {
 
         <!-- 6-digit Email OTP Row (Register & Reset modes) -->
         <div v-if="needsEmailCode">
-          <label for="auth-email-code" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            for="auth-email-code"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             邮箱验证码
           </label>
           <div class="mt-1.5 flex items-stretch gap-2">
@@ -701,7 +712,10 @@ onUnmounted(() => {
         </div>
 
         <div v-if="isRegister">
-          <label for="auth-display-name" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            for="auth-display-name"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             昵称 <span class="font-normal text-[var(--ph-text-muted)]">(选填)</span>
           </label>
           <input
@@ -719,7 +733,10 @@ onUnmounted(() => {
 
         <div>
           <div class="flex items-center justify-between gap-2">
-            <label for="auth-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="auth-password"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               {{ isRegister ? '设置密码' : isReset ? '设置新密码' : '密码' }}
             </label>
             <button
@@ -752,7 +769,10 @@ onUnmounted(() => {
         </div>
 
         <div v-if="isRegister || isReset">
-          <label for="auth-confirm-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            for="auth-confirm-password"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             {{ isReset ? '确认新密码' : '确认密码' }}
           </label>
           <PasswordInput

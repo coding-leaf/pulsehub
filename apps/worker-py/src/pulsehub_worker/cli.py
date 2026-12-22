@@ -9,7 +9,6 @@ import signal
 import sys
 import threading
 import time
-from datetime import datetime
 from typing import Any, Sequence
 
 from pulsehub_worker import __version__
@@ -262,7 +261,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     from pulsehub_worker.pipeline.runner import run_pipeline_once
 
     if args.command == "run-once":
-        embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        embedder = (
+            clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        )
         llm = safety_mod.DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
         report = run_pipeline_once(
             stores,
@@ -275,7 +276,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "consume":
-        embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        embedder = (
+            clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        )
         llm = safety_mod.DeepSeekLlmClient(settings)
         ops_llm = llm if settings.deepseek_api_key else None
         max_iter = 1 if args.once else args.max_iterations
@@ -283,7 +286,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         ai_stores = StorageContext.from_settings(settings)
         ai_llm = safety_mod.DeepSeekLlmClient(settings)
-        ai_embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        ai_embedder = (
+            clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        )
 
         if args.once:
             consume_ai_requests_once(
@@ -379,12 +384,15 @@ def _run_scheduler_loop(
         if interval_seconds is not None
         else max(0.0, float(settings.worker_poll_interval_seconds))
     )
-    embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+    embedder = (
+        clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+    )
     llm = safety_mod.DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
 
     stop_event = threading.Event()
     previous_handlers: dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
+
         def _request_stop(_signum: int, _frame: Any) -> None:
             stop_event.set()
 

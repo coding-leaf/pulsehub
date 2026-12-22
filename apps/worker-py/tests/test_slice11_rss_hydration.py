@@ -50,7 +50,10 @@ def test_validate_public_fetch_url_respects_check_dns_flag(monkeypatch: pytest.M
 
     assert _validate_public_fetch_url("https://huggingface.co/blog/post", check_dns=False) is True
     assert _validate_public_fetch_url("http://127.0.0.1/admin", check_dns=False) is False
-    assert _validate_public_fetch_url("http://169.254.169.254/latest/meta-data/", check_dns=False) is False
+    assert (
+        _validate_public_fetch_url("http://169.254.169.254/latest/meta-data/", check_dns=False)
+        is False
+    )
     assert _validate_public_fetch_url("ftp://example.com/file.html", check_dns=False) is False
 
 
@@ -115,7 +118,9 @@ def test_fetch_article_html_safe_graceful_degradation_and_max_bytes() -> None:
         if "404" in str(request.url):
             return httpx.Response(404, headers={"content-type": "text/html"}, text="Not Found")
         if "json" in str(request.url):
-            return httpx.Response(200, headers={"content-type": "application/json"}, json={"ok": True})
+            return httpx.Response(
+                200, headers={"content-type": "application/json"}, json={"ok": True}
+            )
         raise httpx.ReadTimeout("timed out", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(_error_handler)) as client:
@@ -225,7 +230,9 @@ def test_runner_dedup_before_hydration_and_per_source_cap(
 
     hydrated_urls: list[str] = []
 
-    def _fake_hydrate(url: str, *, proxy_url: str | None = None, **kwargs: Any) -> tuple[str, str | None]:
+    def _fake_hydrate(
+        url: str, *, proxy_url: str | None = None, **kwargs: Any
+    ) -> tuple[str, str | None]:
         hydrated_urls.append(url)
         return (
             f"完整回抓正文内容（{url}）：谷歌与开源社区发布多智能体编排最佳实践，覆盖评测、沙箱隔离与可观测性全链路细节。",
@@ -297,12 +304,17 @@ def test_cli_hydrate_short_articles_offline(
     )
 
     # Dry-run should not mutate DB
-    rc_dry = cli.main(["hydrate-short-articles", "--source-id", "infoq_cn", "--limit", "10", "--dry-run"])
+    rc_dry = cli.main(
+        ["hydrate-short-articles", "--source-id", "infoq_cn", "--limit", "10", "--dry-run"]
+    )
     assert rc_dry == 0
     dry_out = json.loads(capsys.readouterr().out)
     assert dry_out["dry_run"] is True
     assert dry_out["updated"] == 1
-    assert stores.raw_articles.find_one({"article_id": "art_infoq_stub_1"})["content_clean"] == "点击查看原文>"
+    assert (
+        stores.raw_articles.find_one({"article_id": "art_infoq_stub_1"})["content_clean"]
+        == "点击查看原文>"
+    )
 
     # Real run updates MongoDB atomically
     rc_real = cli.main(["hydrate-short-articles", "--source-id", "infoq_cn", "--limit", "10"])

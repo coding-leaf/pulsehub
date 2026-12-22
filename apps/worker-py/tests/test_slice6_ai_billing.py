@@ -29,7 +29,9 @@ from pulsehub_worker.config import WorkerSettings
 
 
 class _SpyLlm:
-    def __init__(self, response: Any, *, prompt_tokens: int = 120, completion_tokens: int = 60) -> None:
+    def __init__(
+        self, response: Any, *, prompt_tokens: int = 120, completion_tokens: int = 60
+    ) -> None:
         self.response = response
         self.calls = 0
         self.last_usage = {
@@ -178,7 +180,9 @@ def test_emergency_stop_fail_closed_and_clean_resume() -> None:
     now = datetime(2026, 11, 27, 9, 0, tzinfo=timezone.utc)
 
     # Record small usage well under limits
-    record_ai_usage(stores, settings, prompt_tokens=100, completion_tokens=50, operation="ai_qa", now=now)
+    record_ai_usage(
+        stores, settings, prompt_tokens=100, completion_tokens=50, operation="ai_qa", now=now
+    )
     assert check_budget_allowed(stores, settings, now=now) is True
 
     # Enable emergency_stop
@@ -341,10 +345,20 @@ def test_operation_normalization_legacy_doc_and_all_four_callers() -> None:
                     {"label": "良率", "value": "新高", "context": "量产", "cite_id": "A1-S1"}
                 ],
                 "source_mosaic": [
-                    {"source_id": "ithome", "source_name": "IT之家", "angle": "量产进展", "cite_id": "A1-S1"}
+                    {
+                        "source_id": "ithome",
+                        "source_name": "IT之家",
+                        "angle": "量产进展",
+                        "cite_id": "A1-S1",
+                    }
                 ],
                 "timeline": [
-                    {"ts": "2026-11-27T08:00:00Z", "node_type": "首发", "fact": "量产良率提升。", "cite_id": "A1-S1"}
+                    {
+                        "ts": "2026-11-27T08:00:00Z",
+                        "node_type": "首发",
+                        "fact": "量产良率提升。",
+                        "cite_id": "A1-S1",
+                    }
                 ],
             }
         ),
@@ -368,7 +382,9 @@ def test_operation_normalization_legacy_doc_and_all_four_callers() -> None:
     )
     qa_res = answer_question(
         stores,
-        QaRequest(user_id="usr_1", scope_type="event", scope_id="evt_s2", question="芯片有何突破？"),
+        QaRequest(
+            user_id="usr_1", scope_type="event", scope_id="evt_s2", question="芯片有何突破？"
+        ),
         llm=qa_llm,
         now=now,
     )

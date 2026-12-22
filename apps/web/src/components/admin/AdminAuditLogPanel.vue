@@ -311,11 +311,18 @@ defineExpose({ reload });
 
       <!-- Loading Skeleton -->
       <div v-if="loading && !loaded" class="space-y-2" aria-busy="true">
-        <div v-for="idx in 6" :key="idx" class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+        <div
+          v-for="idx in 6"
+          :key="idx"
+          class="h-12 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
       <!-- Initial Error -->
-      <div v-else-if="loadError && !loaded" class="rounded-xl border border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="loadError && !loaded"
+        class="rounded-xl border border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm text-[var(--ph-text)]">{{ loadError }}</p>
         <button
           type="button"
@@ -327,7 +334,10 @@ defineExpose({ reload });
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="items.length === 0" class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center">
+      <div
+        v-else-if="items.length === 0"
+        class="rounded-xl border border-dashed border-[var(--ph-border)] p-8 text-center"
+      >
         <p class="text-sm font-medium text-[var(--ph-text)]">暂无审计日志记录</p>
         <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
           执行应急下架、用户变更、信源或 AI 预算调整后，系统将自动生成不可篡改的审计记录
@@ -339,7 +349,9 @@ defineExpose({ reload });
         <div class="min-w-0 overflow-x-auto">
           <table class="w-full min-w-[840px] border-collapse text-left text-xs">
             <thead>
-              <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+              <tr
+                class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+              >
                 <th class="px-4 py-3 whitespace-nowrap">时间</th>
                 <th class="px-3 py-3">操作人</th>
                 <th class="px-3 py-3">操作类型</th>
@@ -351,11 +363,16 @@ defineExpose({ reload });
             <tbody class="divide-y divide-[var(--ph-border)]">
               <template v-for="item in items" :key="item.audit_id">
                 <tr class="transition-colors hover:bg-[var(--ph-surface-subtle)]/50">
-                  <td class="ph-tabular px-4 py-3 whitespace-nowrap text-[var(--ph-text-secondary)]">
+                  <td
+                    class="ph-tabular px-4 py-3 whitespace-nowrap text-[var(--ph-text-secondary)]"
+                  >
                     {{ formatDateTime(item.created_at) }}
                   </td>
                   <td class="max-w-[180px] px-3 py-3">
-                    <div class="truncate font-medium text-[var(--ph-text)]" :title="item.actor_email">
+                    <div
+                      class="truncate font-medium text-[var(--ph-text)]"
+                      :title="item.actor_email"
+                    >
                       {{ item.actor_email || item.actor_user_id }}
                     </div>
                     <div class="mt-0.5 font-mono text-[10px] text-[var(--ph-text-muted)]">
@@ -416,19 +433,33 @@ defineExpose({ reload });
 
                 <tr v-if="expandedIds[item.audit_id]" class="bg-[var(--ph-bg)]">
                   <td colspan="6" class="px-5 py-3.5">
-                    <div class="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--ph-text-muted)]">
+                    <div
+                      class="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[var(--ph-text-muted)]"
+                    >
                       <span>audit_id: {{ item.audit_id }}</span>
                       <span>actor_user_id: {{ item.actor_user_id }}</span>
                       <span>action: {{ item.action }}</span>
                     </div>
                     <div class="grid gap-3 sm:grid-cols-2">
-                      <div class="min-w-0 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3">
-                        <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">变更前 (before)</p>
-                        <pre class="mt-1.5 overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--ph-text-secondary)]">{{ formatJsonBlock(item.before) }}</pre>
+                      <div
+                        class="min-w-0 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3"
+                      >
+                        <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">
+                          变更前 (before)
+                        </p>
+                        <pre
+                          class="mt-1.5 overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--ph-text-secondary)]"
+                          >{{ formatJsonBlock(item.before) }}</pre>
                       </div>
-                      <div class="min-w-0 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3">
-                        <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">变更后 (after)</p>
-                        <pre class="mt-1.5 overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--ph-text)]">{{ formatJsonBlock(item.after) }}</pre>
+                      <div
+                        class="min-w-0 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3"
+                      >
+                        <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">
+                          变更后 (after)
+                        </p>
+                        <pre
+                          class="mt-1.5 overflow-x-auto font-mono text-[11px] leading-relaxed text-[var(--ph-text)]"
+                          >{{ formatJsonBlock(item.after) }}</pre>
                       </div>
                     </div>
                   </td>

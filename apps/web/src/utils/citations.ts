@@ -31,11 +31,11 @@ export type CitedBlock =
   | { type: 'ol'; items: CitedInlineToken[][] };
 
 const CITE_ID_TOKEN_RE = /A\d+-S\d+/gi;
-const BRACKET_CITE_GROUP_RE = /[\[【]\s*(?:A\d+-S\d+(?:\s*[,，、;；/\s]+\s*A\d+-S\d+)*)\s*[\]】]/gi;
+const BRACKET_CITE_GROUP_RE = /[[【]\s*(?:A\d+-S\d+(?:\s*[,，、;；/\s]+\s*A\d+-S\d+)*)\s*[\]】]/gi;
 const BARE_PAREN_ARTICLE_REF_RE =
   /[（(]\s*(?:A\d+(?:-S\d+)?)(?:\s*[,，、;；/\s]+\s*A\d+(?:-S\d+)?)*\s*[）)]/gi;
 const INLINE_TOKEN_RE =
-  /[\[【]\s*(A\d+-S\d+(?:\s*[,，、;；/\s]+\s*A\d+-S\d+)*)\s*[\]】]|[（(]\s*(?:A\d+(?:-S\d+)?)(?:\s*[,，、;；/\s]+\s*A\d+(?:-S\d+)?)*\s*[）)]|\*\*([^*\n]+?)\*\*/gi;
+  /[[【]\s*(A\d+-S\d+(?:\s*[,，、;；/\s]+\s*A\d+-S\d+)*)\s*[\]】]|[（(]\s*(?:A\d+(?:-S\d+)?)(?:\s*[,，、;；/\s]+\s*A\d+(?:-S\d+)?)*\s*[）)]|\*\*([^*\n]+?)\*\*/gi;
 
 const UL_ITEM_RE = /^\s*[-*•·]\s+(.+)$/;
 const OL_ITEM_RE = /^\s*\d+[.、)]\s+(.+)$/;

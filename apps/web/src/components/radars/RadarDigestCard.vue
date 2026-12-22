@@ -7,11 +7,7 @@ import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
 import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import { useCitationHighlight } from '@/composables/useCitationHighlight';
 import type { RadarDigestPayload, RadarItem } from '@/types/radars';
-import {
-  buildCitationIndex,
-  extractCitedIds,
-  lookupCitation,
-} from '@/utils/citations';
+import { buildCitationIndex, extractCitedIds, lookupCitation } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
 const props = defineProps<{
@@ -44,9 +40,7 @@ const {
   },
 });
 
-const digestCitationIndex = computed(() =>
-  buildCitationIndex(props.digest?.citations),
-);
+const digestCitationIndex = computed(() => buildCitationIndex(props.digest?.citations));
 
 function resolveKeyChangeCite(fact: string, citeId?: string | null) {
   const entry = lookupCitation(digestCitationIndex.value, citeId);
@@ -58,7 +52,12 @@ function resolveKeyChangeCite(fact: string, citeId?: string | null) {
 }
 
 watch(
-  () => [props.radar.radar_id, props.radar.digest_schedule_enabled, props.radar.digest_schedule_time] as const,
+  () =>
+    [
+      props.radar.radar_id,
+      props.radar.digest_schedule_enabled,
+      props.radar.digest_schedule_time,
+    ] as const,
   ([, enabled, time]) => {
     digestScheduleEnabled.value = Boolean(enabled);
     digestScheduleTime.value = time || '08:00';
@@ -84,11 +83,11 @@ function emitScheduleSave(): void {
 
 <template>
   <section class="ph-card min-w-0 rounded-2xl p-5 sm:p-6" aria-labelledby="digest-heading">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ph-border)] pb-3.5">
+    <div
+      class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ph-border)] pb-3.5"
+    >
       <div>
-        <h2 id="digest-heading" class="text-sm font-semibold text-[var(--ph-text)]">
-          主题简报
-        </h2>
+        <h2 id="digest-heading" class="text-sm font-semibold text-[var(--ph-text)]">主题简报</h2>
         <p class="mt-0.5 text-[11px] text-[var(--ph-text-muted)]">
           汇总近期相关事件的核心变化，每条要点均附原文出处
         </p>
@@ -96,7 +95,8 @@ function emitScheduleSave(): void {
 
       <div class="flex flex-wrap items-center gap-2 text-[11px]">
         <span v-if="digest" class="ph-tabular text-[var(--ph-text-muted)]">
-          覆盖 {{ digest.covered_event_count }} 起事件 · 更新于 {{ formatDateTime(digest.generated_at) }}
+          覆盖 {{ digest.covered_event_count }} 起事件 · 更新于
+          {{ formatDateTime(digest.generated_at) }}
         </span>
         <button
           v-if="digest"
@@ -119,9 +119,13 @@ function emitScheduleSave(): void {
     </div>
 
     <!-- Daily Scheduled Digest Settings Bar -->
-    <div class="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/60 px-3.5 py-2.5 text-xs">
+    <div
+      class="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/60 px-3.5 py-2.5 text-xs"
+    >
       <div class="flex flex-wrap items-center gap-3">
-        <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--ph-text)]">
+        <label
+          class="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--ph-text)]"
+        >
           <input
             v-model="digestScheduleEnabled"
             type="checkbox"
@@ -163,11 +167,7 @@ function emitScheduleSave(): void {
     </div>
 
     <!-- Bound External Push Channels & Trigger Info -->
-    <PushChannelsSummaryBanner
-      class="mt-3"
-      variant="inline"
-      show-trigger-hint
-    />
+    <PushChannelsSummaryBanner class="mt-3" variant="inline" show-trigger-hint />
 
     <div
       v-if="digestError"
@@ -219,7 +219,10 @@ function emitScheduleSave(): void {
           class="flex flex-wrap items-start justify-between gap-2 text-xs leading-relaxed"
         >
           <div class="flex min-w-0 flex-1 items-start gap-2">
-            <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
+            <span
+              class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]"
+              aria-hidden="true"
+            />
             <span class="min-w-0 flex-1 text-[var(--ph-text)]">
               <CitedText
                 :text="kc.fact"
@@ -244,7 +247,9 @@ function emitScheduleSave(): void {
               :display-number="resolveKeyChangeCite(kc.fact, kc.cite_id)!.index"
               :source-name="resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.source_name"
               :source-title="resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.title"
-              :active="activeDigestCiteId === resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.cite_id"
+              :active="
+                activeDigestCiteId === resolveKeyChangeCite(kc.fact, kc.cite_id)!.item.cite_id
+              "
               @select="handleSelectDigestCite"
             />
           </div>
@@ -271,7 +276,10 @@ function emitScheduleSave(): void {
       </div>
     </div>
 
-    <div v-else class="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[var(--ph-surface-subtle)]/60 px-4 py-4">
+    <div
+      v-else
+      class="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[var(--ph-surface-subtle)]/60 px-4 py-4"
+    >
       <p class="text-xs leading-relaxed text-[var(--ph-text-secondary)]">
         还没有生成该雷达的主题简报。点击右侧按钮，即可快速梳理近期最新变化与关键依据。
       </p>

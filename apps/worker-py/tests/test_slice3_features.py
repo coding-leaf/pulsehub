@@ -40,10 +40,7 @@ from pulsehub_worker.pipeline.trends import (
 from pulsehub_worker.storage.stores import STARTER_SOURCES
 
 FIXTURE_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "contracts"
-    / "fixtures"
-    / "event_detail_sample.json"
+    Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "event_detail_sample.json"
 )
 
 
@@ -359,8 +356,14 @@ def test_cover_image_propagates_to_cluster_and_event_with_og_fallback_and_fixtur
         og_fetcher=lambda url: "https://cdn.qbitai.com/og-fallback.jpg",
     )
     assert outcome2.status == "ready"
-    assert stores2.events.find_one({"event_id": cid2})["cover_image_url"] == "https://cdn.qbitai.com/og-fallback.jpg"
-    assert stores2.event_clusters.find_one({"cluster_id": cid2})["cover_image_url"] == "https://cdn.qbitai.com/og-fallback.jpg"
+    assert (
+        stores2.events.find_one({"event_id": cid2})["cover_image_url"]
+        == "https://cdn.qbitai.com/og-fallback.jpg"
+    )
+    assert (
+        stores2.event_clusters.find_one({"cluster_id": cid2})["cover_image_url"]
+        == "https://cdn.qbitai.com/og-fallback.jpg"
+    )
 
 
 def test_zero_llm_trends_burst_and_fail_closed_filtering() -> None:
@@ -434,9 +437,14 @@ def test_zero_llm_trends_burst_and_fail_closed_filtering() -> None:
     )
 
     cached = compute_and_cache_trends(stores, days=7, now=now)
-    assert {"all", "ai_tech", "business_industry", "policy_macro", "global_pulse", "general_hot"}.issubset(
-        cached.keys()
-    )
+    assert {
+        "all",
+        "ai_tech",
+        "business_industry",
+        "policy_macro",
+        "global_pulse",
+        "general_hot",
+    }.issubset(cached.keys())
     all_payload = cached["all"]
     assert all_payload["total_passed_events"] == 2
     assert len(all_payload["series"]) == 7
@@ -479,7 +487,11 @@ def test_ai_budget_daily_circuit_breaker_fail_closed() -> None:
         response=json.dumps(
             {
                 "results": [
-                    {"cluster_id": "evt_pend_budget", "safety_status": "passed", "channel_key": "ai_tech"}
+                    {
+                        "cluster_id": "evt_pend_budget",
+                        "safety_status": "passed",
+                        "channel_key": "ai_tech",
+                    }
                 ]
             }
         )
@@ -487,7 +499,10 @@ def test_ai_budget_daily_circuit_breaker_fail_closed() -> None:
     s1_stats = screen_clusters(stores, spy_llm, now=now)
     assert spy_llm.calls == 0
     assert s1_stats.passed == 0
-    assert stores.event_clusters.find_one({"cluster_id": "evt_pend_budget"})["safety_status"] == "pending"
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_pend_budget"})["safety_status"]
+        == "pending"
+    )
 
     # Seed passed cluster -> Stage-2 MUST NOT call LLM and MUST mark failed with ai_budget_circuit_open
     stores.raw_articles.insert_one(
@@ -520,7 +535,10 @@ def test_ai_budget_daily_circuit_breaker_fail_closed() -> None:
     assert outcome.status == "failed"
     assert outcome.reason == "ai_budget_circuit_open"
     assert stores.events.find_one({"event_id": "evt_pass_budget"}) is None
-    assert stores.event_clusters.find_one({"cluster_id": "evt_pass_budget"})["summary_status"] == "failed"
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_pass_budget"})["summary_status"]
+        == "failed"
+    )
 
     ledger = stores.ai_budget_daily.find_one({"day": "2026-11-25"})
     assert ledger is not None

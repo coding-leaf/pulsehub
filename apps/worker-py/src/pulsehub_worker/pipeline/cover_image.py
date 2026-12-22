@@ -15,7 +15,11 @@ from bs4 import BeautifulSoup
 
 from pulsehub_worker.utils.http_safe import (
     FETCH_HEADERS as _FETCH_HEADERS,
+)
+from pulsehub_worker.utils.http_safe import (
     is_public_hostname as _is_public_hostname,
+)
+from pulsehub_worker.utils.http_safe import (
     read_bytes_capped,
     validate_public_fetch_url,
 )
@@ -24,6 +28,7 @@ from pulsehub_worker.utils.http_safe import (
 def _validate_public_fetch_url(url: str, *, check_dns: bool = True) -> bool:
     """Enforce http(s) public-host SSRF guard using module socket.getaddrinfo."""
     return validate_public_fetch_url(url, check_dns=check_dns, getaddrinfo=socket.getaddrinfo)
+
 
 MAX_OG_HTML_BYTES = 32 * 1024
 MAX_IMAGE_URL_LEN = 2048

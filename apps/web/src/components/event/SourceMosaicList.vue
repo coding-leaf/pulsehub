@@ -31,7 +31,10 @@ function resolveCite(citeId?: string | null) {
 <template>
   <section aria-labelledby="source-mosaic-heading" class="space-y-3.5">
     <div class="flex items-center justify-between">
-      <h2 id="source-mosaic-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+      <h2
+        id="source-mosaic-heading"
+        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+      >
         各方报道视角
       </h2>
       <span v-if="items.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
@@ -53,7 +56,9 @@ function resolveCite(citeId?: string | null) {
         class="py-3.5 first:pt-1 last:pb-1"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ph-text)]">
+          <span
+            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ph-text)]"
+          >
             <span class="h-1.5 w-1.5 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
             <span>{{ item.source_name }}</span>
           </span>

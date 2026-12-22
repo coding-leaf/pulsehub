@@ -41,34 +41,32 @@ const sourceSlice = computed(() => {
 
 <template>
   <!-- Featured Lead Story Card -->
-  <article
-    v-if="featured"
-    class="ph-card-interactive group rounded-2xl p-6 sm:p-7"
-  >
+  <article v-if="featured" class="ph-card-interactive group rounded-2xl p-6 sm:p-7">
     <RouterLink :to="eventPath" class="block">
-      <div
-        :class="
-          hasCover
-            ? 'grid gap-5 md:grid-cols-[minmax(0,1fr)_272px] md:items-center'
-            : ''
-        "
-      >
+      <div :class="hasCover ? 'grid gap-5 md:grid-cols-[minmax(0,1fr)_272px] md:items-center' : ''">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="inline-flex items-center rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]">
+              <span
+                class="inline-flex items-center rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]"
+              >
                 头条聚焦
               </span>
               <span class="text-xs font-medium text-[var(--ph-text-secondary)]">
                 {{ channelsStore.resolveLabel(item.channel_key) }}
               </span>
             </div>
-            <time :datetime="item.updated_at" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
+            <time
+              :datetime="item.updated_at"
+              class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]"
+            >
               {{ formatDateTime(item.updated_at) }}
             </time>
           </div>
 
-          <h2 class="mt-3.5 text-xl font-semibold leading-snug tracking-[-0.015em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)] sm:text-2xl">
+          <h2
+            class="mt-3.5 text-xl font-semibold leading-snug tracking-[-0.015em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)] sm:text-2xl"
+          >
             {{ item.title }}
           </h2>
 
@@ -91,14 +89,19 @@ const sourceSlice = computed(() => {
       </div>
     </RouterLink>
 
-    <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-4">
+    <div
+      class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-4"
+    >
       <div class="flex flex-wrap items-center gap-1.5">
         <span
           v-for="src in sourceSlice.shown"
           :key="src"
           class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text)]"
         >
-          <span class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-bold text-[var(--ph-accent)]" aria-hidden="true">
+          <span
+            class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-bold text-[var(--ph-accent)]"
+            aria-hidden="true"
+          >
             {{ src.slice(0, 1) }}
           </span>
           <span>{{ src }}</span>
@@ -112,7 +115,9 @@ const sourceSlice = computed(() => {
       </div>
 
       <div class="ph-tabular flex flex-wrap items-center gap-3 text-xs">
-        <span class="text-[var(--ph-text-muted)]">{{ item.distinct_sources }} 家媒体 · {{ item.article_count }} 篇报道</span>
+        <span class="text-[var(--ph-text-muted)]"
+          >{{ item.distinct_sources }} 家媒体 · {{ item.article_count }} 篇报道</span
+        >
         <RouterLink
           v-if="trackedRadarId"
           :to="`/radars/${encodeURIComponent(trackedRadarId)}`"
@@ -129,10 +134,7 @@ const sourceSlice = computed(() => {
         >
           {{ tracking ? '加入中…' : '+ 持续追踪' }}
         </button>
-        <RouterLink
-          :to="eventPath"
-          class="font-semibold text-[var(--ph-accent)] hover:underline"
-        >
+        <RouterLink :to="eventPath" class="font-semibold text-[var(--ph-accent)] hover:underline">
           查看详情 →
         </RouterLink>
       </div>
@@ -140,24 +142,28 @@ const sourceSlice = computed(() => {
   </article>
 
   <!-- Secondary Editorial News Card -->
-  <article
-    v-else
-    class="ph-card-interactive group rounded-2xl p-5"
-  >
+  <article v-else class="ph-card-interactive group rounded-2xl p-5">
     <RouterLink :to="eventPath" class="block">
       <div class="flex items-start justify-between gap-4 sm:gap-5">
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between gap-2">
-            <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-accent)]">
+            <span
+              class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-accent)]"
+            >
               <span class="h-1.5 w-1.5 rounded-full bg-[var(--ph-success)]" aria-hidden="true" />
               <span>{{ channelsStore.resolveLabel(item.channel_key) }}</span>
             </span>
-            <time :datetime="item.updated_at" class="ph-tabular font-mono text-[11px] text-[var(--ph-text-muted)]">
+            <time
+              :datetime="item.updated_at"
+              class="ph-tabular font-mono text-[11px] text-[var(--ph-text-muted)]"
+            >
               {{ formatDateTime(item.updated_at) }}
             </time>
           </div>
 
-          <h3 class="mt-2 text-[16px] font-semibold leading-snug tracking-[-0.01em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)]">
+          <h3
+            class="mt-2 text-[16px] font-semibold leading-snug tracking-[-0.01em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)]"
+          >
             {{ item.title }}
           </h3>
 
@@ -180,7 +186,9 @@ const sourceSlice = computed(() => {
       </div>
     </RouterLink>
 
-    <div class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3">
+    <div
+      class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3"
+    >
       <div class="flex flex-wrap items-center gap-1.5">
         <span
           v-for="src in sourceSlice.shown"

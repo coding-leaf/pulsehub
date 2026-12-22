@@ -24,7 +24,9 @@ export class ApiError extends Error {
   }
 
   get isForbidden(): boolean {
-    return (this.status === 403 && this.code !== 40302 && this.code !== 40303) || this.code === 40301;
+    return (
+      (this.status === 403 && this.code !== 40302 && this.code !== 40303) || this.code === 40301
+    );
   }
 
   get isQuotaExceeded(): boolean {
@@ -121,7 +123,10 @@ export async function sendAuthorizedFetch(url: string, init: RequestInit = {}): 
   return response;
 }
 
-async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Promise<ApiResponse<T>> {
+async function sendEnvelopeRequest<T>(
+  url: string,
+  init: RequestInit = {},
+): Promise<ApiResponse<T>> {
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
@@ -155,7 +160,11 @@ async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Prom
   return envelope;
 }
 
-export async function requestText(url: string, accept = 'text/plain', init: RequestInit = {}): Promise<string> {
+export async function requestText(
+  url: string,
+  accept = 'text/plain',
+  init: RequestInit = {},
+): Promise<string> {
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) {
     headers.set('Accept', accept);
@@ -206,10 +215,19 @@ function translateKnownEnglishError(raw: string): string | null {
   if (lower.includes('invalid email or password') || lower.includes('invalid credentials')) {
     return '邮箱或密码错误，请重新输入';
   }
-  if (lower.includes('current password') && (lower.includes('incorrect') || lower.includes('invalid') || lower.includes('wrong'))) {
+  if (
+    lower.includes('current password') &&
+    (lower.includes('incorrect') || lower.includes('invalid') || lower.includes('wrong'))
+  ) {
     return '当前密码不正确，请重新输入';
   }
-  if (lower.includes('password') && (lower.includes('same') || lower.includes('identical') || lower.includes('different') || lower.includes('differ'))) {
+  if (
+    lower.includes('password') &&
+    (lower.includes('same') ||
+      lower.includes('identical') ||
+      lower.includes('different') ||
+      lower.includes('differ'))
+  ) {
     return '新密码不能与当前密码相同';
   }
   if (lower.includes('display_name') || lower.includes('displayname')) {
@@ -251,7 +269,10 @@ function translateKnownEnglishError(raw: string): string | null {
   if (lower.includes('daily ai budget') || lower.includes('budget limit')) {
     return '服务当前繁忙，请稍后再试';
   }
-  if (lower.includes('question') && (lower.includes('length') || lower.includes('size') || lower.includes('between'))) {
+  if (
+    lower.includes('question') &&
+    (lower.includes('length') || lower.includes('size') || lower.includes('between'))
+  ) {
     return '问题长度需在 2–300 字之间';
   }
   if (

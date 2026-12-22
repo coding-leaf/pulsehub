@@ -100,11 +100,7 @@ def run_once(
         cfg = SourceConfig.model_validate(src_doc)
         now = datetime.now(timezone.utc)
         open_until = _ensure_utc_dt(src_doc.get("circuit_open_until"))
-        if (
-            src_doc.get("circuit_state") == "open"
-            and open_until is not None
-            and open_until > now
-        ):
+        if src_doc.get("circuit_state") == "open" and open_until is not None and open_until > now:
             errors.append(f"{cfg.source_id}: circuit_open")
             source_stats.append(
                 SourceRunStat(
@@ -229,9 +225,7 @@ def run_once(
 
         if settings.auto_summarize_top_n > 0 and check_budget_allowed(stores, settings):
             passed_clusters = list(
-                stores.event_clusters.find(
-                    {"safety_status": "passed", "summary_status": "pending"}
-                )
+                stores.event_clusters.find({"safety_status": "passed", "summary_status": "pending"})
             )
             passed_clusters.sort(
                 key=lambda c: float(c.get("heat_score") or 0.0),

@@ -40,7 +40,6 @@ const ALLOWED_WEBHOOK_HOSTS = new Set([
   'qyapi.weixin.qq.com',
 ]);
 
-
 const SOURCE_META: Record<OpsAlertConfigSource, { label: string; cls: string }> = {
   database: {
     label: '数据库覆盖',
@@ -80,7 +79,7 @@ const form = reactive({
 function syncFormFromConfig(cfg: AdminOpsAlertConfigPayload): void {
   form.webhook_url = '';
   form.clear_webhook_url = false;
-  form.alert_email = cfg.email_source === 'database' ? cfg.alert_email ?? '' : '';
+  form.alert_email = cfg.email_source === 'database' ? (cfg.alert_email ?? '') : '';
   form.clear_alert_email = false;
   form.cooldown_seconds = cfg.cooldown_seconds;
   form.dlq_alert_threshold = cfg.dlq_alert_threshold;
@@ -107,7 +106,7 @@ const emailSourceMeta = computed(() => {
 
 const webhookChannelLabel = computed(() => {
   const type = config.value?.webhook_channel_type;
-  return type ? CHANNEL_TYPE_LABELS[type] ?? type : null;
+  return type ? (CHANNEL_TYPE_LABELS[type] ?? type) : null;
 });
 
 const formattedCooldownPreview = computed(() => {
@@ -342,7 +341,8 @@ defineExpose({
           </span>
         </div>
         <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
-          支持飞书 / 钉钉 / 企业微信官方 HTTPS 群机器人地址，加密存储并脱敏展示；保存后免重启实时生效
+          支持飞书 / 钉钉 / 企业微信官方 HTTPS
+          群机器人地址，加密存储并脱敏展示；保存后免重启实时生效
         </p>
       </div>
     </div>
@@ -394,13 +394,20 @@ defineExpose({
     <!-- Config Form -->
     <form v-else-if="config" class="space-y-4" @submit.prevent="handleSave">
       <!-- Webhook URL Row -->
-      <div class="min-w-0 space-y-2 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-4">
+      <div
+        class="min-w-0 space-y-2 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-4"
+      >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <label for="ops-alert-webhook-url" class="text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="ops-alert-webhook-url"
+              class="text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               群机器人 Webhook 地址
             </label>
-            <span :class="['rounded-md px-2 py-0.5 text-[11px] font-medium', webhookSourceMeta.cls]">
+            <span
+              :class="['rounded-md px-2 py-0.5 text-[11px] font-medium', webhookSourceMeta.cls]"
+            >
               {{ webhookSourceMeta.label }}
             </span>
             <span
@@ -465,11 +472,16 @@ defineExpose({
         <!-- Alert Recipient Email -->
         <div class="min-w-0 space-y-1.5 sm:col-span-2 lg:col-span-1">
           <div class="flex flex-wrap items-center justify-between gap-1.5">
-            <label for="ops-alert-email" class="text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              for="ops-alert-email"
+              class="text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               告警接收邮箱
             </label>
             <div class="flex items-center gap-2">
-              <span :class="['rounded-md px-1.5 py-0.5 text-[10px] font-medium', emailSourceMeta.cls]">
+              <span
+                :class="['rounded-md px-1.5 py-0.5 text-[10px] font-medium', emailSourceMeta.cls]"
+              >
                 {{ emailSourceMeta.label }}
               </span>
               <button
@@ -506,10 +518,7 @@ defineExpose({
             class="w-full min-w-0 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] disabled:cursor-not-allowed disabled:bg-[var(--ph-surface-subtle)] disabled:text-[var(--ph-text-muted)]"
           />
 
-          <p
-            v-if="form.clear_alert_email"
-            class="text-[11px] text-[var(--ph-warning)]"
-          >
+          <p v-if="form.clear_alert_email" class="text-[11px] text-[var(--ph-warning)]">
             {{
               config.env_email_fallback_available
                 ? '保存后回退至环境变量邮箱'
@@ -520,9 +529,14 @@ defineExpose({
 
         <!-- Cooldown Seconds -->
         <label class="min-w-0 space-y-1.5">
-          <span class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--ph-text-secondary)]">
+          <span
+            class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             <span>告警冷却窗口（秒）</span>
-            <span v-if="formattedCooldownPreview" class="ph-tabular text-[11px] font-normal text-[var(--ph-text-muted)]">
+            <span
+              v-if="formattedCooldownPreview"
+              class="ph-tabular text-[11px] font-normal text-[var(--ph-text-muted)]"
+            >
               {{ formattedCooldownPreview }}
             </span>
           </span>
@@ -557,12 +571,12 @@ defineExpose({
       </div>
 
       <!-- Footer Actions -->
-      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-3">
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-3"
+      >
         <p class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
           上次更新：{{ config.updated_by || '系统默认' }}
-          <template v-if="config.updated_at">
-            · {{ formatDateTime(config.updated_at) }}
-          </template>
+          <template v-if="config.updated_at"> · {{ formatDateTime(config.updated_at) }} </template>
         </p>
 
         <div class="flex flex-wrap items-center gap-2">

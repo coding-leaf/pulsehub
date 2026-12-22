@@ -156,7 +156,10 @@ async function handleDeliverDigest(): Promise<void> {
   }
 }
 
-async function handleSaveDigestSchedule(payload: { enabled: boolean; time: string }): Promise<void> {
+async function handleSaveDigestSchedule(payload: {
+  enabled: boolean;
+  time: string;
+}): Promise<void> {
   if (!workspace.value || savingSchedule.value) return;
   const trimmedTime = payload.time.trim() || '08:00';
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedTime)) {
@@ -238,7 +241,11 @@ watch(
       v-else-if="notFound"
       class="mx-auto max-w-lg rounded-2xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-10 text-center"
     >
-      <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase">404</p>
+      <p
+        class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase"
+      >
+        404
+      </p>
       <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">雷达不存在或暂无权访问</h1>
       <p class="mt-1.5 text-sm text-[var(--ph-text-secondary)]">
         该追踪雷达可能已被删除，请返回我的雷达列表查看其他主题。
@@ -319,7 +326,9 @@ watch(
         </div>
 
         <div class="mt-4 flex flex-wrap items-center gap-2.5">
-          <h1 class="min-w-0 break-words text-xl font-semibold tracking-tight text-[var(--ph-text)] sm:text-2xl">
+          <h1
+            class="min-w-0 break-words text-xl font-semibold tracking-tight text-[var(--ph-text)] sm:text-2xl"
+          >
             {{ workspace.radar.name }}
           </h1>
           <span
@@ -340,14 +349,23 @@ watch(
           </span>
         </div>
 
-        <p v-if="workspace.radar.semantic_query" class="mt-2 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
+        <p
+          v-if="workspace.radar.semantic_query"
+          class="mt-2 text-sm leading-relaxed text-[var(--ph-text-secondary)]"
+        >
           {{ workspace.radar.semantic_query }}
         </p>
 
-        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--ph-text-muted)]">
+        <div
+          class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--ph-text-muted)]"
+        >
           <span class="ph-tabular">累计命中 {{ workspace.total_matched_count }} 起事件</span>
           <span class="ph-tabular">
-            最近匹配：{{ workspace.radar.last_matched_at ? formatDateTime(workspace.radar.last_matched_at) : '暂未命中' }}
+            最近匹配：{{
+              workspace.radar.last_matched_at
+                ? formatDateTime(workspace.radar.last_matched_at)
+                : '暂未命中'
+            }}
           </span>
           <RouterLink
             v-if="workspace.origin_event"

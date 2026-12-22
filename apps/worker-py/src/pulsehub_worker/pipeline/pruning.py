@@ -53,9 +53,7 @@ def prune_stale_data(
         for doc in stores.raw_articles.find({"fetched_at": {"$lt": cutoff}})
         if str(doc.get("cluster_id") or "") not in protected_clusters
     ]
-    stale_article_ids = [
-        str(doc["article_id"]) for doc in stale_articles if doc.get("article_id")
-    ]
+    stale_article_ids = [str(doc["article_id"]) for doc in stale_articles if doc.get("article_id")]
     qdrant_point_ids = sorted(
         {
             int(doc["qdrant_point_id"])

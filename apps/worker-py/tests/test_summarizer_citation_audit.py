@@ -11,10 +11,7 @@ from pulsehub_worker.ai.summarizer import summarize_cluster
 from pulsehub_worker.bus.streams import STREAM_SUMMARY_COMPLETED
 
 FIXTURE_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "contracts"
-    / "fixtures"
-    / "event_detail_sample.json"
+    Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "event_detail_sample.json"
 )
 
 
@@ -110,17 +107,47 @@ def test_summarizer_strips_hallucinated_citations_and_matches_fixture_contract()
                 "title": "多家开源社区发布新一代多语言嵌入模型，聚焦长上下文检索效率",
                 "summary_lead": "多家科技媒体报道新一代开源多语言向量模型发布进展。",
                 "key_metrics": [
-                    {"label": "向量维度", "value": "1024 维", "context": "稠密输出", "cite_id": "A1-S1"},
+                    {
+                        "label": "向量维度",
+                        "value": "1024 维",
+                        "context": "稠密输出",
+                        "cite_id": "A1-S1",
+                    },
                     {"label": "幻觉指标", "value": "999%", "context": "编造", "cite_id": "A9-S99"},
                 ],
                 "source_mosaic": [
-                    {"source_id": "ithome", "source_name": "IT之家", "angle": "部署门槛", "cite_id": "A1-S1"},
-                    {"source_id": "fake", "source_name": "假源", "angle": "幻觉角度", "cite_id": "A9-S99"},
+                    {
+                        "source_id": "ithome",
+                        "source_name": "IT之家",
+                        "angle": "部署门槛",
+                        "cite_id": "A1-S1",
+                    },
+                    {
+                        "source_id": "fake",
+                        "source_name": "假源",
+                        "angle": "幻觉角度",
+                        "cite_id": "A9-S99",
+                    },
                 ],
                 "timeline": [
-                    {"ts": "2026-11-25T08:00:00Z", "node_type": "首发", "fact": "公布 1024 维模型。", "cite_id": "A1-S1"},
-                    {"ts": "2026-11-25T09:15:00Z", "node_type": "补充细节", "fact": "公布 8192 上下文评测。", "cite_id": "A2-S1"},
-                    {"ts": "2026-11-25T10:00:00Z", "node_type": "跟进", "fact": "编造时间线。", "cite_id": "A8-S8"},
+                    {
+                        "ts": "2026-11-25T08:00:00Z",
+                        "node_type": "首发",
+                        "fact": "公布 1024 维模型。",
+                        "cite_id": "A1-S1",
+                    },
+                    {
+                        "ts": "2026-11-25T09:15:00Z",
+                        "node_type": "补充细节",
+                        "fact": "公布 8192 上下文评测。",
+                        "cite_id": "A2-S1",
+                    },
+                    {
+                        "ts": "2026-11-25T10:00:00Z",
+                        "node_type": "跟进",
+                        "fact": "编造时间线。",
+                        "cite_id": "A8-S8",
+                    },
                 ],
             }
         )
@@ -175,10 +202,20 @@ def test_summarizer_stage2_transient_errors_mark_failed_without_blocked_sink() -
     assert outcome.status == "failed"
     assert outcome.safety_status == "passed"
     assert stores.events.find_one({"event_id": "evt_01j9xsample01"}) is None
-    assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"] == "failed"
-    assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "passed"
-    assert stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "passed"
-    assert stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "passed"
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"]
+        == "failed"
+    )
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"]
+        == "passed"
+    )
+    assert (
+        stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "passed"
+    )
+    assert (
+        stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "passed"
+    )
     msgs = stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
     assert len(msgs) == 1
     assert msgs[0][1]["event_type"] == "summary.failed"
@@ -187,12 +224,20 @@ def test_summarizer_stage2_transient_errors_mark_failed_without_blocked_sink() -
     # 2) Network/LLM TimeoutError -> failed + summary.failed (NOT permanently blocked)
     stores2 = make_fake_stores()
     _seed_passed_cluster(stores2)
-    outcome2 = summarize_cluster(stores2, _SpyLlm(exc=TimeoutError("llm timeout")), "evt_01j9xsample01")
+    outcome2 = summarize_cluster(
+        stores2, _SpyLlm(exc=TimeoutError("llm timeout")), "evt_01j9xsample01"
+    )
     assert outcome2.status == "failed"
     assert outcome2.safety_status == "passed"
     assert stores2.events.find_one({"event_id": "evt_01j9xsample01"}) is None
-    assert stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"] == "failed"
-    assert stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "passed"
+    assert (
+        stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"]
+        == "failed"
+    )
+    assert (
+        stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"]
+        == "passed"
+    )
     msgs2 = stores2.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
     assert len(msgs2) == 1
     assert msgs2[0][1]["event_type"] == "summary.failed"
@@ -210,9 +255,16 @@ def test_summarizer_stage2_compliance_violation_still_blocks_irreversibly() -> N
     assert outcome.status == "blocked"
     assert outcome.safety_status == "blocked"
     assert stores.events.find_one({"event_id": "evt_01j9xsample01"}) is None
-    assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "blocked"
-    assert stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "blocked"
-    assert stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "blocked"
+    assert (
+        stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"]
+        == "blocked"
+    )
+    assert (
+        stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "blocked"
+    )
+    assert (
+        stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "blocked"
+    )
     msgs = stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
     assert len(msgs) == 1
     assert msgs[0][1]["event_type"] == "summary.blocked"
@@ -232,10 +284,20 @@ def test_summarizer_source_mosaic_falls_back_to_cited_article_source_id() -> Non
                 "key_metrics": [],
                 "source_mosaic": [
                     {"angle": "开源协议与硬件门槛", "cite_id": "A1-S1"},
-                    {"source_id": "   ", "source_name": "", "angle": "多语言评测数据", "cite_id": "A2-S1"},
+                    {
+                        "source_id": "   ",
+                        "source_name": "",
+                        "angle": "多语言评测数据",
+                        "cite_id": "A2-S1",
+                    },
                 ],
                 "timeline": [
-                    {"ts": "2026-11-25T08:00:00Z", "node_type": "首发", "fact": "公布 1024 维模型。", "cite_id": "A1-S1"},
+                    {
+                        "ts": "2026-11-25T08:00:00Z",
+                        "node_type": "首发",
+                        "fact": "公布 1024 维模型。",
+                        "cite_id": "A1-S1",
+                    },
                 ],
             }
         )

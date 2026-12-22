@@ -4,9 +4,11 @@ import { fetchChannels } from '@/services/events';
 import type { ChannelItem } from '@/types/events';
 import { DEFAULT_CHANNEL_NAMES, resolveChannelLabel } from '@/utils/format';
 
-export const FALLBACK_CHANNELS: Array<{ channel_key: string; display_name: string }> = Object.entries(
-  DEFAULT_CHANNEL_NAMES,
-).map(([channel_key, display_name]) => ({ channel_key, display_name }));
+export const FALLBACK_CHANNELS: Array<{ channel_key: string; display_name: string }> =
+  Object.entries(DEFAULT_CHANNEL_NAMES).map(([channel_key, display_name]) => ({
+    channel_key,
+    display_name,
+  }));
 
 export const useChannelsStore = defineStore('channels', () => {
   const channels = ref<ChannelItem[]>([]);

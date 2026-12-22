@@ -69,9 +69,7 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
         f for col, f, _schema in stores.qdrant.payload_indexes if col == "articles_vec"
     }
     assert articles_fields == {"safety_status", "channel_key", "published_at_ts"}
-    radars_fields = {
-        f for col, f, _schema in stores.qdrant.payload_indexes if col == "radars_vec"
-    }
+    radars_fields = {f for col, f, _schema in stores.qdrant.payload_indexes if col == "radars_vec"}
     assert radars_fields == {"enabled", "user_id", "channel_keys"}
 
 

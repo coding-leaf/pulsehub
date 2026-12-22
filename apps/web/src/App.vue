@@ -130,9 +130,18 @@ onUnmounted(() => {
           title="PulseHub 脉络智汇"
           class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <svg
+            class="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="12" r="3" />
-            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+            <path
+              d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+            />
           </svg>
         </RouterLink>
 
@@ -218,7 +227,14 @@ onUnmounted(() => {
               class="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--ph-accent)]"
               aria-hidden="true"
             />
-            <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <svg
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
               <path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z" />
             </svg>
             <span>管理</span>
@@ -246,7 +262,9 @@ onUnmounted(() => {
             aria-hidden="true"
           >
             <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            <path
+              d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+            />
           </svg>
           <svg
             v-else
@@ -274,7 +292,14 @@ onUnmounted(() => {
               : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
           ]"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+          <svg
+            class="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="8" r="4" />
             <path d="M4 20c1.6-3.6 4.7-5.5 8-5.5s6.4 1.9 8 5.5" />
           </svg>
@@ -299,7 +324,9 @@ onUnmounted(() => {
             role="menu"
             class="ph-card absolute bottom-0 left-full z-40 ml-2.5 w-60 rounded-xl p-3.5 shadow-sm"
           >
-            <div class="flex items-start justify-between gap-2 border-b border-[var(--ph-border)] pb-2.5">
+            <div
+              class="flex items-start justify-between gap-2 border-b border-[var(--ph-border)] pb-2.5"
+            >
               <div class="min-w-0">
                 <p class="truncate text-sm font-semibold text-[var(--ph-text)]">
                   {{ authStore.user?.display_name || 'PulseHub 用户' }}
@@ -308,7 +335,9 @@ onUnmounted(() => {
                   {{ authStore.user?.email }}
                 </p>
               </div>
-              <span class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ph-accent)]">
+              <span
+                class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ph-accent)]"
+              >
                 {{ userPlanLabel }}
               </span>
             </div>
@@ -342,7 +371,10 @@ onUnmounted(() => {
                 @click="closeAccountMenu"
               >
                 <span>消息中心</span>
-                <span v-if="unreadBadgeText" class="ph-tabular text-[11px] font-medium text-[var(--ph-accent)]">
+                <span
+                  v-if="unreadBadgeText"
+                  class="ph-tabular text-[11px] font-medium text-[var(--ph-accent)]"
+                >
                   {{ unreadBadgeText }} 条未读
                 </span>
               </RouterLink>
@@ -361,10 +393,14 @@ onUnmounted(() => {
     </aside>
 
     <!-- Compact Mobile Header (< 640px only) -->
-    <header class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2.5 sm:hidden">
+    <header
+      class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2.5 sm:hidden"
+    >
       <div class="flex items-center justify-between gap-2">
         <RouterLink to="/" class="flex items-center gap-2 font-semibold text-[var(--ph-text)]">
-          <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ph-accent-soft)] text-xs font-bold text-[var(--ph-accent)]">
+          <span
+            class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ph-accent-soft)] text-xs font-bold text-[var(--ph-accent)]"
+          >
             PH
           </span>
           <span class="text-sm">PulseHub</span>
@@ -502,7 +538,9 @@ onUnmounted(() => {
       </main>
 
       <footer class="border-t border-[var(--ph-border)] px-6 py-4">
-        <div class="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]">
+        <div
+          class="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]"
+        >
           <p>PulseHub 脉络智汇 · 基于公开报道整理事件脉络与主题追踪，仅供参考，不构成投资建议。</p>
 
           <button
@@ -512,7 +550,13 @@ onUnmounted(() => {
             @click="healthStore.probe()"
           >
             <span :class="['h-1.5 w-1.5 rounded-full', healthDotClass]" aria-hidden="true" />
-            <span>{{ healthStore.state === 'online' ? '服务在线' : healthStore.state === 'offline' ? '服务离线' : '探测状态' }}</span>
+            <span>{{
+              healthStore.state === 'online'
+                ? '服务在线'
+                : healthStore.state === 'offline'
+                  ? '服务离线'
+                  : '探测状态'
+            }}</span>
           </button>
         </div>
       </footer>

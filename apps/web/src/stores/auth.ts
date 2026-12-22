@@ -1,6 +1,11 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { AUTH_TOKEN_STORAGE_KEY, ApiError, configureApiAuth, formatApiErrorMessage } from '@/services/api';
+import {
+  AUTH_TOKEN_STORAGE_KEY,
+  ApiError,
+  configureApiAuth,
+  formatApiErrorMessage,
+} from '@/services/api';
 import {
   changePasswordAccount,
   fetchAuthMe,

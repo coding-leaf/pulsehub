@@ -14,12 +14,7 @@ import { fetchTrendOverview } from '@/services/trends';
 import { useAuthStore } from '@/stores/auth';
 import { useChannelsStore } from '@/stores/channels';
 import { useRadarsStore } from '@/stores/radars';
-import type {
-  EventListItem,
-  EventSortOrder,
-  HotKeywordItem,
-  TrendOverview,
-} from '@/types/events';
+import type { EventListItem, EventSortOrder, HotKeywordItem, TrendOverview } from '@/types/events';
 
 const PAGE_SIZE = 12;
 const ONBOARDING_STORAGE_KEY = 'pulsehub-onboarding-dismissed';
@@ -57,7 +52,9 @@ const trendOverview = ref<TrendOverview | null>(null);
 const trendLoading = ref<boolean>(true);
 const failedCovers = ref<Record<string, boolean>>({});
 const trackingEventId = ref<string | null>(null);
-const trackFeedback = ref<{ type: 'success' | 'error'; text: string; radarId?: string } | null>(null);
+const trackFeedback = ref<{ type: 'success' | 'error'; text: string; radarId?: string } | null>(
+  null,
+);
 const onboardingDismissed = ref<boolean>(readOnboardingDismissed());
 
 function setOnboardingDismissed(dismissed: boolean): void {
@@ -85,9 +82,7 @@ const channelTabs = computed(() => [
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
-const hasActiveFilter = computed(
-  () => selectedChannel.value !== '' || activeQuery.value !== '',
-);
+const hasActiveFilter = computed(() => selectedChannel.value !== '' || activeQuery.value !== '');
 
 const readyItems = computed<EventListItem[]>(() =>
   items.value.filter((item) => item.summary_status === 'ready'),
@@ -318,9 +313,7 @@ function handleGlobalKeydown(ev: KeyboardEvent): void {
   if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     const target = ev.target as HTMLElement | null;
     const isTyping =
-      target?.tagName === 'INPUT' ||
-      target?.tagName === 'TEXTAREA' ||
-      target?.isContentEditable;
+      target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
     if (!isTyping) {
       ev.preventDefault();
       searchInputEl.value?.focus();
@@ -356,9 +349,7 @@ onUnmounted(() => {
     <!-- Centered Perplexity-Style Hero Search Box -->
     <section class="mx-auto max-w-[740px] space-y-5 pt-2 text-center sm:pt-4">
       <div class="space-y-2">
-        <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">
-          PulseHub 脉络智汇
-        </p>
+        <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">PulseHub 脉络智汇</p>
         <h1 class="text-3xl font-semibold tracking-[-0.025em] text-[var(--ph-text)] sm:text-[34px]">
           追踪每起热点的来龙去脉
         </h1>
@@ -406,7 +397,11 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <form v-if="heroMode === 'search'" class="ph-hero-box rounded-2xl p-2 text-left" @submit.prevent="handleSearchSubmit">
+        <form
+          v-if="heroMode === 'search'"
+          class="ph-hero-box rounded-2xl p-2 text-left"
+          @submit.prevent="handleSearchSubmit"
+        >
           <div class="flex items-center gap-2 px-2">
             <svg
               class="h-4 w-4 shrink-0 text-[var(--ph-text-muted)]"
@@ -451,14 +446,23 @@ onUnmounted(() => {
               aria-label="执行检索"
               class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ph-accent)] text-white transition-colors hover:bg-[var(--ph-accent-hover)]"
             >
-              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <svg
+                class="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                aria-hidden="true"
+              >
                 <path d="M5 12h14" />
                 <path d="m13 5 7 7-7 7" />
               </svg>
             </button>
           </div>
 
-          <div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] px-2 pt-2">
+          <div
+            class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] px-2 pt-2"
+          >
             <div role="group" aria-label="频道筛选" class="flex flex-wrap items-center gap-1">
               <button
                 v-for="tab in channelTabs"
@@ -555,9 +559,7 @@ onUnmounted(() => {
       aria-label="热门话题快速筛选"
       class="flex min-w-0 flex-wrap items-center gap-1.5 xl:hidden"
     >
-      <span class="shrink-0 text-[11px] font-medium text-[var(--ph-text-muted)]">
-        热门话题
-      </span>
+      <span class="shrink-0 text-[11px] font-medium text-[var(--ph-text-muted)]"> 热门话题 </span>
       <button
         v-for="kw in hotKeywords"
         :key="kw.keyword"
@@ -643,7 +645,9 @@ onUnmounted(() => {
             {{ hasActiveFilter ? '当前筛选条件下暂无相关内容' : '暂无最新热点内容' }}
           </p>
           <p class="mt-1.5 text-xs text-[var(--ph-text-muted)]">
-            {{ hasActiveFilter ? '可尝试切换频道或清空关键词后重试。' : '请稍后刷新查看最新更新。' }}
+            {{
+              hasActiveFilter ? '可尝试切换频道或清空关键词后重试。' : '请稍后刷新查看最新更新。'
+            }}
           </p>
           <div v-if="hasActiveFilter" class="mt-5 flex items-center justify-center">
             <button
@@ -669,9 +673,16 @@ onUnmounted(() => {
             @track="handleTrackEvent"
           />
 
-          <section v-if="secondaryReadyItems.length > 0" aria-labelledby="ready-feed-heading" class="space-y-4">
+          <section
+            v-if="secondaryReadyItems.length > 0"
+            aria-labelledby="ready-feed-heading"
+            class="space-y-4"
+          >
             <div class="flex items-center justify-between">
-              <h2 id="ready-feed-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+              <h2
+                id="ready-feed-heading"
+                class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+              >
                 今日精选
               </h2>
               <span class="ph-tabular text-xs text-[var(--ph-text-muted)]">

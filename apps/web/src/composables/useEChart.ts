@@ -102,7 +102,10 @@ export function useEChart<TOption extends echarts.EChartsCoreOption>(
     if (el && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         if (!chart || !options.containerEl.value) return;
-        if (options.containerEl.value.clientWidth > 0 && options.containerEl.value.clientHeight > 0) {
+        if (
+          options.containerEl.value.clientWidth > 0 &&
+          options.containerEl.value.clientHeight > 0
+        ) {
           chart.resize();
         }
       });

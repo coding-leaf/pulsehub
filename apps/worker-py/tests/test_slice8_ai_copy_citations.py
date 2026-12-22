@@ -15,22 +15,28 @@ from pulsehub_worker.ai.citations import (
     split_sentences,
 )
 from pulsehub_worker.ai.digest_engine import (
-    BUDGET_EXCEEDED_MESSAGE as DIGEST_BUDGET_MSG,
+    _DIGEST_SYSTEM_PROMPT,
     MAX_KEY_CHANGES_PER_EVENT,
     NO_PASSED_EVENTS_MESSAGE,
-    SAFETY_REFUSED_MESSAGE as DIGEST_REFUSED_MSG,
     RadarDigestRequest,
-    _DIGEST_SYSTEM_PROMPT,
     generate_radar_digest,
 )
+from pulsehub_worker.ai.digest_engine import (
+    BUDGET_EXCEEDED_MESSAGE as DIGEST_BUDGET_MSG,
+)
+from pulsehub_worker.ai.digest_engine import (
+    SAFETY_REFUSED_MESSAGE as DIGEST_REFUSED_MSG,
+)
 from pulsehub_worker.ai.qa_engine import (
-    BUDGET_EXCEEDED_MESSAGE as QA_BUDGET_MSG,
+    _QA_SYSTEM_PROMPT,
     INSUFFICIENT_EVIDENCE_ANSWER,
     MAX_QA_KEY_POINTS,
     SAFETY_REFUSED_ANSWER,
     QaRequest,
-    _QA_SYSTEM_PROMPT,
     answer_question,
+)
+from pulsehub_worker.ai.qa_engine import (
+    BUDGET_EXCEEDED_MESSAGE as QA_BUDGET_MSG,
 )
 from pulsehub_worker.ai.safety import DeepSeekLlmClient
 from pulsehub_worker.ai.summarizer import _STAGE2_SYSTEM_PROMPT, summarize_cluster
@@ -246,16 +252,46 @@ def test_summarizer_passes_stage2_max_tokens_dedups_mosaic_and_backfills_timelin
                 "title": "国产芯片架构发布更新 [A1-S1]",
                 "summary_lead": "厂商公布新一代架构带宽提升30% [A1-S1]，第三方实测功耗下降18%。",
                 "key_metrics": [
-                    {"label": "带宽提升", "value": "30%", "context": "官方公布", "cite_id": "A1-S1"},
+                    {
+                        "label": "带宽提升",
+                        "value": "30%",
+                        "context": "官方公布",
+                        "cite_id": "A1-S1",
+                    },
                 ],
                 "source_mosaic": [
-                    {"source_id": "ithome", "source_name": "IT之家", "angle": "披露架构带宽参数 [A1-S1]。", "cite_id": "A1-S1"},
-                    {"source_id": "ithome", "source_name": "IT之家", "angle": "重复条目应被去重。", "cite_id": "A1-S2"},
-                    {"source_id": "qbitai", "source_name": "量子位", "angle": "补充实测功耗数据。", "cite_id": "A2-S1"},
+                    {
+                        "source_id": "ithome",
+                        "source_name": "IT之家",
+                        "angle": "披露架构带宽参数 [A1-S1]。",
+                        "cite_id": "A1-S1",
+                    },
+                    {
+                        "source_id": "ithome",
+                        "source_name": "IT之家",
+                        "angle": "重复条目应被去重。",
+                        "cite_id": "A1-S2",
+                    },
+                    {
+                        "source_id": "qbitai",
+                        "source_name": "量子位",
+                        "angle": "补充实测功耗数据。",
+                        "cite_id": "A2-S1",
+                    },
                 ],
                 "timeline": [
-                    {"ts": "", "node_type": "首发", "fact": "公布架构带宽提升30% [A1-S1]。", "cite_id": "A1-S1"},
-                    {"ts": "未知", "node_type": "跟进", "fact": "实测显示功耗下降18%。", "cite_id": "A2-S1"},
+                    {
+                        "ts": "",
+                        "node_type": "首发",
+                        "fact": "公布架构带宽提升30% [A1-S1]。",
+                        "cite_id": "A1-S1",
+                    },
+                    {
+                        "ts": "未知",
+                        "node_type": "跟进",
+                        "fact": "实测显示功耗下降18%。",
+                        "cite_id": "A2-S1",
+                    },
                 ],
             }
         )
@@ -377,9 +413,17 @@ def test_qa_and_digest_hydrate_event_id_cap_items_and_pass_stage2_max_tokens() -
                 "contains_investment_advice": False,
                 "summary": "开源多模态模型发布并公布40%提速表现 [A1-S1]。",
                 "key_changes": [
-                    {"fact": "模型支持图文与音频联合理解。", "event_id": "evt_s8_qa1", "cite_id": "A1-S1"},
+                    {
+                        "fact": "模型支持图文与音频联合理解。",
+                        "event_id": "evt_s8_qa1",
+                        "cite_id": "A1-S1",
+                    },
                     {"fact": "推理速度提升40%。", "event_id": "evt_s8_qa1", "cite_id": "A1-S2"},
-                    {"fact": "第三条同事件重复拆句应被裁剪。", "event_id": "evt_s8_qa1", "cite_id": "A1-S3"},
+                    {
+                        "fact": "第三条同事件重复拆句应被裁剪。",
+                        "event_id": "evt_s8_qa1",
+                        "cite_id": "A1-S3",
+                    },
                 ],
             }
         )
@@ -439,7 +483,14 @@ def test_anti_robot_prompts_and_cleaned_channel_and_fallback_copy() -> None:
         assert banned_cliche in _STAGE2_SYSTEM_PROMPT
 
     # QA prompt explicitly forbids robot openers and bare internal labels
-    for opener in ("根据已审核语料", "从已审核语料看", "站内已审核信源", "综上所述", "总体而言", "值得注意的是"):
+    for opener in (
+        "根据已审核语料",
+        "从已审核语料看",
+        "站内已审核信源",
+        "综上所述",
+        "总体而言",
+        "值得注意的是",
+    ):
         assert opener in _QA_SYSTEM_PROMPT
     assert "A1、A2" in _QA_SYSTEM_PROMPT
 

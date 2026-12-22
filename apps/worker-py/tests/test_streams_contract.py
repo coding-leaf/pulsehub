@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+
 from fakes import make_fake_stores
 from pulsehub_worker.bus.streams import (
     RETRY_HASH_TTL_SECONDS,
@@ -55,7 +56,9 @@ def test_stream_fixtures_roundtrip_snake_case_contract() -> None:
     assert req_payload["channel_key"] == "ai_tech"
     assert req_env.to_redis_fields() == req_raw
 
-    done_raw = json.loads((FIXTURES_DIR / "stream_summary_completed.json").read_text(encoding="utf-8"))
+    done_raw = json.loads(
+        (FIXTURES_DIR / "stream_summary_completed.json").read_text(encoding="utf-8")
+    )
     done_env = StreamEnvelope.from_redis_fields(done_raw)
     assert done_env.schema_version == "1.0"
     assert done_env.event_type == "summary.completed"
@@ -85,18 +88,34 @@ def test_stream_fixtures_roundtrip_snake_case_contract() -> None:
     assert created.event_id.startswith("evt_msg_") and len(created.event_id) == len("evt_msg_") + 16
     assert created.trace_id.startswith("tr_") and len(created.trace_id) == len("tr_") + 16
     for legacy_v in ("0.2", "0.3", "0.5", "1.0"):
-        assert StreamEnvelope.create("summary.requested", {"cluster_id": "evt_1"}, schema_version=legacy_v).schema_version == legacy_v
+        assert (
+            StreamEnvelope.create(
+                "summary.requested", {"cluster_id": "evt_1"}, schema_version=legacy_v
+            ).schema_version
+            == legacy_v
+        )
     with pytest.raises(ValueError, match="Unsupported schema_version"):
         StreamEnvelope.create("summary.requested", {"cluster_id": "evt_1"}, schema_version="9.9")
 
     # Payload validation models tolerate extra fields (rolling upgrade) and reject empty IDs
-    assert SummaryRequestPayload.model_validate({"cluster_id": "evt_1", "future_field": 123}).cluster_id == "evt_1"
+    assert (
+        SummaryRequestPayload.model_validate(
+            {"cluster_id": "evt_1", "future_field": 123}
+        ).cluster_id
+        == "evt_1"
+    )
     with pytest.raises(ValueError):
         SummaryRequestPayload.model_validate({"cluster_id": "   "})
-    assert RadarSyncPayload.model_validate({"radar_id": "rad_1", "future_field": True}).radar_id == "rad_1"
+    assert (
+        RadarSyncPayload.model_validate({"radar_id": "rad_1", "future_field": True}).radar_id
+        == "rad_1"
+    )
     with pytest.raises(ValueError):
         RadarSyncPayload.model_validate({"radar_id": ""})
-    assert OpsCommandPayload.model_validate({"command_id": "cmd_1", "extra_flag": "ok"}).command_id == "cmd_1"
+    assert (
+        OpsCommandPayload.model_validate({"command_id": "cmd_1", "extra_flag": "ok"}).command_id
+        == "cmd_1"
+    )
 
 
 def test_consume_summary_requests_acks_and_routes_poison_pill_to_dlq_after_3_attempts() -> None:

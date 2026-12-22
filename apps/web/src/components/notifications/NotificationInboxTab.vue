@@ -98,7 +98,9 @@ async function handleRetryDelivery(item: NotificationItem): Promise<void> {
     } else {
       emit('feedback', {
         type: 'error',
-        text: updated.error_message ? `重新发送失败：${updated.error_message}` : '重新发送失败，请检查渠道配置',
+        text: updated.error_message
+          ? `重新发送失败：${updated.error_message}`
+          : '重新发送失败，请检查渠道配置',
       });
     }
     await loadNotifications();
@@ -126,7 +128,9 @@ async function handleMarkRead(item: NotificationItem): Promise<void> {
     item.is_read = true;
     authStore.setUnreadCount(authStore.unreadCount - 1);
     if (unreadOnly.value) {
-      notifications.value = notifications.value.filter((entry) => entry.delivery_id !== item.delivery_id);
+      notifications.value = notifications.value.filter(
+        (entry) => entry.delivery_id !== item.delivery_id,
+      );
       total.value = Math.max(0, total.value - 1);
     }
   } catch (err) {
@@ -293,23 +297,31 @@ onMounted(() => {
         :key="item.delivery_id"
         :class="[
           'ph-card-interactive cursor-pointer rounded-xl p-4 sm:p-5',
-          channelScope === 'in_app' && !item.is_read ? 'border-l-[3px] border-l-[var(--ph-accent)]' : '',
+          channelScope === 'in_app' && !item.is_read
+            ? 'border-l-[3px] border-l-[var(--ph-accent)]'
+            : '',
           channelScope === 'external' ? 'border-l-[3px] border-l-[var(--ph-danger)]' : '',
         ]"
         @click="handleOpenEvent(item)"
       >
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
+        <div
+          class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]"
+        >
           <div class="flex flex-wrap items-center gap-2">
             <span
               v-if="channelScope === 'in_app' && !item.is_read"
               class="inline-flex h-2 w-2 rounded-full bg-[var(--ph-accent)]"
               aria-label="未读"
             />
-            <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-medium text-[var(--ph-accent)]">
+            <span
+              class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-medium text-[var(--ph-accent)]"
+            >
               {{ item.radar_name }}
             </span>
             <span
-              v-if="channelScope === 'external' || (item.channel_type && item.channel_type !== 'in_app')"
+              v-if="
+                channelScope === 'external' || (item.channel_type && item.channel_type !== 'in_app')
+              "
               class="rounded-md bg-[var(--ph-danger-soft)] px-2 py-0.5 font-medium text-[var(--ph-danger)]"
             >
               {{ resolveDeliveryChannelLabel(item.channel_type) }}

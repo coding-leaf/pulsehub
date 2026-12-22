@@ -24,8 +24,14 @@ from pulsehub_worker.pipeline.cover_image import (
 from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
 from pulsehub_worker.utils.http_safe import (
     FETCH_HEADERS,
+)
+from pulsehub_worker.utils.http_safe import (
     QSTHEORY_TAIL_RE as _QSTHEORY_TAIL_RE,
+)
+from pulsehub_worker.utils.http_safe import (
     extract_html_text as _extract_html_text,
+)
+from pulsehub_worker.utils.http_safe import (
     read_html_from_stream as _read_html_from_stream,
 )
 from pulsehub_worker.utils.time import ensure_utc, utc_now

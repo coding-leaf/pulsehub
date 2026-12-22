@@ -143,7 +143,10 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
 
       <form class="mt-4 space-y-3.5" @submit.prevent="confirmBlockEvent">
         <div>
-          <label :for="`${idPrefix}-reason`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            :for="`${idPrefix}-reason`"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             下架原因 <span class="text-[var(--ph-danger)]">*</span>
           </label>
           <select
@@ -152,11 +155,7 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
             :disabled="submitting"
             class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
           >
-            <option
-              v-for="opt in ADMIN_BLOCK_REASON_OPTIONS"
-              :key="opt.value"
-              :value="opt.value"
-            >
+            <option v-for="opt in ADMIN_BLOCK_REASON_OPTIONS" :key="opt.value" :value="opt.value">
               {{ opt.label }}
             </option>
           </select>
@@ -164,8 +163,12 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
 
         <div>
           <div class="flex items-center justify-between gap-2">
-            <label :for="`${idPrefix}-note`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-              补充备注 <span class="font-normal text-[var(--ph-text-muted)]">（选填，勿填写原文标题）</span>
+            <label
+              :for="`${idPrefix}-note`"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
+              补充备注
+              <span class="font-normal text-[var(--ph-text-muted)]">（选填，勿填写原文标题）</span>
             </label>
             <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
               {{ noteInput.length }} / 200

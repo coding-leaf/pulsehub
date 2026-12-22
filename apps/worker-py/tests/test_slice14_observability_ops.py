@@ -97,7 +97,9 @@ def test_worker_heartbeat_helper_and_loops(monkeypatch: pytest.MonkeyPatch, caps
     monkeypatch.setattr(
         "pulsehub_worker.pipeline.runner.run_pipeline_once",
         lambda *a, **kw: type(
-            "R", (), {"run_id": "r1", "status": "succeeded", "articles_fetched": 0, "articles_new": 0}
+            "R",
+            (),
+            {"run_id": "r1", "status": "succeeded", "articles_fetched": 0, "articles_new": 0},
         )(),
     )
     rc = cli._run_scheduler_loop(

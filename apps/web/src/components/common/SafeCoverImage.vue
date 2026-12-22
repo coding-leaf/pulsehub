@@ -50,10 +50,7 @@ function handleLoad(event: Event): void {
 </script>
 
 <template>
-  <div
-    v-if="isVisible"
-    :class="['overflow-hidden bg-[var(--ph-surface-subtle)]', aspectClass]"
-  >
+  <div v-if="isVisible" :class="['overflow-hidden bg-[var(--ph-surface-subtle)]', aspectClass]">
     <img
       :src="normalizedSrc!"
       :alt="alt"

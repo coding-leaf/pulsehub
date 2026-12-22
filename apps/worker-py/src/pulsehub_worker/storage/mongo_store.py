@@ -46,7 +46,8 @@ def _safe_create_index(
         msg = str(exc)
         code = getattr(exc, "code", None)
         if code in (85, 86) or any(
-            token in msg for token in ("IndexOptionsConflict", "IndexKeySpecsConflict", "already exists")
+            token in msg
+            for token in ("IndexOptionsConflict", "IndexKeySpecsConflict", "already exists")
         ):
             logger.warning("Skipping conflicting pre-existing index %s: %s", name, exc)
             return
@@ -73,8 +74,12 @@ class MongoStore:
         raw_articles = self.db["raw_articles"]
         _safe_create_index(raw_articles, [("fingerprint", 1)], name="uk_fingerprint", unique=True)
         _safe_create_index(raw_articles, [("article_id", 1)], name="uk_article_id", unique=True)
-        _safe_create_index(raw_articles, [("cluster_id", 1), ("safety_status", 1)], name="idx_cluster_safety")
-        _safe_create_index(raw_articles, [("qdrant_indexed", 1), ("published_at", -1)], name="idx_qdrant_pub")
+        _safe_create_index(
+            raw_articles, [("cluster_id", 1), ("safety_status", 1)], name="idx_cluster_safety"
+        )
+        _safe_create_index(
+            raw_articles, [("qdrant_indexed", 1), ("published_at", -1)], name="idx_qdrant_pub"
+        )
 
         event_clusters = self.db["event_clusters"]
         _safe_create_index(event_clusters, [("cluster_id", 1)], name="uk_cluster_id", unique=True)
@@ -119,7 +124,9 @@ class MongoStore:
         radar_rules = self.db["radar_rules"]
         _safe_create_index(radar_rules, [("radar_id", 1)], name="uk_radar_id", unique=True)
         _safe_create_index(radar_rules, [("user_id", 1), ("enabled", 1)], name="idx_user_enabled")
-        _safe_create_index(radar_rules, [("user_id", 1), ("origin_cluster_id", 1)], name="idx_user_origin")
+        _safe_create_index(
+            radar_rules, [("user_id", 1), ("origin_cluster_id", 1)], name="idx_user_origin"
+        )
         _safe_create_index(
             radar_rules,
             [("enabled", 1), ("digest_schedule_enabled", 1)],
@@ -140,8 +147,12 @@ class MongoStore:
         )
 
         delivery_logs = self.db["delivery_logs"]
-        _safe_create_index(delivery_logs, [("idempotency_key", 1)], name="uk_idempotency_key", unique=True)
-        _safe_create_index(delivery_logs, [("user_id", 1), ("created_at", -1)], name="idx_user_created")
+        _safe_create_index(
+            delivery_logs, [("idempotency_key", 1)], name="uk_idempotency_key", unique=True
+        )
+        _safe_create_index(
+            delivery_logs, [("user_id", 1), ("created_at", -1)], name="idx_user_created"
+        )
         _safe_create_index(
             delivery_logs,
             [("user_id", 1), ("channel_type", 1), ("read_at", 1), ("created_at", -1)],
@@ -176,7 +187,9 @@ class MongoStore:
         # Digests, QA logs, admin audit logs
         radar_digests = self.db["radar_digests"]
         _safe_create_index(radar_digests, [("digest_id", 1)], name="uk_digest_id", unique=True)
-        _safe_create_index(radar_digests, [("radar_id", 1), ("created_at", -1)], name="idx_radar_created")
+        _safe_create_index(
+            radar_digests, [("radar_id", 1), ("created_at", -1)], name="idx_radar_created"
+        )
         _safe_create_index(
             radar_digests,
             [("created_at", 1)],
@@ -197,7 +210,9 @@ class MongoStore:
         admin_audit_logs = self.db["admin_audit_logs"]
         _safe_create_index(admin_audit_logs, [("audit_id", 1)], name="uk_audit_id", unique=True)
         _safe_create_index(admin_audit_logs, [("created_at", -1)], name="idx_created_at")
-        _safe_create_index(admin_audit_logs, [("action", 1), ("created_at", -1)], name="idx_action_created")
+        _safe_create_index(
+            admin_audit_logs, [("action", 1), ("created_at", -1)], name="idx_action_created"
+        )
         _safe_create_index(
             admin_audit_logs,
             [("actor_user_id", 1), ("created_at", -1)],

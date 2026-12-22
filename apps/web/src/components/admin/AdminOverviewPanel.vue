@@ -151,17 +151,13 @@ defineExpose({ reload, loading: safetyLoading });
                     : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
               ]"
             >
-              {{
-                aiEmergencyStop
-                  ? '手动急停中'
-                  : aiCircuitOpen
-                    ? '已触发熔断'
-                    : '额度正常'
-              }}
+              {{ aiEmergencyStop ? '手动急停中' : aiCircuitOpen ? '已触发熔断' : '额度正常' }}
             </span>
           </div>
           <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
-            {{ aiBudgetDay ? `统计日期：${aiBudgetDay} · ` : '' }}当日大模型调用累计消耗与自动预算保护开关
+            {{
+              aiBudgetDay ? `统计日期：${aiBudgetDay} · ` : ''
+            }}当日大模型调用累计消耗与自动预算保护开关
           </p>
         </div>
 
@@ -204,7 +200,9 @@ defineExpose({ reload, loading: safetyLoading });
             <div
               :class="[
                 'h-full rounded-full transition-all',
-                aiEmergencyStop || aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
+                aiEmergencyStop || aiCircuitOpen
+                  ? 'bg-[var(--ph-danger)]'
+                  : 'bg-[var(--ph-accent)]',
               ]"
               :style="{ width: `${aiBudgetPercent}%` }"
             />
@@ -228,7 +226,9 @@ defineExpose({ reload, loading: safetyLoading });
             <div
               :class="[
                 'h-full rounded-full transition-all',
-                aiEmergencyStop || aiCircuitOpen ? 'bg-[var(--ph-danger)]' : 'bg-[var(--ph-accent)]',
+                aiEmergencyStop || aiCircuitOpen
+                  ? 'bg-[var(--ph-danger)]'
+                  : 'bg-[var(--ph-accent)]',
               ]"
               :style="{ width: `${aiTokenPercent}%` }"
             />
@@ -242,9 +242,7 @@ defineExpose({ reload, loading: safetyLoading });
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-sm font-semibold text-[var(--ph-text)]">近 7 天安全门控统计</h2>
-          <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
-            Stage-1 合规门控拦截分布与逐日趋势
-          </p>
+          <p class="mt-1 text-xs text-[var(--ph-text-muted)]">Stage-1 合规门控拦截分布与逐日趋势</p>
         </div>
         <button
           type="button"
@@ -258,12 +256,19 @@ defineExpose({ reload, loading: safetyLoading });
 
       <div v-if="safetyLoading && !safetyStats" class="mt-4 space-y-3" aria-busy="true">
         <div class="grid gap-3 sm:grid-cols-3">
-          <div v-for="idx in 3" :key="idx" class="h-16 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
+          <div
+            v-for="idx in 3"
+            :key="idx"
+            class="h-16 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]"
+          />
         </div>
         <div class="h-28 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
       </div>
 
-      <div v-else-if="safetyError && !safetyStats" class="mt-4 rounded-lg border border-[var(--ph-border)] p-6 text-center">
+      <div
+        v-else-if="safetyError && !safetyStats"
+        class="mt-4 rounded-lg border border-[var(--ph-border)] p-6 text-center"
+      >
         <p class="text-xs text-[var(--ph-text-secondary)]">{{ safetyError }}</p>
         <button
           type="button"
@@ -318,11 +323,16 @@ defineExpose({ reload, loading: safetyLoading });
                     </span>
                   </span>
                 </div>
-                <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]">
+                <div
+                  class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ph-surface-subtle)]"
+                >
                   <div
                     class="h-full rounded-full bg-[var(--ph-accent)] transition-all"
                     :style="{
-                      width: safetyReasonMax > 0 ? `${Math.max(4, Math.round((item.count / safetyReasonMax) * 100))}%` : '0%',
+                      width:
+                        safetyReasonMax > 0
+                          ? `${Math.max(4, Math.round((item.count / safetyReasonMax) * 100))}%`
+                          : '0%',
                     }"
                   />
                 </div>
@@ -341,7 +351,9 @@ defineExpose({ reload, loading: safetyLoading });
             <div v-else class="min-w-0 overflow-x-auto rounded-lg border border-[var(--ph-border)]">
               <table class="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]">
+                  <tr
+                    class="border-b border-[var(--ph-border)] bg-[var(--ph-bg)] text-[11px] font-medium text-[var(--ph-text-muted)]"
+                  >
                     <th class="px-3 py-2">日期</th>
                     <th class="px-3 py-2 text-right">放行</th>
                     <th class="px-3 py-2 text-right">拦截</th>
@@ -351,8 +363,12 @@ defineExpose({ reload, loading: safetyLoading });
                 <tbody class="divide-y divide-[var(--ph-border)]">
                   <tr v-for="row in safetyStats.daily_series" :key="row.day">
                     <td class="ph-tabular px-3 py-2 text-[var(--ph-text)]">{{ row.day }}</td>
-                    <td class="ph-tabular px-3 py-2 text-right text-[var(--ph-success)]">{{ row.passed }}</td>
-                    <td class="ph-tabular px-3 py-2 text-right text-[var(--ph-danger)]">{{ row.blocked }}</td>
+                    <td class="ph-tabular px-3 py-2 text-right text-[var(--ph-success)]">
+                      {{ row.passed }}
+                    </td>
+                    <td class="ph-tabular px-3 py-2 text-right text-[var(--ph-danger)]">
+                      {{ row.blocked }}
+                    </td>
                     <td class="ph-tabular px-3 py-2 text-right text-[var(--ph-text-muted)]">
                       {{
                         row.passed + row.blocked > 0

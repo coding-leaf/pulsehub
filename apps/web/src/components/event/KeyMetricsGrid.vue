@@ -43,7 +43,10 @@ function metricValueClass(rawValue: string): string {
 <template>
   <section aria-labelledby="key-metrics-heading" class="space-y-4">
     <div class="flex items-center justify-between">
-      <h2 id="key-metrics-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+      <h2
+        id="key-metrics-heading"
+        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+      >
         关键数据
       </h2>
       <span v-if="metrics.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">

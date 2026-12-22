@@ -15,7 +15,10 @@ const channelsStore = useChannelsStore();
 <template>
   <section class="min-w-0 space-y-3.5" aria-labelledby="radar-feed-heading">
     <div class="flex items-center justify-between gap-2">
-      <h2 id="radar-feed-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+      <h2
+        id="radar-feed-heading"
+        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+      >
         进展事件时间流
       </h2>
       <span class="ph-tabular text-xs text-[var(--ph-text-muted)]">
@@ -23,10 +26,7 @@ const channelsStore = useChannelsStore();
       </span>
     </div>
 
-    <div
-      v-if="items.length === 0"
-      class="ph-card rounded-2xl p-8 text-center"
-    >
+    <div v-if="items.length === 0" class="ph-card rounded-2xl p-8 text-center">
       <p class="text-sm font-medium text-[var(--ph-text)]">暂未匹配到新的相关动态</p>
       <p class="mt-1.5 text-xs text-[var(--ph-text-muted)]">
         当有匹配该主题的新事件更新时，会按时间倒序自动汇总到这里。
@@ -53,7 +53,10 @@ const channelsStore = useChannelsStore();
             <span class="ph-tabular font-mono text-[11px] text-[var(--ph-text-muted)]">
               匹配度 {{ Math.round(item.match_score * 100) }}%
             </span>
-            <time :datetime="item.matched_at" class="ph-tabular ml-auto font-mono text-[11px] text-[var(--ph-text-muted)]">
+            <time
+              :datetime="item.matched_at"
+              class="ph-tabular ml-auto font-mono text-[11px] text-[var(--ph-text-muted)]"
+            >
               {{ formatDateTime(item.matched_at) }}
             </time>
           </div>
@@ -81,7 +84,9 @@ const channelsStore = useChannelsStore();
         />
       </div>
 
-      <div class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3">
+      <div
+        class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3"
+      >
         <div class="flex flex-wrap items-center gap-1.5">
           <span
             v-for="src in (item.source_names ?? []).slice(0, 3)"

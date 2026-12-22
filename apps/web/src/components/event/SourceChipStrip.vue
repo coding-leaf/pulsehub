@@ -144,7 +144,9 @@ function buildSourceTooltip(group: ArticleCitationGroup): string {
               ↗
             </span>
           </div>
-          <p class="mt-1 truncate text-xs font-medium text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]">
+          <p
+            class="mt-1 truncate text-xs font-medium text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]"
+          >
             {{ group.primary.title }}
           </p>
         </a>

@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import (
     audit_cited_text_and_items,
@@ -19,7 +20,6 @@ from pulsehub_worker.ai.citations import (
 )
 from pulsehub_worker.ai.embedder import Embedder, build_embedder
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
-from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
     sanitize_citations,
@@ -40,9 +40,7 @@ INSUFFICIENT_EVIDENCE_ANSWER = (
     "目前收录的报道中暂时没有足够信息回答这个问题，可以换个关键词试试，或稍后再来看看最新进展。"
 )
 BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
-SAFETY_REFUSED_ANSWER = (
-    "当前问题超出资讯客观整理范围，暂不支持提供投资建议、个股推荐或价格预测。如需了解相关公司的公开财报、公告或行业动态，欢迎换个角度提问。"
-)
+SAFETY_REFUSED_ANSWER = "当前问题超出资讯客观整理范围，暂不支持提供投资建议、个股推荐或价格预测。如需了解相关公司的公开财报、公告或行业动态，欢迎换个角度提问。"
 
 _STOP_CHARS = set("的是在了和与及有为对把被让给向从到这那哪什么如何怎样为什么吗呢啊呀吧")
 _ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9_-]{2,}")
@@ -115,7 +113,9 @@ def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, A
     cluster = stores.event_clusters.find_one({"cluster_id": cid})
     if cluster is None or cluster.get("safety_status") != "passed":
         return []
-    event_doc = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one({"event_id": cid})
+    event_doc = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one(
+        {"event_id": cid}
+    )
     if event_doc is not None and event_doc.get("safety_status") != "passed":
         return []
 
@@ -126,7 +126,9 @@ def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, A
             by_id[aid] = art
     art_ids = [str(aid) for aid in (cluster.get("article_ids") or []) if aid]
     if art_ids:
-        for art in stores.raw_articles.find({"article_id": {"$in": art_ids}, "safety_status": "passed"}):
+        for art in stores.raw_articles.find(
+            {"article_id": {"$in": art_ids}, "safety_status": "passed"}
+        ):
             aid = str(art.get("article_id") or "")
             if aid:
                 by_id[aid] = art
@@ -134,7 +136,10 @@ def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, A
     articles = list(by_id.values())
     articles.sort(
         key=lambda a: (
-            ensure_utc(a.get("published_at") or a.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)),
+            ensure_utc(
+                a.get("published_at") or a.get("fetched_at"),
+                datetime.min.replace(tzinfo=timezone.utc),
+            ),
             int(a.get("content_len") or 0),
         ),
         reverse=True,
@@ -161,7 +166,9 @@ def _load_radar_scope_articles(
     for art in articles:
         cid = str(art.get("cluster_id") or "")
         if cid not in event_cache:
-            ev = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one({"event_id": cid})
+            ev = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one(
+                {"event_id": cid}
+            )
             event_cache[cid] = ev.get("safety_status") if ev is not None else "passed"
         if event_cache[cid] == "passed":
             passed_articles.append(art)
@@ -173,7 +180,9 @@ def _load_radar_scope_articles(
     if eff_embedder is not None and getattr(stores, "qdrant", None) is not None:
         try:
             q_vec = eff_embedder.embed_texts([request.question])[0]
-            passed_cids = sorted({str(a.get("cluster_id")) for a in passed_articles if a.get("cluster_id")})
+            passed_cids = sorted(
+                {str(a.get("cluster_id")) for a in passed_articles if a.get("cluster_id")}
+            )
             hits = stores.qdrant_store.search_passed_articles(
                 q_vec,
                 limit=16,
@@ -181,7 +190,9 @@ def _load_radar_scope_articles(
                 score_threshold=RADAR_QDRANT_SCORE_THRESHOLD,
             )
             if hits:
-                by_id = {str(a.get("article_id")): a for a in passed_articles if a.get("article_id")}
+                by_id = {
+                    str(a.get("article_id")): a for a in passed_articles if a.get("article_id")
+                }
                 ranked: list[dict[str, Any]] = []
                 seen: set[str] = set()
                 for hit in hits:
@@ -246,7 +257,14 @@ def _keyword_fallback_search(
         hits = sum(1 for t in terms if t in haystack)
         if hits > 0:
             scored.append(
-                (hits, ensure_utc(art.get("published_at") or art.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)), art)
+                (
+                    hits,
+                    ensure_utc(
+                        art.get("published_at") or art.get("fetched_at"),
+                        datetime.min.replace(tzinfo=timezone.utc),
+                    ),
+                    art,
+                )
             )
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in scored[:MAX_QA_ARTICLES]]
@@ -271,13 +289,19 @@ def _load_global_or_channel_articles(
                 channel_key=eff_channel,
                 score_threshold=QA_QDRANT_SCORE_THRESHOLD,
             )
-            hit_ids = [str(h["payload"].get("article_id") or "") for h in hits if h["payload"].get("article_id")]
+            hit_ids = [
+                str(h["payload"].get("article_id") or "")
+                for h in hits
+                if h["payload"].get("article_id")
+            ]
             verified = stores.mongo_store.list_passed_articles_by_ids(
                 hit_ids, channel_key=eff_channel
             )
             return verified[:MAX_QA_ARTICLES]
         except Exception as exc:
-            logger.warning("Qdrant/Embedder QA search failed, falling back to keyword search: %s", exc)
+            logger.warning(
+                "Qdrant/Embedder QA search failed, falling back to keyword search: %s", exc
+            )
 
     return _keyword_fallback_search(stores, request.question, channel_key=eff_channel)
 
@@ -374,7 +398,9 @@ def answer_question(
     articles = [
         art
         for art in articles
-        if not has_hard_block_signal(f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}")
+        if not has_hard_block_signal(
+            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}"
+        )
     ]
 
     if not articles:

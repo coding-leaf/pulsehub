@@ -40,8 +40,16 @@ const emit = defineEmits<{
         </button>
       </div>
 
-      <div v-if="trendLoading && hotKeywords.length === 0" class="mt-3 flex flex-wrap gap-1.5" aria-busy="true">
-        <span v-for="n in 6" :key="n" class="h-6 w-14 animate-pulse rounded-full bg-[var(--ph-surface-subtle)]" />
+      <div
+        v-if="trendLoading && hotKeywords.length === 0"
+        class="mt-3 flex flex-wrap gap-1.5"
+        aria-busy="true"
+      >
+        <span
+          v-for="n in 6"
+          :key="n"
+          class="h-6 w-14 animate-pulse rounded-full bg-[var(--ph-surface-subtle)]"
+        />
       </div>
 
       <div v-else-if="hotKeywords.length > 0" class="mt-3 flex flex-wrap gap-1.5">
@@ -67,9 +75,7 @@ const emit = defineEmits<{
         </button>
       </div>
 
-      <p v-else class="mt-3 text-xs text-[var(--ph-text-muted)]">
-        暂无近期突发热词
-      </p>
+      <p v-else class="mt-3 text-xs text-[var(--ph-text-muted)]">暂无近期突发热词</p>
     </section>
 
     <!-- Block 2: 7-Day Heat Trend Sparkline -->
@@ -96,16 +102,15 @@ const emit = defineEmits<{
           value-label="活跃事件"
           aria-label="近 7 天热度趋势曲线"
         />
-        <p v-else class="py-10 text-center text-xs text-[var(--ph-text-muted)]">
-          暂无近期趋势曲线
-        </p>
+        <p v-else class="py-10 text-center text-xs text-[var(--ph-text-muted)]">暂无近期趋势曲线</p>
       </div>
 
       <p
         v-if="trendOverview"
         class="ph-tabular mt-3 border-t border-[var(--ph-border)] pt-3 text-[11px] text-[var(--ph-text-muted)]"
       >
-        覆盖 {{ trendOverview.active_sources_count }} 家媒体 · 收录 {{ trendOverview.total_passed_events }} 起事件
+        覆盖 {{ trendOverview.active_sources_count }} 家媒体 · 收录
+        {{ trendOverview.total_passed_events }} 起事件
       </p>
     </section>
   </aside>

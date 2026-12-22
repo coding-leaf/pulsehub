@@ -22,12 +22,12 @@ from typing import Any
 LEXICON_PATH = Path(__file__).resolve().parent / "sensitive_lexicon.json"
 
 # Zero-width, BOM, soft-hyphen, and bidi control characters commonly used for obfuscation.
-_ZERO_WIDTH_RE = re.compile(
-    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u180e\u034f]"
-)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u180e\u034f]")
 
 # Inline obfuscation separators stripped when matching obfuscated variants.
-_INLINE_SEP_CLASS = r"[\s\u200b-\u200f\u2060\ufeff\u00ad·•・‧\-_./\\|*~^`'\"+×=：:，,、；;（）()\[\]{}<>《》【】]+"
+_INLINE_SEP_CLASS = (
+    r"[\s\u200b-\u200f\u2060\ufeff\u00ad·•・‧\-_./\\|*~^`'\"+×=：:，,、；;（）()\[\]{}<>《》【】]+"
+)
 _INLINE_SEP_RE = re.compile(_INLINE_SEP_CLASS)
 _LEADER_GAP_PATTERN = r"[\s\u200b-\u200f\u2060\ufeff\u00ad·•・‧\-_.]*"
 _INLINE_TWO_CHAR_GAP = r"[\s\u200b-\u200f\u2060\ufeff\u00ad·•・‧\-_/*~^`'\"+]*"

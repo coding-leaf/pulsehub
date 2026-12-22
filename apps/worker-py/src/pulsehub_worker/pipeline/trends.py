@@ -31,37 +31,240 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 _EN_STOPWORDS = frozenset(
     {
-        "the", "and", "for", "with", "from", "that", "this", "are", "was", "were",
-        "will", "has", "have", "had", "been", "not", "but", "you", "your", "our",
-        "its", "they", "their", "them", "who", "what", "when", "where", "why",
-        "how", "all", "can", "could", "would", "should", "may", "might", "more",
-        "most", "some", "such", "than", "then", "into", "over", "after", "before",
-        "about", "under", "between", "through", "during", "new", "news", "says",
-        "said", "report", "reports", "reported", "release", "releases", "released",
-        "update", "updates", "updated", "launch", "launches", "launched", "via",
-        "http", "https", "www", "com", "org", "net", "html", "htm", "rss", "feed",
-        "utm", "amp", "post", "article", "read", "today", "now", "first", "latest",
-        "company", "companies", "industry", "market", "global", "world", "china",
-        "using", "used", "use", "make", "made", "makes", "show", "shows",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "are",
+        "was",
+        "were",
+        "will",
+        "has",
+        "have",
+        "had",
+        "been",
+        "not",
+        "but",
+        "you",
+        "your",
+        "our",
+        "its",
+        "they",
+        "their",
+        "them",
+        "who",
+        "what",
+        "when",
+        "where",
+        "why",
+        "how",
+        "all",
+        "can",
+        "could",
+        "would",
+        "should",
+        "may",
+        "might",
+        "more",
+        "most",
+        "some",
+        "such",
+        "than",
+        "then",
+        "into",
+        "over",
+        "after",
+        "before",
+        "about",
+        "under",
+        "between",
+        "through",
+        "during",
+        "new",
+        "news",
+        "says",
+        "said",
+        "report",
+        "reports",
+        "reported",
+        "release",
+        "releases",
+        "released",
+        "update",
+        "updates",
+        "updated",
+        "launch",
+        "launches",
+        "launched",
+        "via",
+        "http",
+        "https",
+        "www",
+        "com",
+        "org",
+        "net",
+        "html",
+        "htm",
+        "rss",
+        "feed",
+        "utm",
+        "amp",
+        "post",
+        "article",
+        "read",
+        "today",
+        "now",
+        "first",
+        "latest",
+        "company",
+        "companies",
+        "industry",
+        "market",
+        "global",
+        "world",
+        "china",
+        "using",
+        "used",
+        "use",
+        "make",
+        "made",
+        "makes",
+        "show",
+        "shows",
     }
 )
 
 _ZH_STOPWORDS = frozenset(
     {
-        "报道", "发布", "宣布", "公司", "表示", "指出", "认为", "显示", "消息",
-        "获悉", "日前", "近日", "今日", "昨日", "今年", "去年", "明年", "目前",
-        "当前", "未来", "通过", "进行", "实现", "提供", "支持", "推出", "正式",
-        "公布", "披露", "回应", "方面", "相关", "主要", "核心", "全面", "持续",
-        "不断", "进一步", "已经", "正在", "可以", "可能", "需要", "应该", "成为",
-        "带来", "引发", "关注", "市场", "行业", "领域", "企业", "机构", "用户",
-        "平台", "系统", "技术", "产品", "服务", "数据", "功能", "方案", "模式",
-        "发展", "增长", "提升", "升级", "合作", "战略", "布局", "记者", "编辑",
-        "来源", "原文", "更多", "查看", "详情", "点击", "阅读", "文章", "内容",
-        "问题", "情况", "影响", "结果", "研究", "报告", "分析", "预期", "预计",
-        "超过", "亿元", "万元", "美元", "人民币", "同比", "环比", "多家", "多个",
-        "最新", "重磅", "快讯", "观察", "动态", "进展", "突破", "创新", "打造",
-        "构建", "加速", "推动", "促进", "加强", "深化", "优化", "完善", "建立",
-        "开启", "亮相", "登场", "迎来", "全球", "国内", "海外", "中国", "美国",
+        "报道",
+        "发布",
+        "宣布",
+        "公司",
+        "表示",
+        "指出",
+        "认为",
+        "显示",
+        "消息",
+        "获悉",
+        "日前",
+        "近日",
+        "今日",
+        "昨日",
+        "今年",
+        "去年",
+        "明年",
+        "目前",
+        "当前",
+        "未来",
+        "通过",
+        "进行",
+        "实现",
+        "提供",
+        "支持",
+        "推出",
+        "正式",
+        "公布",
+        "披露",
+        "回应",
+        "方面",
+        "相关",
+        "主要",
+        "核心",
+        "全面",
+        "持续",
+        "不断",
+        "进一步",
+        "已经",
+        "正在",
+        "可以",
+        "可能",
+        "需要",
+        "应该",
+        "成为",
+        "带来",
+        "引发",
+        "关注",
+        "市场",
+        "行业",
+        "领域",
+        "企业",
+        "机构",
+        "用户",
+        "平台",
+        "系统",
+        "技术",
+        "产品",
+        "服务",
+        "数据",
+        "功能",
+        "方案",
+        "模式",
+        "发展",
+        "增长",
+        "提升",
+        "升级",
+        "合作",
+        "战略",
+        "布局",
+        "记者",
+        "编辑",
+        "来源",
+        "原文",
+        "更多",
+        "查看",
+        "详情",
+        "点击",
+        "阅读",
+        "文章",
+        "内容",
+        "问题",
+        "情况",
+        "影响",
+        "结果",
+        "研究",
+        "报告",
+        "分析",
+        "预期",
+        "预计",
+        "超过",
+        "亿元",
+        "万元",
+        "美元",
+        "人民币",
+        "同比",
+        "环比",
+        "多家",
+        "多个",
+        "最新",
+        "重磅",
+        "快讯",
+        "观察",
+        "动态",
+        "进展",
+        "突破",
+        "创新",
+        "打造",
+        "构建",
+        "加速",
+        "推动",
+        "促进",
+        "加强",
+        "深化",
+        "优化",
+        "完善",
+        "建立",
+        "开启",
+        "亮相",
+        "登场",
+        "迎来",
+        "全球",
+        "国内",
+        "海外",
+        "中国",
+        "美国",
     }
 )
 
@@ -158,7 +361,9 @@ def record_heat_snapshots(
             continue
 
         last_active = _ensure_utc(
-            cluster.get("last_active_at") or cluster.get("updated_at") or cluster.get("first_seen_at")
+            cluster.get("last_active_at")
+            or cluster.get("updated_at")
+            or cluster.get("first_seen_at")
         )
         if last_active is not None and last_active < cutoff:
             continue
@@ -168,7 +373,9 @@ def record_heat_snapshots(
             continue
 
         channel_key = str(cluster.get("channel_key") or "general_hot")
-        kw_source = f"{cluster.get('representative_title') or ''} {cluster.get('summary_lead') or ''}"
+        kw_source = (
+            f"{cluster.get('representative_title') or ''} {cluster.get('summary_lead') or ''}"
+        )
         if has_hard_block_signal(kw_source):
             continue
         keywords = extract_keywords(kw_source, max_keywords=10)
@@ -208,8 +415,7 @@ def _build_channel_trend_payload(
 
     start_date = (ref_now - timedelta(days=days - 1)).date()
     day_buckets: dict[str, dict[str, dict[str, Any]]] = {
-        (start_date + timedelta(days=offset)).strftime("%Y-%m-%d"): {}
-        for offset in range(days)
+        (start_date + timedelta(days=offset)).strftime("%Y-%m-%d"): {} for offset in range(days)
     }
 
     for pt in ts_points:
@@ -234,7 +440,10 @@ def _build_channel_trend_payload(
 
     for cid, cluster in scoped_clusters.items():
         ref_dt = _ensure_utc(
-            cluster.get("last_active_at") or cluster.get("updated_at") or cluster.get("published_at") or cluster.get("first_seen_at")
+            cluster.get("last_active_at")
+            or cluster.get("updated_at")
+            or cluster.get("published_at")
+            or cluster.get("first_seen_at")
         )
         if ref_dt is None:
             continue
@@ -297,7 +506,10 @@ def _build_channel_trend_payload(
         if cid in cluster_kw_24h or cid in cluster_kw_prev48h:
             continue
         ref_dt = _ensure_utc(
-            cluster.get("last_active_at") or cluster.get("updated_at") or cluster.get("published_at") or cluster.get("first_seen_at")
+            cluster.get("last_active_at")
+            or cluster.get("updated_at")
+            or cluster.get("published_at")
+            or cluster.get("first_seen_at")
         )
         if ref_dt is None or ref_dt < t_72h:
             continue
@@ -324,7 +536,7 @@ def _build_channel_trend_payload(
             if prev_sample is None or heat > prev_sample[0]:
                 best_sample_for_kw[kw] = (heat, cid, ch)
 
-    for cid, kws in cluster_kw_prev48h.items():
+    for _cid, kws in cluster_kw_prev48h.items():
         for kw in kws:
             c_prev48h[kw] += 1
 

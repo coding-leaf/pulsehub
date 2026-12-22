@@ -216,10 +216,7 @@ watch(
 
 <template>
   <section
-    :class="[
-      'ph-card min-w-0 rounded-2xl text-left',
-      compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6',
-    ]"
+    :class="['ph-card min-w-0 rounded-2xl text-left', compact ? 'p-4 sm:p-5' : 'p-5 sm:p-6']"
     :aria-label="title"
   >
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -231,7 +228,9 @@ watch(
           基于站内收录报道回答 · 每条结论可直达原文
         </p>
       </div>
-      <span class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]">
+      <span
+        class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]"
+      >
         {{ scopeBadgeLabel }}
       </span>
     </div>
@@ -363,7 +362,9 @@ watch(
 
     <!-- Result Panel -->
     <div v-else-if="result" class="mt-5 space-y-4 border-t border-[var(--ph-border)] pt-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
+      <div
+        class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]"
+      >
         <span class="font-medium text-[var(--ph-text-secondary)]">
           问题：{{ result.question }}
         </span>
@@ -390,7 +391,10 @@ watch(
           <p class="font-semibold text-[var(--ph-text)]">暂未找到足够的相关报道</p>
           <div class="mt-1">
             <CitedText
-              :text="result.answer || '目前收录的报道中暂无足够信息回答这个问题，可以换个问法或切换至更大范围再试试。'"
+              :text="
+                result.answer ||
+                '目前收录的报道中暂无足够信息回答这个问题，可以换个问法或切换至更大范围再试试。'
+              "
               :citations="result.citations"
               :active-cite-id="activeCiteId"
               @select-cite="handleSelectCite"
@@ -420,13 +424,19 @@ watch(
         </div>
 
         <!-- Key Points with Interactive CiteChip -->
-        <ul v-if="result.key_points.length > 0" class="space-y-2 rounded-xl bg-[var(--ph-surface-subtle)]/55 p-3.5">
+        <ul
+          v-if="result.key_points.length > 0"
+          class="space-y-2 rounded-xl bg-[var(--ph-surface-subtle)]/55 p-3.5"
+        >
           <li
             v-for="(kp, idx) in result.key_points"
             :key="`${idx}-${kp.cite_id ?? 'none'}`"
             class="flex items-start gap-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
           >
-            <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
+            <span
+              class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]"
+              aria-hidden="true"
+            />
             <span class="min-w-0 flex-1 text-[var(--ph-text)]">
               <CitedText
                 :text="kp.text"

@@ -14,10 +14,21 @@ import { ref } from 'vue';
 import { escapeChartHtml, useEChart, type ChartPalette } from '@/composables/useEChart';
 import type { AdminAiDailyBillingItem } from '@/types/admin';
 
-echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+echarts.use([
+  BarChart,
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  CanvasRenderer,
+]);
 
 type ChartOption = echarts.ComposeOption<
-  BarSeriesOption | LineSeriesOption | GridComponentOption | TooltipComponentOption | LegendComponentOption
+  | BarSeriesOption
+  | LineSeriesOption
+  | GridComponentOption
+  | TooltipComponentOption
+  | LegendComponentOption
 >;
 
 interface Props {
@@ -65,13 +76,9 @@ function buildOption(palette: ChartPalette): ChartOption {
   const isCny = props.currency === 'cny';
   const costSeriesName = isCny ? '每日费用 (CNY)' : '每日费用 (USD)';
 
-  const xLabels = props.daily.map((item) =>
-    item.day.length >= 10 ? item.day.slice(5) : item.day,
-  );
+  const xLabels = props.daily.map((item) => (item.day.length >= 10 ? item.day.slice(5) : item.day));
   const tokenValues = props.daily.map((item) => item.total_tokens);
-  const costValues = props.daily.map((item) =>
-    isCny ? item.total_cost_cny : item.total_cost_usd,
-  );
+  const costValues = props.daily.map((item) => (isCny ? item.total_cost_cny : item.total_cost_usd));
 
   return {
     animationDuration: 260,

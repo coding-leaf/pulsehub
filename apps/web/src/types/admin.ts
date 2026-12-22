@@ -197,11 +197,7 @@ export interface AdminAiBudgetPayload {
 }
 
 export type AdminAiOperationKey =
-  | 'stage1_screen'
-  | 'stage2_summary'
-  | 'ai_qa'
-  | 'radar_digest'
-  | 'other';
+  'stage1_screen' | 'stage2_summary' | 'ai_qa' | 'radar_digest' | 'other';
 
 export interface AdminAiBudgetConfigPayload {
   daily_budget_usd: number;

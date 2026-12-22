@@ -60,9 +60,7 @@ onMounted(() => {
     <!-- Header -->
     <header class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
-          消息中心
-        </h1>
+        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">消息中心</h1>
         <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
           查看雷达命中提醒，管理个人专属 RSS 与外部推送渠道
         </p>
@@ -119,14 +117,8 @@ onMounted(() => {
       @dismiss="feedback = null"
     />
 
-    <NotificationInboxTab
-      v-if="activeTab === 'hits'"
-      @feedback="showFeedback"
-    />
+    <NotificationInboxTab v-if="activeTab === 'hits'" @feedback="showFeedback" />
 
-    <NotificationChannelsTab
-      v-else
-      @feedback="showFeedback"
-    />
+    <NotificationChannelsTab v-else @feedback="showFeedback" />
   </div>
 </template>

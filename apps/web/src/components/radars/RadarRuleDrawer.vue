@@ -213,12 +213,11 @@ useEscapeKey(closeDrawer, () => props.open);
     :aria-labelledby="`${idPrefix}-title`"
     @click.self="closeDrawer"
   >
-    <div class="ph-scroll flex h-full w-full max-w-[480px] flex-col overflow-y-auto border-l border-[var(--ph-border)] bg-[var(--ph-surface)] p-6">
+    <div
+      class="ph-scroll flex h-full w-full max-w-[480px] flex-col overflow-y-auto border-l border-[var(--ph-border)] bg-[var(--ph-surface)] p-6"
+    >
       <div class="flex items-center justify-between border-b border-[var(--ph-border)] pb-4">
-        <h2
-          :id="`${idPrefix}-title`"
-          class="text-base font-semibold text-[var(--ph-text)]"
-        >
+        <h2 :id="`${idPrefix}-title`" class="text-base font-semibold text-[var(--ph-text)]">
           {{ isEditing ? titleEdit : titleCreate }}
         </h2>
         <button
@@ -227,7 +226,14 @@ useEscapeKey(closeDrawer, () => props.open);
           class="rounded-lg p-1.5 text-[var(--ph-text-muted)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
           @click="closeDrawer"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <svg
+            class="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
             <path d="M18 6L6 18M6 6l12 12" />
           </svg>
         </button>
@@ -243,7 +249,10 @@ useEscapeKey(closeDrawer, () => props.open);
 
       <form class="mt-5 flex flex-1 flex-col gap-5" @submit.prevent="handleSave">
         <div>
-          <label :for="`${idPrefix}-name`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            :for="`${idPrefix}-name`"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             雷达名称 <span class="text-[var(--ph-danger)]">*</span>
           </label>
           <input
@@ -259,7 +268,10 @@ useEscapeKey(closeDrawer, () => props.open);
 
         <div>
           <div class="flex items-center justify-between">
-            <label :for="`${idPrefix}-semantic`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+            <label
+              :for="`${idPrefix}-semantic`"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
               关注方向
             </label>
             <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
@@ -278,7 +290,10 @@ useEscapeKey(closeDrawer, () => props.open);
 
         <!-- Keywords -->
         <div>
-          <label :for="`${idPrefix}-keywords`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+          <label
+            :for="`${idPrefix}-keywords`"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
             关键词 <span class="font-normal text-[var(--ph-text-muted)]">(按回车或逗号添加)</span>
           </label>
           <div class="mt-1.5 flex gap-2">
@@ -321,8 +336,12 @@ useEscapeKey(closeDrawer, () => props.open);
 
         <!-- Entities -->
         <div>
-          <label :for="`${idPrefix}-entities`" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-            关注对象 <span class="font-normal text-[var(--ph-text-muted)]">(公司、机构或产品名)</span>
+          <label
+            :for="`${idPrefix}-entities`"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
+            关注对象
+            <span class="font-normal text-[var(--ph-text-muted)]">(公司、机构或产品名)</span>
           </label>
           <div class="mt-1.5 flex gap-2">
             <input
@@ -365,7 +384,8 @@ useEscapeKey(closeDrawer, () => props.open);
         <!-- Channel Multi-select -->
         <div>
           <span class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-            关注频道 <span class="font-normal text-[var(--ph-text-muted)]">(不选则默认覆盖全频道)</span>
+            关注频道
+            <span class="font-normal text-[var(--ph-text-muted)]">(不选则默认覆盖全频道)</span>
           </span>
           <div class="mt-2 flex flex-wrap gap-1.5">
             <button
@@ -442,20 +462,22 @@ useEscapeKey(closeDrawer, () => props.open);
         </div>
 
         <!-- Enable Toggle -->
-        <label class="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3.5 py-2.5">
+        <label
+          class="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3.5 py-2.5"
+        >
           <div>
             <div class="text-xs font-medium text-[var(--ph-text)]">
               {{ isEditing ? '启用该雷达' : '保存后立即启用' }}
             </div>
             <div class="text-[11px] text-[var(--ph-text-muted)]">
-              {{ isEditing ? '启用后会持续匹配新事件并写入进展流' : '启用后会立即参与新事件匹配与通知推送' }}
+              {{
+                isEditing
+                  ? '启用后会持续匹配新事件并写入进展流'
+                  : '启用后会立即参与新事件匹配与通知推送'
+              }}
             </div>
           </div>
-          <input
-            v-model="form.enabled"
-            type="checkbox"
-            class="h-4 w-4 accent-[var(--ph-accent)]"
-          />
+          <input v-model="form.enabled" type="checkbox" class="h-4 w-4 accent-[var(--ph-accent)]" />
         </label>
 
         <!-- Optional Delete Radar Zone -->
@@ -494,7 +516,9 @@ useEscapeKey(closeDrawer, () => props.open);
         </div>
 
         <!-- Footer Actions -->
-        <div class="mt-auto flex items-center justify-end gap-2 border-t border-[var(--ph-border)] pt-4">
+        <div
+          class="mt-auto flex items-center justify-end gap-2 border-t border-[var(--ph-border)] pt-4"
+        >
           <button
             type="button"
             :disabled="saving || deleting"

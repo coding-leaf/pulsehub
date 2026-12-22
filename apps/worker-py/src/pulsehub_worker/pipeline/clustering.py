@@ -9,7 +9,10 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel
 
-from pulsehub_worker.ai.embedder import Embedder, SiliconFlowEmbedder
+from pulsehub_worker.ai.embedder import (
+    Embedder,
+    SiliconFlowEmbedder,  # noqa: F401 - re-exported for callers/tests
+)
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
 from pulsehub_worker.utils.time import ensure_utc
@@ -35,7 +38,7 @@ def _l2_normalize(vec: Sequence[float]) -> list[float]:
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
-    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=False))
     na = math.sqrt(sum(float(x) * float(x) for x in a))
     nb = math.sqrt(sum(float(y) * float(y) for y in b))
     if na <= 1e-12 or nb <= 1e-12:
@@ -86,7 +89,9 @@ def cluster_new_articles(
         return ClusterRunStats()
 
     texts = [
-        f"{doc.get('title', '')}\n{str(doc.get('summary') or doc.get('content_clean') or '')[:200]}"[:500]
+        f"{doc.get('title', '')}\n{str(doc.get('summary') or doc.get('content_clean') or '')[:200]}"[
+            :500
+        ]
         for doc in candidates
     ]
     raw_vectors = embedder.embed_texts(texts)
@@ -95,16 +100,14 @@ def cluster_new_articles(
             f"embedder returned {len(raw_vectors)} vectors for {len(candidates)} articles"
         )
 
-    recent_clusters = list(
-        stores.event_clusters.find({"last_active_at": {"$gte": cutoff}})
-    )
+    recent_clusters = list(stores.event_clusters.find({"last_active_at": {"$gte": cutoff}}))
     cluster_by_id: dict[str, dict[str, Any]] = {
         c["cluster_id"]: dict(c) for c in recent_clusters if c.get("cluster_id")
     }
 
     stats = ClusterRunStats(articles_processed=len(candidates))
 
-    for article, raw_vec in zip(candidates, raw_vectors):
+    for article, raw_vec in zip(candidates, raw_vectors, strict=False):
         vec = _l2_normalize(raw_vec)
         article_id = article["article_id"]
         point_id = int(article["qdrant_point_id"])
@@ -196,7 +199,7 @@ def cluster_new_articles(
             old_n = max(1, len(best_cluster.get("article_ids") or []))
             old_centroid = best_cluster.get("centroid_vector") or vec
             updated_centroid = _l2_normalize(
-                [(c * old_n + v) / (old_n + 1) for c, v in zip(old_centroid, vec)]
+                [(c * old_n + v) / (old_n + 1) for c, v in zip(old_centroid, vec, strict=False)]
             )
             last_active = max(_ensure_utc(best_cluster.get("last_active_at"), ref_now), pub_dt)
             heat = _compute_heat_score(len(source_ids), len(article_ids))
@@ -235,13 +238,15 @@ def cluster_new_articles(
             best_cluster["source_ids"] = source_ids
             best_cluster["source_names"] = source_names
             best_cluster["centroid_vector"] = updated_centroid
-            best_cluster["cover_image_url"] = (
-                article.get("cover_image_url") or best_cluster.get("cover_image_url")
+            best_cluster["cover_image_url"] = article.get("cover_image_url") or best_cluster.get(
+                "cover_image_url"
             )
             best_cluster["last_active_at"] = last_active
             stats.clusters_updated += 1
             cluster_safety = best_cluster.get("safety_status", "pending")
-            cluster_channel = best_cluster.get("channel_key", article.get("channel_key", "general_hot"))
+            cluster_channel = best_cluster.get(
+                "channel_key", article.get("channel_key", "general_hot")
+            )
         else:
             target_cluster_id = existing_cluster_id or f"evt_{uuid.uuid4().hex[:12]}"
             source_ids = [article["source_id"]] if article.get("source_id") else []

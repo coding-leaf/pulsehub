@@ -44,9 +44,7 @@ EASTMONEY_FIXTURE = json.dumps(
 
 def test_fetch_rss_and_eastmoney_fixtures_offline() -> None:
     rss_client = httpx.Client(
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(200, content=RSS_FIXTURE)
-        )
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, content=RSS_FIXTURE))
     )
     ithome = SourceConfig(
         source_id="ithome",
@@ -63,9 +61,7 @@ def test_fetch_rss_and_eastmoney_fixtures_offline() -> None:
     assert rss_res.items[0].title == "开源多语言向量模型发布"
 
     em_client = httpx.Client(
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(200, content=EASTMONEY_FIXTURE)
-        )
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, content=EASTMONEY_FIXTURE))
     )
     eastmoney = SourceConfig(
         source_id="eastmoney",
@@ -121,7 +117,9 @@ def test_overseas_missing_proxy_and_timeout_degrade_without_blocking_domestic() 
             transport=httpx.MockTransport(
                 lambda req: httpx.Response(
                     200,
-                    content=EASTMONEY_FIXTURE if cfg.connector_type == "eastmoney_json" else RSS_FIXTURE,
+                    content=EASTMONEY_FIXTURE
+                    if cfg.connector_type == "eastmoney_json"
+                    else RSS_FIXTURE,
                 )
             )
         )

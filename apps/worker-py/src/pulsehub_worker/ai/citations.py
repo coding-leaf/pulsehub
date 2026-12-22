@@ -170,10 +170,7 @@ def split_sentences(
 ) -> list[str]:
     """Split article body/summary/title into concise citable sentences."""
     raw_text = str(
-        article.get("content_clean")
-        or article.get("summary")
-        or article.get("title")
-        or ""
+        article.get("content_clean") or article.get("summary") or article.get("title") or ""
     ).strip()
     parts: list[str] = []
     for paragraph in re.split(r"\n+", raw_text):
@@ -207,9 +204,7 @@ def build_numbered_corpus(
             published_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if published_dt is not None else "未知"
         )
         cluster_part = (
-            f" | event_id={raw_event_id}"
-            if include_cluster_header and raw_event_id
-            else ""
+            f" | event_id={raw_event_id}" if include_cluster_header and raw_event_id else ""
         )
         lines.append(
             f"### A{a_idx}{cluster_part} | source_id={source_id} "
@@ -241,7 +236,9 @@ def audit_summary_items(
     ref_now: datetime,
     *,
     article_published_at: Mapping[str, datetime] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]:
+) -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int
+]:
     """Strip hallucinated cite_ids in Stage-2 summary items and back-hydrate verbatim quotes."""
     stripped = 0
     seen_cite_ids: list[str] = []
@@ -317,7 +314,14 @@ def audit_summary_items(
             article_published_at.get(art_id) if article_published_at else None
         ) or ref_now
         raw_ts = item.get("ts")
-        if isinstance(raw_ts, str) and raw_ts.strip().lower() in {"", "未知", "unknown", "n/a", "null", "none"}:
+        if isinstance(raw_ts, str) and raw_ts.strip().lower() in {
+            "",
+            "未知",
+            "unknown",
+            "n/a",
+            "null",
+            "none",
+        }:
             raw_ts = None
         ts_dt = normalize_utc_timestamp(raw_ts, now=fallback_dt)
         audited_timeline.append(

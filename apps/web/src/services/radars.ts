@@ -62,13 +62,10 @@ export async function generateRadarDigest(
   radarId: string,
   force = false,
 ): Promise<RadarDigestPayload> {
-  return requestApi<RadarDigestPayload>(
-    `/api/v1/radars/${encodeURIComponent(radarId)}/digest`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ force }),
-    },
-  );
+  return requestApi<RadarDigestPayload>(`/api/v1/radars/${encodeURIComponent(radarId)}/digest`, {
+    method: 'POST',
+    body: JSON.stringify({ force }),
+  });
 }
 
 export async function deliverRadarDigest(radarId: string): Promise<RadarDigestDeliverPayload> {

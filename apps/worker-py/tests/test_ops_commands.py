@@ -71,7 +71,9 @@ def test_ops_command_fixture_roundtrip_contract() -> None:
     assert payload["operator_id"] == "usr_admin_01"
 
     redis_fields = env.to_redis_fields()
-    assert StreamEnvelope.from_redis_fields(redis_fields).payload_dict() == json.loads(raw["payload"])
+    assert StreamEnvelope.from_redis_fields(redis_fields).payload_dict() == json.loads(
+        raw["payload"]
+    )
 
 
 def test_runner_only_source_id_fetches_single_source_and_writes_audit() -> None:
@@ -164,7 +166,9 @@ def test_handle_ops_command_crawl_reset_trends_and_unknown(caplog) -> None:
         assert res_full["handled"] is True
         assert res_full["only_source_id"] is None
 
-        raw_fixture = json.loads((FIXTURES_DIR / "stream_ops_command.json").read_text(encoding="utf-8"))
+        raw_fixture = json.loads(
+            (FIXTURES_DIR / "stream_ops_command.json").read_text(encoding="utf-8")
+        )
         single_env = StreamEnvelope.from_redis_fields(raw_fixture)
         res_single = handle_ops_command(stores, settings, single_env)
         assert res_single["handled"] is True
@@ -697,7 +701,10 @@ def test_consume_ops_commands_acks_content_block_sync_stream_message() -> None:
     stats = consume_ops_commands(stores, settings, max_iterations=1, block_ms=0)
     assert stats.acked == 1
     assert stats.dlq_routed == 0
-    assert stores.qdrant.points[stores.qdrant_collection][8801]["payload"]["safety_status"] == "blocked"
+    assert (
+        stores.qdrant.points[stores.qdrant_collection][8801]["payload"]["safety_status"]
+        == "blocked"
+    )
     art = stores.raw_articles.find_one({"article_id": "art_stream_blk"})
     assert art is not None
     assert art["safety_reason"] == "manual_block"

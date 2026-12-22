@@ -39,7 +39,10 @@ const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
 <template>
   <section aria-labelledby="timeline-heading" class="space-y-4">
     <div class="flex items-center justify-between">
-      <h2 id="timeline-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
+      <h2
+        id="timeline-heading"
+        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+      >
         事件进展
       </h2>
       <span v-if="nodes.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
@@ -55,11 +58,7 @@ const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
     </div>
 
     <ol v-else class="relative ml-1.5 space-y-6 border-l border-[var(--ph-border)] pl-5">
-      <li
-        v-for="(node, idx) in nodes"
-        :key="`${node.ts}-${node.cite_id}-${idx}`"
-        class="relative"
-      >
+      <li v-for="(node, idx) in nodes" :key="`${node.ts}-${node.cite_id}-${idx}`" class="relative">
         <span
           class="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full border-2 border-[var(--ph-accent)] bg-[var(--ph-bg)]"
           aria-hidden="true"
@@ -67,7 +66,10 @@ const NODE_TYPE_STYLE: Record<TimelineNodeType, string> = {
 
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2">
-            <time :datetime="node.ts" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
+            <time
+              :datetime="node.ts"
+              class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]"
+            >
               {{ formatDateTime(node.ts) }}
             </time>
             <span

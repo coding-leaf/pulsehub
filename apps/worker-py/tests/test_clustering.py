@@ -30,7 +30,9 @@ class _MapEmbedder:
 def test_clustering_72h_window_and_stable_cluster_id() -> None:
     stores = make_fake_stores()
     now = datetime(2026, 11, 25, 12, 0, 0, tzinfo=timezone.utc)
-    settings = WorkerSettings(_env_file=None, CLUSTER_WINDOW_HOURS=72, CLUSTER_SIMILARITY_THRESHOLD=0.76)
+    settings = WorkerSettings(
+        _env_file=None, CLUSTER_WINDOW_HOURS=72, CLUSTER_SIMILARITY_THRESHOLD=0.76
+    )
 
     a1 = clean_article(
         RawCandidate(

@@ -144,7 +144,9 @@ def complete_json_and_record_usage(
             now=now,
         )
     except Exception as exc:
-        logger.warning("Failed recording AI usage for operation=%s (continuing parse): %s", operation, exc)
+        logger.warning(
+            "Failed recording AI usage for operation=%s (continuing parse): %s", operation, exc
+        )
 
     parsed = parse_json_object(raw_resp)
     return raw_resp, parsed

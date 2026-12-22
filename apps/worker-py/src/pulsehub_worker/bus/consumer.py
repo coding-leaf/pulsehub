@@ -102,7 +102,9 @@ def _read_pending_and_new(
                 start_id="0-0",
                 count=count,
             )
-            claimed_msgs = claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
+            claimed_msgs = (
+                claimed[1] if isinstance(claimed, (list, tuple)) and len(claimed) > 1 else []
+            )
             for entry_id, fields in claimed_msgs:
                 entries.append((_decode_entry_id(entry_id), fields))
         except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as exc:
@@ -117,7 +119,10 @@ def _read_pending_and_new(
             if "NOGROUP" in str(exc):
                 try:
                     _ensure_consumer_group(redis_client, stream, group)
-                except (redis_exceptions.TimeoutError, redis_exceptions.ConnectionError) as ensure_exc:
+                except (
+                    redis_exceptions.TimeoutError,
+                    redis_exceptions.ConnectionError,
+                ) as ensure_exc:
                     logger.warning(
                         "Transient Redis error ensuring group during autoclaim stream=%s group=%s: %s",
                         stream,

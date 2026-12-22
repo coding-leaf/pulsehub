@@ -335,20 +335,29 @@ def summarize_cluster(
     cluster = stores.event_clusters.find_one({"cluster_id": cluster_id})
     if not cluster:
         return SummaryOutcome(
-            cluster_id=cluster_id, status="failed", safety_status="blocked", reason="cluster_not_found"
+            cluster_id=cluster_id,
+            status="failed",
+            safety_status="blocked",
+            reason="cluster_not_found",
         )
 
     channel_key = str(cluster.get("channel_key") or "general_hot")
     if cluster.get("safety_status") != "passed":
         return SummaryOutcome(
-            cluster_id=cluster_id, status="blocked", safety_status="blocked", reason="cluster_not_passed"
+            cluster_id=cluster_id,
+            status="blocked",
+            safety_status="blocked",
+            reason="cluster_not_passed",
         )
 
     lock_key = f"{SUMMARY_LOCK_KEY_PREFIX}{cluster_id}"
     lock_token = uuid.uuid4().hex
     if not stores.redis.set(lock_key, lock_token, nx=True, px=LOCK_TTL_MS):
         return SummaryOutcome(
-            cluster_id=cluster_id, status="skipped_locked", safety_status="passed", reason="lock_held"
+            cluster_id=cluster_id,
+            status="skipped_locked",
+            safety_status="passed",
+            reason="lock_held",
         )
 
     try:
@@ -387,7 +396,9 @@ def summarize_cluster(
         corpus, lookup, source_ids_by_cite = build_numbered_corpus(selected)
         corpus_hard_match = find_hard_block_match(corpus)
         if corpus_hard_match is not None:
-            return _block(f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}")
+            return _block(
+                f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}"
+            )
         if has_investment_advice_signal(corpus):
             return _block("stage2_local_investment_advice_blocked")
 
@@ -445,7 +456,9 @@ def summarize_cluster(
         raw_summary_lead = strip_inline_citations(str(parsed.get("summary_lead") or ""))
         out_hard_match = find_hard_block_match(f"{raw_title}\n{raw_summary_lead}")
         if out_hard_match is not None:
-            return _block(f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}")
+            return _block(
+                f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}"
+            )
         if has_investment_advice_signal(f"{raw_title}\n{raw_summary_lead}"):
             return _block("stage2_output_investment_advice_blocked")
 
@@ -458,7 +471,10 @@ def summarize_cluster(
         )
         items_text = "\n".join(
             [
-                *(f"{m.get('label', '')} {m.get('value', '')} {m.get('context', '')}" for m in metrics),
+                *(
+                    f"{m.get('label', '')} {m.get('value', '')} {m.get('context', '')}"
+                    for m in metrics
+                ),
                 *(str(s.get("angle") or "") for s in mosaic),
                 *(str(t.get("fact") or "") for t in timeline),
             ]

@@ -256,7 +256,10 @@ class QdrantStore:
             must.append(FieldCondition(key="channel_key", match=MatchValue(value=channel_key)))
         cluster_set = {str(cid) for cid in cluster_ids if cid} if cluster_ids is not None else None
         should = (
-            [FieldCondition(key="cluster_id", match=MatchValue(value=cid)) for cid in sorted(cluster_set)]
+            [
+                FieldCondition(key="cluster_id", match=MatchValue(value=cid))
+                for cid in sorted(cluster_set)
+            ]
             if cluster_set
             else None
         )

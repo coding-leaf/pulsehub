@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -30,8 +31,49 @@ CONSUMER_GROUP_OPS = "cg-worker-ops"
 GROUP_AI_REQUESTS = "cg-worker-ai"
 CONSUMER_GROUP_AI = GROUP_AI_REQUESTS
 AI_RPC_REPLY_TTL_SECONDS = 60
+WORKER_HEARTBEAT_KEY_PREFIX = "pulse:heartbeat:worker:"
+WORKER_HEARTBEAT_TTL_SECONDS = 90
 MAX_STREAM_LEN = 10_000
 MAX_DELIVERY_ATTEMPTS = 3
+
+
+def write_worker_heartbeat(
+    redis_client: Any,
+    role: str,
+    consumer_name: str | None = None,
+    ttl_seconds: int = WORKER_HEARTBEAT_TTL_SECONDS,
+) -> bool:
+    """Write worker liveness heartbeat JSON to pulse:heartbeat:worker:{role} with TTL."""
+    if redis_client is None:
+        return False
+    eff_role = str(role or "").strip()
+    if not eff_role:
+        return False
+    from pulsehub_worker import __version__
+
+    key = f"{WORKER_HEARTBEAT_KEY_PREFIX}{eff_role}"
+    eff_consumer = str(consumer_name).strip() if consumer_name is not None else ""
+    payload = {
+        "role": eff_role,
+        "consumer": eff_consumer or eff_role,
+        "status": "UP",
+        "pid": os.getpid(),
+        "version": __version__,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    try:
+        eff_ttl = max(1, int(ttl_seconds))
+        if hasattr(redis_client, "set"):
+            redis_client.set(key, encoded, ex=eff_ttl)
+        elif hasattr(redis_client, "setex"):
+            redis_client.setex(key, eff_ttl, encoded)
+        else:
+            return False
+        return True
+    except Exception as exc:
+        logger.warning("Failed writing worker heartbeat key=%s: %s", key, exc)
+        return False
 
 
 class StreamEnvelope(BaseModel):
@@ -508,8 +550,17 @@ def consume_worker_streams(
     radar_stats = ConsumeStats()
     ops_stats = ConsumeStats()
     iteration = 0
+    last_heartbeat_mono: float | None = None
+    heartbeat_interval_seconds = 30.0
     while max_iterations is None or iteration < max_iterations:
         iteration += 1
+        now_mono = time.monotonic()
+        if (
+            last_heartbeat_mono is None
+            or (now_mono - last_heartbeat_mono) >= heartbeat_interval_seconds
+        ):
+            write_worker_heartbeat(redis_client, "consumer", consumer_name=consumer_name)
+            last_heartbeat_mono = now_mono
         _poll_stream_once(
             redis_client,
             STREAM_SUMMARY_REQUESTS,

@@ -103,6 +103,18 @@ const submitLabel = computed(() => {
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const otpPattern = /^\d{6}$/;
+const passwordLetterPattern = /[A-Za-z]/;
+const passwordDigitPattern = /[0-9]/;
+const PASSWORD_POLICY_MESSAGE = '密码需为 8–72 位，且同时包含英文字母和数字';
+
+function isValidNewPassword(value: string): boolean {
+  return (
+    value.length >= 8 &&
+    value.length <= 72 &&
+    passwordLetterPattern.test(value) &&
+    passwordDigitPattern.test(value)
+  );
+}
 
 function clearCooldownTimer(): void {
   if (cooldownTimer !== null) {
@@ -263,6 +275,14 @@ function mapAuthError(err: unknown, context: 'send_code' | AuthMode): string {
         : '认证服务暂不可用，请稍后重试';
     }
 
+    if (
+      (err.status === 429 || err.isRateLimited || err.code === 42901) &&
+      context === 'login' &&
+      msg.includes('locked')
+    ) {
+      return '连续输错密码次数过多，账号已临时锁定 15 分钟，请稍后再试或使用忘记密码';
+    }
+
     if (err.isRateLimited || err.code === 42901) {
       if (msg.includes('cooldown') || msg.includes('wait') || msg.includes('冷却')) {
         return '验证码发送过于频繁，请等待倒计时结束后再试';
@@ -310,7 +330,7 @@ function mapAuthError(err: unknown, context: 'send_code' | AuthMode): string {
         return '未找到该邮箱对应的账号，请检查邮箱地址';
       }
       if (msg.includes('password') || msg.includes('密码')) {
-        return '密码格式不符合要求，请输入 8–72 位字符';
+        return PASSWORD_POLICY_MESSAGE;
       }
       if (msg.includes('email') || msg.includes('邮箱')) {
         return '请输入有效的电子邮箱地址';
@@ -403,11 +423,8 @@ function validateForm(): string | null {
   }
 
   if (isRegister.value || isReset.value) {
-    if (password.value.length < 8) {
-      return '密码长度至少为 8 位字符';
-    }
-    if (password.value.length > 72) {
-      return '密码长度不能超过 72 位字符';
+    if (!isValidNewPassword(password.value)) {
+      return PASSWORD_POLICY_MESSAGE;
     }
     if (password.value !== confirmPassword.value) {
       return '两次输入的密码不一致，请重新确认';
@@ -744,10 +761,10 @@ onUnmounted(() => {
               :type="showPassword ? 'text' : 'password'"
               :autocomplete="isLogin ? 'current-password' : 'new-password'"
               :minlength="isLogin ? undefined : 8"
-              maxlength="72"
+              :maxlength="isLogin ? undefined : 72"
               :enterkeyhint="isLogin ? 'done' : 'next'"
               required
-              :placeholder="isLogin ? '请输入登录密码' : '至少 8 位字符（最多 72 位）'"
+              :placeholder="isLogin ? '请输入登录密码' : '8–72 位，需同时包含英文字母和数字'"
               class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
             />
             <button
@@ -760,6 +777,12 @@ onUnmounted(() => {
               {{ showPassword ? '隐藏' : '显示' }}
             </button>
           </div>
+          <p
+            v-if="isRegister || isReset"
+            class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-muted)]"
+          >
+            {{ PASSWORD_POLICY_MESSAGE }}
+          </p>
         </div>
 
         <div v-if="isRegister || isReset">

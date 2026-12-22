@@ -3,11 +3,11 @@ name: pulsehub-prod
 x-worker-env: &worker-env
   PULSEHUB_ENV: ${PULSEHUB_ENV:-prod}
   PULSEHUB_LOG_LEVEL: ${PULSEHUB_LOG_LEVEL:-INFO}
-  MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://mongo:27017/pulsehub}
+  MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://${MONGO_ROOT_USER:-pulsehub_admin}:${MONGO_ROOT_PASSWORD:-change-mongo-root-password-in-prod}@mongo:27017/${MONGO_DATABASE:-pulsehub}?authSource=admin}
   MONGO_DATABASE: ${MONGO_DATABASE:-pulsehub}
-  REDIS_URL: ${PROD_REDIS_URL:-redis://redis:6379/0}
+  REDIS_URL: ${PROD_REDIS_URL:-redis://:${REDIS_PASSWORD:-change-redis-password-in-prod}@redis:6379/0}
   QDRANT_URL: ${PROD_QDRANT_URL:-http://qdrant:6333}
-  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-change-qdrant-api-key-in-prod}
   OUTBOUND_PROXY_URL: ${OUTBOUND_PROXY_URL:-}
   WORKER_POLL_INTERVAL_SECONDS: ${WORKER_POLL_INTERVAL_SECONDS:-300}
   CLUSTER_WINDOW_HOURS: ${CLUSTER_WINDOW_HOURS:-72}
@@ -32,12 +32,18 @@ services:
     restart: unless-stopped
     environment:
       MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-pulsehub}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-pulsehub_admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-change-mongo-root-password-in-prod}
     volumes:
       - pulsehub_prod_mongo_data:/data/db
     networks:
       - pulsehub-net
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test:
+        [
+          "CMD-SHELL",
+          "mongosh --quiet --username \"$$MONGO_INITDB_ROOT_USERNAME\" --password \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"quit(db.adminCommand('ping').ok === 1 ? 0 : 1)\"",
+        ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -47,13 +53,15 @@ services:
     image: redis:7-alpine
     container_name: pulsehub-prod-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-redis-password-in-prod}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     volumes:
       - pulsehub_prod_redis_data:/data
     networks:
       - pulsehub-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -63,6 +71,8 @@ services:
     image: qdrant/qdrant:v1.12.5
     container_name: pulsehub-prod-qdrant
     restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-change-qdrant-api-key-in-prod}
     volumes:
       - pulsehub_prod_qdrant_data:/qdrant/storage
     networks:
@@ -87,13 +97,13 @@ services:
     environment:
       API_PORT: 8080
       PULSEHUB_ENV: ${PULSEHUB_ENV:-prod}
-      MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://mongo:27017/pulsehub}
+      MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://${MONGO_ROOT_USER:-pulsehub_admin}:${MONGO_ROOT_PASSWORD:-change-mongo-root-password-in-prod}@mongo:27017/${MONGO_DATABASE:-pulsehub}?authSource=admin}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-redis-password-in-prod}
       PULSEHUB_PUBLIC_BASE_URL: ${PULSEHUB_PUBLIC_BASE_URL:-http://127.0.0.1:8088}
       PULSEHUB_WEB_BASE_URL: ${PULSEHUB_WEB_BASE_URL:-http://127.0.0.1:8088}
-      JWT_SECRET: ${JWT_SECRET:-change-this-jwt-secret-at-least-32-bytes-in-prod}
+      JWT_SECRET: ${JWT_SECRET:-}
       PULSEHUB_JWT_TTL_SECONDS: ${PULSEHUB_JWT_TTL_SECONDS:-86400}
       PULSEHUB_ENCRYPTION_SECRET: ${PULSEHUB_ENCRYPTION_SECRET:-}
       PULSEHUB_BOOTSTRAP_ADMIN_EMAIL: ${PULSEHUB_BOOTSTRAP_ADMIN_EMAIL:-}
@@ -104,6 +114,10 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-noreply@pulsehub.local}
+      PULSEHUB_OPS_ALERT_WEBHOOK_URL: ${PULSEHUB_OPS_ALERT_WEBHOOK_URL:-}
+      PULSEHUB_OPS_ALERT_EMAIL: ${PULSEHUB_OPS_ALERT_EMAIL:-}
+      PULSEHUB_OPS_ALERT_COOLDOWN_SECONDS: ${PULSEHUB_OPS_ALERT_COOLDOWN_SECONDS:-1800}
+      PULSEHUB_OPS_ALERT_DLQ_THRESHOLD: ${PULSEHUB_OPS_ALERT_DLQ_THRESHOLD:-10}
     depends_on:
       mongo:
         condition: service_healthy

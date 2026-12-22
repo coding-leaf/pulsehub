@@ -14,4 +14,6 @@ public interface UserRepository extends MongoRepository<UserDocument, String> {
     Optional<UserDocument> findByEmail(String email);
 
     Optional<UserDocument> findByRssToken(String rssToken);
+
+    long countByRoleAndStatus(String role, String status);
 }

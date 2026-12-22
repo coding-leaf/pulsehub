@@ -9,6 +9,7 @@ import pytest
 from fakes import make_fake_stores
 from pulsehub_worker.connectors.fetcher import RawCandidate
 from pulsehub_worker.pipeline.cleaner import clean_article, upsert_article_mongo_first
+from pulsehub_worker.storage import ADMIN_AUDIT_LOGS_TTL_SECONDS
 from pulsehub_worker.storage.stores import HEAT_TIMESERIES_TTL_SECONDS, PIPELINE_RUNS_TTL_SECONDS
 
 
@@ -104,3 +105,83 @@ def test_mongo_first_dedup_does_not_touch_redis_when_mongo_fails() -> None:
     assert first.dedup_key == "pulse:dedup:fp:20261125"
     assert stores.redis.sismember(first.dedup_key, article.fingerprint)
     assert stores.redis.ttls[first.dedup_key] == 14 * 86400
+
+
+def test_ensure_indexes_creates_admin_audit_logs_indexes_and_180d_ttl() -> None:
+    assert ADMIN_AUDIT_LOGS_TTL_SECONDS == 180 * 86400 == 15_552_000
+
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    stores.ensure_indexes_and_seeds()
+
+    by_name = {idx["name"]: idx for idx in stores.admin_audit_logs.indexes}
+    assert set(by_name.keys()) == {
+        "uk_audit_id",
+        "idx_created_at",
+        "idx_action_created",
+        "idx_actor_created",
+        "ttl_created_at",
+    }
+    assert by_name["uk_audit_id"]["keys"] == [("audit_id", 1)]
+    assert by_name["uk_audit_id"]["unique"] is True
+
+    assert by_name["idx_created_at"]["keys"] == [("created_at", -1)]
+    assert by_name["idx_action_created"]["keys"] == [("action", 1), ("created_at", -1)]
+    assert by_name["idx_actor_created"]["keys"] == [("actor_user_id", 1), ("created_at", -1)]
+
+    assert by_name["ttl_created_at"]["keys"] == [("created_at", 1)]
+    assert by_name["ttl_created_at"]["expireAfterSeconds"] == 15_552_000
+
+
+def test_seed_channels_preserves_admin_edits_and_seeds_missing_defaults() -> None:
+    stores = make_fake_stores()
+    # Pre-seed an admin-customized ai_tech channel while leaving the other 4 missing
+    custom_ts = datetime(2026, 12, 22, 9, 0, 0, tzinfo=timezone.utc)
+    stores.channels.insert_one(
+        {
+            "channel_key": "ai_tech",
+            "display_name": "人工智能前沿（自定义）",
+            "description": "管理员自定义频道描述",
+            "sort_order": 99,
+            "enabled": False,
+            "compliance_policy": {
+                "forbid_investment_advice": True,
+                "forbid_stock_recommendation": False,
+            },
+            "updated_at": custom_ts,
+        }
+    )
+
+    stores.ensure_indexes_and_seeds()
+    # Call _seed_channels directly a second time to verify idempotency
+    stores._seed_channels(datetime(2026, 12, 22, 12, 0, 0, tzinfo=timezone.utc))
+
+    channels = stores.channels.find({})
+    assert len(channels) == 5
+
+    ai_tech = stores.channels.find_one({"channel_key": "ai_tech"})
+    assert ai_tech is not None
+    assert ai_tech["display_name"] == "人工智能前沿（自定义）"
+    assert ai_tech["description"] == "管理员自定义频道描述"
+    assert ai_tech["sort_order"] == 99
+    assert ai_tech["enabled"] is False
+    assert ai_tech["compliance_policy"] == {
+        "forbid_investment_advice": True,
+        "forbid_stock_recommendation": False,
+    }
+    assert ai_tech["updated_at"] == custom_ts
+
+    # Missing default channels are still inserted
+    assert {c["channel_key"] for c in channels} == {
+        "ai_tech",
+        "business_industry",
+        "policy_macro",
+        "global_pulse",
+        "general_hot",
+    }
+    biz = stores.channels.find_one({"channel_key": "business_industry"})
+    assert biz is not None
+    assert biz["display_name"] == "商业与产业"
+    assert biz["enabled"] is True
+    assert biz["compliance_policy"]["forbid_investment_advice"] is True
+    assert biz["compliance_policy"]["forbid_stock_recommendation"] is True

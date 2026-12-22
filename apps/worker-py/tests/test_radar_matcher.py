@@ -595,6 +595,7 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
         "idx_user_created",
         "idx_user_inapp_read",
         "idx_user_radar_inapp",
+        "ttl_created_at",
     }
     assert {idx["name"] for idx in stores.radar_digests.indexes} == {
         "uk_digest_id",
@@ -606,7 +607,10 @@ def test_slice2_indexes_and_no_circular_imports() -> None:
         "idx_user_created",
         "ttl_created_at",
     }
-    assert {idx["name"] for idx in stores.quota_usage.indexes} == {"uk_user_day_metric"}
+    assert {idx["name"] for idx in stores.quota_usage.indexes} == {
+        "uk_user_day_metric",
+        "ttl_updated_at",
+    }
 
     src_dir = str(Path(__file__).resolve().parents[1] / "src")
     env = {**os.environ, "PYTHONPATH": src_dir}

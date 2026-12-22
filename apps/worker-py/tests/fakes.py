@@ -70,6 +70,8 @@ def _match_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
                     return False
                 if op == "$in" and actual not in val:
                     return False
+                if op == "$nin" and actual in val:
+                    return False
                 if op in ("$gte", "$gt", "$lte", "$lt"):
                     if actual is None:
                         return False
@@ -94,6 +96,11 @@ class FakeUpdateResult:
         self.modified_count = modified_count
 
 
+class FakeDeleteResult:
+    def __init__(self, deleted_count: int = 0) -> None:
+        self.deleted_count = deleted_count
+
+
 class FakeCollection:
     """Minimal in-memory MongoDB collection supporting Slice 1 worker operations."""
 
@@ -111,7 +118,11 @@ class FakeCollection:
         self.indexes.append({"name": name, "keys": list(keys), **kwargs})
         return name
 
-    def find(self, query: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def find(
+        self,
+        query: dict[str, Any] | None = None,
+        projection: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
         q = query or {}
         return [copy.deepcopy(d) for d in self.docs if _match_filter(d, q)]
 
@@ -167,11 +178,37 @@ class FakeCollection:
     def insert_many(self, docs: list[dict[str, Any]]) -> list[Any]:
         return [self.insert_one(d) for d in docs]
 
+    def delete_many(self, query: dict[str, Any]) -> FakeDeleteResult:
+        q = query or {}
+        kept = [d for d in self.docs if not _match_filter(d, q)]
+        deleted = len(self.docs) - len(kept)
+        self.docs = kept
+        return FakeDeleteResult(deleted_count=deleted)
+
+
+class _FakeMongoAdmin:
+    def __init__(self, db: "FakeMongoDb") -> None:
+        self._db = db
+
+    def command(self, cmd: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if self._db.fail_ping:
+            raise RuntimeError("fake mongo ping failure")
+        return {"ok": 1.0, "command": cmd}
+
 
 class FakeMongoDb:
     def __init__(self) -> None:
         self.collections: dict[str, FakeCollection] = {}
         self.collection_options: dict[str, dict[str, Any]] = {}
+        self.fail_ping: bool = False
+        self.admin = _FakeMongoAdmin(self)
+
+    @property
+    def client(self) -> "FakeMongoDb":
+        return self
+
+    def command(self, cmd: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self.admin.command(cmd, *args, **kwargs)
 
     def list_collection_names(self) -> list[str]:
         return list(set(self.collections.keys()) | set(self.collection_options.keys()))
@@ -202,6 +239,12 @@ class FakeRedis:
         self.groups: dict[tuple[str, str], dict[str, Any]] = {}
         self.acked: list[tuple[str, str, str]] = []
         self._seq = 0
+        self.fail_ping: bool = False
+
+    def ping(self) -> bool:
+        if self.fail_ping:
+            raise RuntimeError("fake redis ping failure")
+        return True
 
     def rpush(self, key: str, *values: str) -> int:
         bucket = self.lists.setdefault(key, [])
@@ -446,6 +489,20 @@ class FakeQdrant:
         self.collections: dict[str, Any] = {}
         self.payload_indexes: list[tuple[str, str, Any]] = []
         self.points: dict[str, dict[int, dict[str, Any]]] = {}
+        self.fail_ping: bool = False
+
+    def get_collections(self) -> Any:
+        if self.fail_ping:
+            raise RuntimeError("fake qdrant collections failure")
+        return type(
+            "FakeCollectionsResp",
+            (),
+            {
+                "collections": [
+                    type("FakeCol", (), {"name": name})() for name in self.collections
+                ]
+            },
+        )()
 
     def collection_exists(self, collection_name: str) -> bool:
         return collection_name in self.collections

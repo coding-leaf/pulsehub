@@ -12,6 +12,19 @@ public record AdminDlqItem(
         @JsonProperty("error") String error,
         @JsonProperty("attempts") int attempts,
         @JsonProperty("occurred_at") String occurredAt,
-        @JsonProperty("trace_id") String traceId
+        @JsonProperty("trace_id") String traceId,
+        @JsonProperty("raw_payload") String rawPayload
 ) {
+
+    public AdminDlqItem(
+            String entryId,
+            String originStream,
+            String originEntryId,
+            String error,
+            int attempts,
+            String occurredAt,
+            String traceId
+    ) {
+        this(entryId, originStream, originEntryId, error, attempts, occurredAt, traceId, null);
+    }
 }

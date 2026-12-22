@@ -1,34 +1,17 @@
 {
   ".trellis/spec/backend/database-guidelines.md": {
-    "specHash": "a2980e9d8b19aaa00de4efd5d925388a",
+    "specHash": "0236d07d96b444ab2e432c8f147611ec",
     "files": {
-      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "67536e685420529e2dc86b705bd9a870",
-      "apps/worker-py/src/pulsehub_worker/storage/stores.py": "640ad44bc89f0f94cb4b9cd3a244bfe2",
-      "contracts/mongodb-schema.md": "3613b42207d91f3b45fbd0866c3d0f81",
-      "contracts/redis-streams.md": "1175172af77b8b476d118493887c5202"
-    }
-  },
-  ".trellis/spec/backend/directory-structure.md": {
-    "specHash": "4940bffe3b6a35da74f1567a763c83ae",
-    "files": {
-      ".env.example": "3b4ddad6933f3db7ebf0b8e49bb76238",
-      "apps/api-java/src/main/resources/application.yml": "3c7ea1362bc5ff4b60f214b5efe32102",
-      "apps/worker-py/src/pulsehub_worker/config.py": "5ea2b3b08df54cec5914255d22c9fee5",
-      "deploy/docker-compose.yml": "8eea15116ad481c7592a59b6c0790703"
+      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "e38528227ee734ffe4b3ecba65afa649",
+      "apps/worker-py/src/pulsehub_worker/storage/stores.py": "5cedff5646833f2731b86483f9add87c",
+      "contracts/mongodb-schema.md": "76f395527d9365074367473c94c21127",
+      "contracts/redis-streams.md": "780e27acc777885ed8d44835078de7eb"
     }
   },
   ".trellis/spec/frontend/design-system.md": {
-    "specHash": "9ddc2be0262589ef4527623ff679a63d",
+    "specHash": "c170f2f59ef8388b7a957f895b3f0771",
     "files": {
       "apps/web/src/style.css": "00cb04326c9ebfd4fe72547821588f73"
-    }
-  },
-  ".trellis/spec/frontend/directory-structure.md": {
-    "specHash": "0fd43f92d9e41caeb7da202245ed7a95",
-    "files": {
-      "apps/web/src/router/index.ts": "bd4ce33e451337f9d24747cb54e5cc3a",
-      "apps/web/src/services/api.ts": "07933dcaab0e7823d12959b6a8c75a9c",
-      "apps/web/vite.config.ts": "e8489ee335f2a7ceda151d995af48fec"
     }
   }
 }

@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from fakes import make_fake_stores
 from pulsehub_worker.bus.streams import (
     CONSUMER_GROUP_OPS,
@@ -484,3 +486,218 @@ def test_slice4_modules_import_without_circular_dependency() -> None:
             check=False,
         )
         assert proc.returncode == 0, f"Failed importing {target}: {proc.stderr}"
+
+
+def test_content_block_sync_idempotently_blocks_mongo_and_qdrant() -> None:
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    settings = WorkerSettings(_env_file=None)
+    now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=timezone.utc)
+
+    cluster_id = "evt_block_sync_01"
+    stores.event_clusters.insert_one(
+        {
+            "cluster_id": cluster_id,
+            "channel_key": "ai_tech",
+            "representative_title": "待下架合规事件",
+            "article_ids": ["art_blk_1", "art_blk_2"],
+            "safety_status": "passed",
+            "summary_status": "ready",
+            "updated_at": now,
+        }
+    )
+    stores.events.insert_one(
+        {
+            "event_id": cluster_id,
+            "cluster_id": cluster_id,
+            "channel_key": "ai_tech",
+            "safety_status": "passed",
+            "summary_status": "ready",
+            "updated_at": now,
+        }
+    )
+    for aid, pid in (("art_blk_1", 7001), ("art_blk_2", 7002)):
+        stores.raw_articles.insert_one(
+            {
+                "article_id": aid,
+                "cluster_id": cluster_id,
+                "channel_key": "ai_tech",
+                "safety_status": "passed",
+                "qdrant_point_id": pid,
+            }
+        )
+        stores.qdrant.upsert(
+            stores.qdrant_collection,
+            [
+                {
+                    "id": pid,
+                    "vector": [1.0, 0.0],
+                    "payload": {
+                        "article_id": aid,
+                        "cluster_id": cluster_id,
+                        "channel_key": "ai_tech",
+                        "safety_status": "passed",
+                    },
+                }
+            ],
+        )
+
+    assert len(stores.qdrant_store.search_passed_articles([1.0, 0.0], limit=10)) == 2
+
+    env = StreamEnvelope.create(
+        "content.block_sync",
+        {
+            "command_id": "cmd_blk_001",
+            "cluster_id": cluster_id,
+            "reason": "policy_restricted",
+            "operator_id": "usr_admin_01",
+        },
+        producer="api-java",
+        trace_id="tr_blk_001",
+        schema_version="1.0",
+    )
+
+    first = handle_ops_command(stores, settings, env)
+    second = handle_ops_command(stores, settings, env)
+
+    expected = {
+        "handled": True,
+        "event_type": "content.block_sync",
+        "command_id": "cmd_blk_001",
+        "cluster_id": cluster_id,
+        "reason": "policy_restricted",
+        "safety_status": "blocked",
+    }
+    assert first == expected
+    assert second == expected
+
+    cluster_doc = stores.event_clusters.find_one({"cluster_id": cluster_id})
+    assert cluster_doc is not None
+    assert cluster_doc["safety_status"] == "blocked"
+    assert cluster_doc["summary_status"] == "blocked"
+    assert cluster_doc["safety_reason"] == "policy_restricted"
+
+    event_doc = stores.events.find_one({"cluster_id": cluster_id})
+    assert event_doc is not None
+    assert event_doc["safety_status"] == "blocked"
+
+    for aid, pid in (("art_blk_1", 7001), ("art_blk_2", 7002)):
+        art_doc = stores.raw_articles.find_one({"article_id": aid})
+        assert art_doc is not None
+        assert art_doc["safety_status"] == "blocked"
+        assert art_doc["safety_reason"] == "policy_restricted"
+        q_point = stores.qdrant.points[stores.qdrant_collection][pid]
+        assert q_point["payload"]["safety_status"] == "blocked"
+
+    assert stores.qdrant_store.search_passed_articles([1.0, 0.0], limit=10) == []
+
+
+def test_content_block_sync_defaults_blank_reason_and_rejects_empty_cluster_id(
+    monkeypatch,
+) -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None)
+
+    sink_calls: list[tuple[str, str]] = []
+    import pulsehub_worker.pipeline.ops_handler as ops_mod
+
+    orig_sink = ops_mod.apply_blocked_sink
+
+    def _spy_sink(s: Any, cid: str, reason: str, **kwargs: Any) -> None:
+        sink_calls.append((cid, reason))
+        orig_sink(s, cid, reason, **kwargs)
+
+    monkeypatch.setattr(ops_mod, "apply_blocked_sink", _spy_sink)
+
+    # Blank / missing reason defaults to "manual_block"
+    for idx, raw_reason in enumerate(("", "   ", None)):
+        payload: dict[str, Any] = {
+            "command_id": f"cmd_default_{idx}",
+            "cluster_id": f"evt_default_{idx}",
+            "operator_id": "usr_admin",
+        }
+        if raw_reason is not None:
+            payload["reason"] = raw_reason
+        env = StreamEnvelope.create(
+            "content.block_sync",
+            payload,
+            producer="api-java",
+            schema_version="1.0",
+        )
+        res = handle_ops_command(stores, settings, env)
+        assert res["handled"] is True
+        assert res["reason"] == "manual_block"
+        assert res["safety_status"] == "blocked"
+
+    assert sink_calls == [
+        ("evt_default_0", "manual_block"),
+        ("evt_default_1", "manual_block"),
+        ("evt_default_2", "manual_block"),
+    ]
+
+    # Empty / missing / whitespace cluster_id raises ValueError
+    for bad_cluster_id in ("", "   ", None):
+        bad_payload: dict[str, Any] = {
+            "command_id": "cmd_bad_cid",
+            "reason": "manual_block",
+            "operator_id": "usr_admin",
+        }
+        if bad_cluster_id is not None:
+            bad_payload["cluster_id"] = bad_cluster_id
+        bad_env = StreamEnvelope.create(
+            "content.block_sync",
+            bad_payload,
+            producer="api-java",
+            schema_version="1.0",
+        )
+        with pytest.raises(ValueError, match="cluster_id"):
+            handle_ops_command(stores, settings, bad_env)
+
+
+def test_consume_ops_commands_acks_content_block_sync_stream_message() -> None:
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    settings = WorkerSettings(_env_file=None)
+
+    stores.raw_articles.insert_one(
+        {
+            "article_id": "art_stream_blk",
+            "cluster_id": "evt_stream_blk",
+            "safety_status": "passed",
+            "qdrant_point_id": 8801,
+        }
+    )
+    stores.qdrant.upsert(
+        stores.qdrant_collection,
+        [
+            {
+                "id": 8801,
+                "vector": [0.5, 0.5],
+                "payload": {"cluster_id": "evt_stream_blk", "safety_status": "passed"},
+            }
+        ],
+    )
+
+    publish_event(
+        stores.redis,
+        STREAM_OPS_COMMANDS,
+        StreamEnvelope.create(
+            "content.block_sync",
+            {
+                "command_id": "cmd_stream_blk",
+                "cluster_id": "evt_stream_blk",
+                "reason": "  ",
+                "operator_id": "usr_admin",
+            },
+            producer="api-java",
+            schema_version="1.0",
+        ),
+    )
+
+    stats = consume_ops_commands(stores, settings, max_iterations=1, block_ms=0)
+    assert stats.acked == 1
+    assert stats.dlq_routed == 0
+    assert stores.qdrant.points[stores.qdrant_collection][8801]["payload"]["safety_status"] == "blocked"
+    art = stores.raw_articles.find_one({"article_id": "art_stream_blk"})
+    assert art is not None
+    assert art["safety_reason"] == "manual_block"

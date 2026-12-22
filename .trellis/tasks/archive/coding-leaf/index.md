@@ -1,0 +1,8 @@
+# Archived Tasks Index (coding-leaf)
+
+| Date | Slug | Title | Artifact |
+| :--- | :--- | :--- | :--- |
+| 2026-12-22 | slice12-security-hardening | slice12-security-hardening | [plan.md](2026-12-22-slice12-security-hardening/plan.md) |
+| 2026-12-22 | slice13-core-ops-governance | slice13-core-ops-governance | [plan.md](2026-12-22-slice13-core-ops-governance/plan.md) |
+| 2026-12-22 | slice14-observability-ops-suite | slice14-observability-ops-suite | [plan.md](2026-12-22-slice14-observability-ops-suite/plan.md) |
+| 2026-12-22 | slice15-source-channel-crud | slice15-source-channel-crud | [plan.md](2026-12-22-slice15-source-channel-crud/plan.md) |

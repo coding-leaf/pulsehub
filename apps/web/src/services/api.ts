@@ -216,8 +216,17 @@ function translateKnownEnglishError(raw: string): string | null {
   if (lower.includes('question') && (lower.includes('length') || lower.includes('size') || lower.includes('between'))) {
     return '问题长度需在 2–300 字之间';
   }
-  if (lower.includes('password') && (lower.includes('length') || lower.includes('size') || lower.includes('between'))) {
-    return '密码长度需在 8–72 位之间';
+  if (
+    lower.includes('password') &&
+    (lower.includes('length') ||
+      lower.includes('size') ||
+      lower.includes('between') ||
+      lower.includes('letter') ||
+      lower.includes('digit') ||
+      lower.includes('number') ||
+      lower.includes('weak'))
+  ) {
+    return '密码需为 8–72 位，且同时包含英文字母和数字';
   }
   if (
     lower.includes('must not be blank') ||
@@ -245,6 +254,9 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
   }
 
   if (err.isRateLimited) {
+    if (err.message.toLowerCase().includes('locked')) {
+      return '连续输错密码次数过多，账号已临时锁定 15 分钟，请稍后再试或使用忘记密码';
+    }
     return '操作过于频繁，请稍后再试';
   }
   if (err.isQuotaExceeded) {

@@ -67,3 +67,19 @@ pulsehub:
     dev-code-preview: ${PULSEHUB_DEV_EXPOSE_AUTH_CODE:true}
     turnstile-site-key: ${PULSEHUB_TURNSTILE_SITE_KEY:}
     turnstile-secret-key: ${PULSEHUB_TURNSTILE_SECRET_KEY:}
+  ops-alert:
+    webhook-url: ${PULSEHUB_OPS_ALERT_WEBHOOK_URL:}
+    email: ${PULSEHUB_OPS_ALERT_EMAIL:}
+    cooldown-seconds: ${PULSEHUB_OPS_ALERT_COOLDOWN_SECONDS:1800}
+    dlq-threshold: ${PULSEHUB_OPS_ALERT_DLQ_THRESHOLD:10}
+    worker-heartbeat-max-age-seconds: ${PULSEHUB_OPS_ALERT_WORKER_HEARTBEAT_MAX_AGE_SECONDS:120}
+    poll-delay-ms: ${PULSEHUB_OPS_ALERT_POLL_DELAY_MS:120000}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never

@@ -15,6 +15,8 @@ from pulsehub_worker.bus.streams import (
     STREAM_RADAR_SYNC,
     STREAM_SUMMARY_COMPLETED,
     STREAM_SUMMARY_REQUESTS,
+    WORKER_HEARTBEAT_KEY_PREFIX,
+    WORKER_HEARTBEAT_TTL_SECONDS,
     ConsumeStats,
     StreamEnvelope,
     consume_ai_requests_forever,
@@ -26,6 +28,7 @@ from pulsehub_worker.bus.streams import (
     consume_worker_streams,
     handle_ai_request,
     publish_event,
+    write_worker_heartbeat,
 )
 
 __all__ = [
@@ -45,6 +48,8 @@ __all__ = [
     "STREAM_SUMMARY_COMPLETED",
     "STREAM_SUMMARY_REQUESTS",
     "StreamEnvelope",
+    "WORKER_HEARTBEAT_KEY_PREFIX",
+    "WORKER_HEARTBEAT_TTL_SECONDS",
     "consume_ai_requests_forever",
     "consume_ai_requests_once",
     "consume_ops_commands",
@@ -54,4 +59,5 @@ __all__ = [
     "consume_worker_streams",
     "handle_ai_request",
     "publish_event",
+    "write_worker_heartbeat",
 ]

@@ -1,6 +1,7 @@
-# Workspace Index - coding-leaf
+# Workspace Index - coding-leaf (Historical Archive)
 
-> Journal tracking for AI development sessions.
+> Read-only archive of classic Trellis session logs (Slice 1–14, 2026-11 to 2026-12).
+> Since migrating to TrellisX (`0.2.0-beta.4`), active task history is tracked under `.trellis/tasks/archive/<user>/index.md`.
 
 ---
 
@@ -49,6 +50,4 @@
 
 ## Notes
 
-- Sessions are appended to journal files
-- New journal file created when current exceeds 2000 lines
-- Use `add_session.py` to record sessions
+- Historical read-only archive preserved from classic Trellis (`journal-1.md`, Sessions 1–14).

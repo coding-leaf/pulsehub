@@ -11,6 +11,7 @@ import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
@@ -69,8 +70,12 @@ public class EventController {
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "sort", defaultValue = "heat") String sort,
             @RequestParam(name = "page", defaultValue = "1") int page,
-            @RequestParam(name = "page_size", defaultValue = "20") int pageSize
+            @RequestParam(name = "page_size", defaultValue = "20") int pageSize,
+            HttpServletRequest httpRequest
     ) {
+        if (q != null && !q.isBlank() && rateLimiter != null) {
+            rateLimiter.checkAllowed(RateLimitPolicies.PUBLIC_EVENT_SEARCH, AuthContext.clientIp(httpRequest));
+        }
         EventQuery query = new EventQuery(channelKey, q, sort, page, pageSize);
         return ApiResponse.ok(eventQueryService.listEvents(query));
     }
@@ -81,11 +86,17 @@ public class EventController {
     }
 
     @PostMapping("/{clusterId}/summarize")
+    @RequireAuth
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ApiResponse<SummaryRequestResponse> requestSummary(
             @PathVariable("clusterId") String clusterId,
-            @RequestHeader(name = "X-Trace-Id", required = false) String traceId
+            @RequestHeader(name = "X-Trace-Id", required = false) String traceId,
+            HttpServletRequest httpRequest
     ) {
+        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+        if (rateLimiter != null) {
+            rateLimiter.checkAllowed(RateLimitPolicies.EVENT_SUMMARIZE, user.userId());
+        }
         return ApiResponse.ok(summaryCommandService.requestSummary(clusterId, traceId));
     }
 

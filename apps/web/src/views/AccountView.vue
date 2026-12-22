@@ -180,6 +180,19 @@ function resetDisplayNameInput(): void {
   profileFeedback.value = null;
 }
 
+const passwordLetterPattern = /[A-Za-z]/;
+const passwordDigitPattern = /[0-9]/;
+const PASSWORD_POLICY_MESSAGE = '密码需为 8–72 位，且同时包含英文字母和数字';
+
+function isValidNewPassword(value: string): boolean {
+  return (
+    value.length >= 8 &&
+    value.length <= 72 &&
+    passwordLetterPattern.test(value) &&
+    passwordDigitPattern.test(value)
+  );
+}
+
 function mapChangePasswordError(err: unknown): string {
   if (err instanceof ApiError) {
     const msg = err.message.toLowerCase();
@@ -205,8 +218,15 @@ function mapChangePasswordError(err: unknown): string {
       ) {
         return '当前密码不正确，请重新输入';
       }
-      if (msg.includes('length') || msg.includes('password') || msg.includes('weak')) {
-        return '新密码格式不符合要求，请输入 8–72 位字符';
+      if (
+        msg.includes('length') ||
+        msg.includes('password') ||
+        msg.includes('weak') ||
+        msg.includes('letter') ||
+        msg.includes('digit') ||
+        msg.includes('number')
+      ) {
+        return PASSWORD_POLICY_MESSAGE;
       }
       return '密码校验未通过，请检查输入后重试';
     }
@@ -222,12 +242,8 @@ async function handleChangePassword(): Promise<void> {
     passwordFeedback.value = { type: 'error', text: '请输入当前密码' };
     return;
   }
-  if (newPassword.value.length < 8) {
-    passwordFeedback.value = { type: 'error', text: '新密码长度至少为 8 位字符' };
-    return;
-  }
-  if (newPassword.value.length > 72) {
-    passwordFeedback.value = { type: 'error', text: '新密码长度不能超过 72 位字符' };
+  if (!isValidNewPassword(newPassword.value)) {
+    passwordFeedback.value = { type: 'error', text: PASSWORD_POLICY_MESSAGE };
     return;
   }
   if (newPassword.value === currentPassword.value) {
@@ -632,7 +648,7 @@ onUnmounted(() => {
                   minlength="8"
                   maxlength="72"
                   required
-                  placeholder="至少 8 位字符（最多 72 位）"
+                  placeholder="8–72 位，需同时包含英文字母和数字"
                   class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
                 />
                 <button
@@ -645,6 +661,9 @@ onUnmounted(() => {
                   {{ showNewPassword ? '隐藏' : '显示' }}
                 </button>
               </div>
+              <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
+                {{ PASSWORD_POLICY_MESSAGE }}
+              </p>
             </div>
 
             <div>

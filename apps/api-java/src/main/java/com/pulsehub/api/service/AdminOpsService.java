@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.AdminAiBudgetPayload;
+import com.pulsehub.api.api.dto.AdminDlqBatchDeletePayload;
+import com.pulsehub.api.api.dto.AdminDlqBatchReplayPayload;
+import com.pulsehub.api.api.dto.AdminDlqDeletePayload;
 import com.pulsehub.api.api.dto.AdminDlqItem;
 import com.pulsehub.api.api.dto.AdminDlqListPayload;
 import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
@@ -63,7 +66,10 @@ public class AdminOpsService {
     private static final double DEFAULT_BUDGET_LIMIT_USD = 5.0;
     private static final int MAX_PIPELINE_RUNS_LIMIT = 50;
     private static final int MAX_DLQ_LIMIT = 50;
+    private static final int MAX_DLQ_BATCH_SIZE = 50;
+    private static final int MAX_DLQ_RAW_PAYLOAD_LENGTH = 4096;
     private static final int MAX_SAFETY_DAYS = 30;
+    private static final int MAX_HYDRATE_LIMIT = 200;
     private static final String UNSPECIFIED_REASON = "unspecified";
 
     private static final Set<String> REPLAY_ALLOWED_STREAMS = Set.of(
@@ -314,6 +320,74 @@ public class AdminOpsService {
         );
     }
 
+    public AdminDlqDeletePayload deleteDlqEntry(String entryId) {
+        String normalizedEntryId = requireNonBlank(entryId, "entry_id");
+        List<MapRecord<String, Object, Object>> records = redisTemplate.opsForStream()
+                .range(StreamTopics.DLQ, Range.closed(normalizedEntryId, normalizedEntryId));
+        if (records == null || records.isEmpty()) {
+            throw new PulseHubException(ErrorCode.NOT_FOUND, "dlq entry not found: " + normalizedEntryId);
+        }
+        redisTemplate.opsForStream().delete(StreamTopics.DLQ, normalizedEntryId);
+        return new AdminDlqDeletePayload(normalizedEntryId, true);
+    }
+
+    public AdminDlqBatchReplayPayload batchReplayDlq(List<String> rawEntryIds) {
+        List<String> entryIds = normalizeBatchEntryIds(rawEntryIds);
+        int succeeded = 0;
+        List<AdminDlqBatchReplayPayload.EntryError> errors = new ArrayList<>();
+        for (String id : entryIds) {
+            try {
+                replayDlqEntry(id);
+                succeeded++;
+            } catch (Exception ex) {
+                errors.add(new AdminDlqBatchReplayPayload.EntryError(
+                        id,
+                        ex.getMessage() != null ? ex.getMessage() : "replay failed"
+                ));
+            }
+        }
+        return new AdminDlqBatchReplayPayload(entryIds.size(), succeeded, errors.size(), errors);
+    }
+
+    public AdminDlqBatchDeletePayload batchDeleteDlq(List<String> rawEntryIds) {
+        List<String> entryIds = normalizeBatchEntryIds(rawEntryIds);
+        Long deleted = redisTemplate.opsForStream().delete(StreamTopics.DLQ, entryIds.toArray(new String[0]));
+        long deletedCount = deleted != null ? Math.max(0L, deleted) : 0L;
+        return new AdminDlqBatchDeletePayload(entryIds.size(), deletedCount);
+    }
+
+    public AdminOpsCommandPayload triggerTrendsRefresh(int days, String operatorId) {
+        validateRange(days, 1, MAX_SAFETY_DAYS, "days");
+        String subject = (operatorId == null || operatorId.isBlank()) ? "admin" : operatorId.trim();
+        rateLimiter.checkAllowed(RateLimitPolicies.ADMIN_CRAWL, subject);
+        PublishedOpsCommand published = opsCommandPublisher.publishTrendsRefresh(days, subject, null);
+        return new AdminOpsCommandPayload(
+                published.commandId(),
+                published.eventType(),
+                null,
+                true
+        );
+    }
+
+    public AdminOpsCommandPayload triggerHydrateShortArticles(int limit, String sourceId, String operatorId) {
+        validateRange(limit, 1, MAX_HYDRATE_LIMIT, "limit");
+        String subject = (operatorId == null || operatorId.isBlank()) ? "admin" : operatorId.trim();
+        rateLimiter.checkAllowed(RateLimitPolicies.ADMIN_CRAWL, subject);
+        String normalizedSourceId = (sourceId == null || sourceId.isBlank()) ? null : sourceId.trim();
+        PublishedOpsCommand published = opsCommandPublisher.publishHydrateShortArticles(
+                limit,
+                normalizedSourceId,
+                subject,
+                null
+        );
+        return new AdminOpsCommandPayload(
+                published.commandId(),
+                published.eventType(),
+                published.sourceId(),
+                true
+        );
+    }
+
     public AdminAiBudgetPayload resetAiBudgetCircuit() {
         String todayUtc = LocalDate.ofInstant(Instant.now(), ZoneOffset.UTC).toString();
         Document configDoc = mongoTemplate.findOne(
@@ -357,7 +431,8 @@ public class AdminOpsService {
     private AdminDlqItem toDlqItem(MapRecord<String, Object, Object> record) {
         String entryId = record.getId().getValue();
         Map<Object, Object> raw = record.getValue();
-        JsonNode payloadNode = parseJsonNode(asString(raw != null ? raw.get("payload") : null, null));
+        String rawPayloadStr = asString(raw != null ? raw.get("payload") : null, null);
+        JsonNode payloadNode = parseJsonNode(rawPayloadStr);
 
         String originStream = extractString(payloadNode, "origin_stream", raw, "origin_stream");
         String originEntryId = extractString(payloadNode, "origin_entry_id", raw, "origin_entry_id");
@@ -365,6 +440,7 @@ public class AdminOpsService {
         int attempts = extractInt(payloadNode, "attempts", raw, "attempts", 1);
         String occurredAt = extractString(payloadNode, "occurred_at", raw, "occurred_at");
         String traceId = extractString(payloadNode, "trace_id", raw, "trace_id");
+        String truncatedRawPayload = buildTruncatedRawPayload(rawPayloadStr, raw);
 
         return new AdminDlqItem(
                 entryId,
@@ -373,8 +449,54 @@ public class AdminOpsService {
                 error != null ? error : "unknown error",
                 attempts,
                 occurredAt,
-                traceId
+                traceId,
+                truncatedRawPayload
         );
+    }
+
+    private String buildTruncatedRawPayload(String payloadStr, Map<Object, Object> raw) {
+        String candidate = payloadStr;
+        if ((candidate == null || candidate.isBlank()) && raw != null && !raw.isEmpty()) {
+            try {
+                Map<String, Object> copy = new LinkedHashMap<>();
+                raw.forEach((k, v) -> {
+                    if (k != null) {
+                        copy.put(k.toString(), v != null ? v.toString() : null);
+                    }
+                });
+                candidate = objectMapper.writeValueAsString(copy);
+            } catch (Exception ex) {
+                candidate = raw.toString();
+            }
+        }
+        if (candidate == null || candidate.isBlank()) {
+            return null;
+        }
+        if (candidate.length() <= MAX_DLQ_RAW_PAYLOAD_LENGTH) {
+            return candidate;
+        }
+        return candidate.substring(0, MAX_DLQ_RAW_PAYLOAD_LENGTH - 3) + "...";
+    }
+
+    private static List<String> normalizeBatchEntryIds(List<String> rawEntryIds) {
+        if (rawEntryIds == null || rawEntryIds.isEmpty()) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "entry_ids must not be empty");
+        }
+        List<String> normalized = rawEntryIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (normalized.isEmpty()) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "entry_ids must contain at least one valid id");
+        }
+        if (normalized.size() > MAX_DLQ_BATCH_SIZE) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "entry_ids must contain at most " + MAX_DLQ_BATCH_SIZE + " entries"
+            );
+        }
+        return normalized;
     }
 
     private Map<String, String> extractRawEnvelopeFields(JsonNode payloadNode, Map<Object, Object> raw) {
@@ -435,7 +557,7 @@ public class AdminOpsService {
         }
     }
 
-    private static AdminSourceItem toSourceItem(Document doc) {
+    static AdminSourceItem toSourceItem(Document doc) {
         return new AdminSourceItem(
                 asString(doc.get("source_id"), ""),
                 asString(doc.get("name"), ""),
@@ -449,7 +571,8 @@ public class AdminOpsService {
                 toInt(doc.get("failure_count"), 0),
                 toInstant(doc.get("circuit_open_until")),
                 toInstant(doc.get("last_fetched_at")),
-                asString(doc.get("last_error"), null)
+                asString(doc.get("last_error"), null),
+                asString(doc.get("base_url"), null)
         );
     }
 

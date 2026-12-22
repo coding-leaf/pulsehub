@@ -105,6 +105,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventPageApiResponse"
+        "429":
+          description: 触发关键词搜索 IP 频控（仅当传入非空 q 参数时生效，60 次 / 分钟，code=42901）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
 
   /api/v1/events/{event_id}:
     get:
@@ -134,8 +140,10 @@ paths:
   /api/v1/events/{cluster_id}/summarize:
     post:
       tags: [Events]
-      summary: 按需触发或重试 Stage-2 多源客观综述（经 Redis Stream pulse:summary_requests 异步派发）
+      summary: 按需触发或重试 Stage-2 多源客观综述（需登录，经 Redis Stream pulse:summary_requests 异步派发）
       operationId: requestEventSummary
+      security:
+        - BearerAuth: []
       parameters:
         - name: cluster_id
           in: path
@@ -149,8 +157,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SummaryRequestApiResponse"
+        "401":
+          description: 未登录或会话已吊销（code=40101）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
         "404":
           description: 事件簇不存在或未放行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+        "429":
+          description: 触发按需综述用户频控（5 次 / 10 分钟，code=42901）
           content:
             application/json:
               schema:
@@ -316,7 +336,7 @@ paths:
         "401":
           description: 邮箱或密码错误（code=40101）
         "429":
-          description: 触发登录频控（code=42901）
+          description: 触发登录频控或连续 5 次密码错误触发 15 分钟账号锁定（code=42901）
 
   /api/v1/auth/password/reset:
     post:
@@ -936,6 +956,12 @@ paths:
                 type: string
         "404":
           description: 订阅链接无效
+        "429":
+          description: 触发个人 RSS 订阅 IP 频控（60 次 / 分钟，code=42901）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
 
   /api/v1/admin/overview:
     get:
@@ -968,11 +994,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminSourceListApiResponse"
+    post:
+      tags: [Admin]
+      summary: 新增白名单采集信源（校验 SSRF 安全 base_url 与已存在默认频道）
+      operationId: createAdminSource
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSourceCreateRequest"
+      responses:
+        "201":
+          description: 创建后的信源记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSourceApiResponse"
+        "400":
+          description: 参数非法、source_id 重复、频道不存在或 base_url 命中 SSRF 规则（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
 
   /api/v1/admin/sources/{source_id}:
     patch:
       tags: [Admin]
-      summary: 启用或停用指定白名单信源
+      summary: 部分更新白名单信源配置或启停状态
       operationId: patchAdminSource
       security:
         - BearerAuth: []
@@ -995,6 +1044,135 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdminSourceApiResponse"
+        "400":
+          description: 参数非法或 base_url 命中 SSRF 规则（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 信源不存在（code=40401）
+    delete:
+      tags: [Admin]
+      summary: 删除指定信源配置（不影响历史已入库文章）
+      operationId: deleteAdminSource
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSourceDeleteApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 信源不存在（code=40401）
+
+  /api/v1/admin/sources/{source_id}/test:
+    post:
+      tags: [Admin]
+      summary: 安全测试信源连通性（SSRF 防护、禁重定向、8s 超时、256KB 上限；代理源返回 proxy_skipped=true）
+      operationId: testAdminSource
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 连通性测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSourceTestApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 信源不存在（code=40401）
+        "429":
+          description: 触发测试频控（10 次 / 5 分钟，code=42901）
+
+  /api/v1/admin/channels:
+    get:
+      tags: [Admin]
+      summary: 获取全部频道配置（含已停用频道与合规策略，按 sort_order 升序）
+      operationId: listAdminChannels
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 频道配置列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChannelListApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+    post:
+      tags: [Admin]
+      summary: 新建合规频道（business_industry 强制锁定禁止投顾与荐股）
+      operationId: createAdminChannel
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminChannelCreateRequest"
+      responses:
+        "201":
+          description: 创建后的频道配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChannelApiResponse"
+        "400":
+          description: 参数非法、channel_key 重复或违反合规锁定（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/channels/{channel_key}:
+    patch:
+      tags: [Admin]
+      summary: 更新频道文案、排序、启停状态或合规策略（business_industry 不可关闭禁投顾与禁荐股）
+      operationId: updateAdminChannel
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel_key
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminChannelPatchRequest"
+      responses:
+        "200":
+          description: 更新后的频道配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChannelApiResponse"
+        "400":
+          description: 参数非法或违反 business_industry 合规锁定（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 频道不存在（code=40401）
 
   /api/v1/admin/sources/{source_id}/reset-circuit:
     post:
@@ -1211,6 +1389,360 @@ paths:
               schema:
                 $ref: "#/components/schemas/AdminAiBudgetConfigApiResponse"
 
+  /api/v1/admin/events/{event_id}/block:
+    post:
+      tags: [Admin]
+      summary: 人工应急下架事件（不可逆置为 blocked，同步清理 MongoDB、刷新缓存并异步同步 Qdrant）
+      operationId: blockAdminEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminEventBlockRequest"
+      responses:
+        "200":
+          description: 应急下架结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminEventBlockApiResponse"
+        "400":
+          description: 下架原因非法或备注超长（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 事件不存在（code=40401）
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: 分页查询与筛选平台用户列表（严格脱敏，绝不返回 password_hash 与 rss_token）
+      operationId: listAdminUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 邮箱或显示昵称关键词检索
+          schema:
+            type: string
+            maxLength: 80
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, disabled]
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [user, admin]
+        - name: plan_tier
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [beta_free, pro]
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: 用户分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserPageApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/users/{user_id}:
+    patch:
+      tags: [Admin]
+      summary: 更新用户状态、角色或套餐（禁止自我禁用/降级与禁用最后一名活跃管理员；禁用或角色变更立即递增 token_version 0ms 踢下线）
+      operationId: updateAdminUser
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserPatchRequest"
+      responses:
+        "200":
+          description: 更新后的用户信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserApiResponse"
+        "400":
+          description: 参数非法或触发管理员保护守卫（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 用户不存在（code=40401）
+
+  /api/v1/admin/users/{user_id}/revoke-sessions:
+    post:
+      tags: [Admin]
+      summary: 强制吊销指定用户全部在线会话（递增 token_version 并刷新缓存）
+      operationId: revokeAdminUserSessions
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUserRevokeSessionsRequest"
+      responses:
+        "200":
+          description: 会话吊销结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserRevokeSessionsApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 用户不存在（code=40401）
+
+  /api/v1/admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: 分页查询管理员操作审计日志（180 天留存，脱敏且不含被拦截事件标题/链接）
+      operationId: listAdminAuditLogs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: actor_user_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: target_type
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: 审计日志分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuditLogPageApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/system-health:
+    get:
+      tags: [Admin]
+      summary: 获取依赖延迟、Worker 心跳、核心 Redis Streams 长度/pending 积压与主动告警状态
+      operationId: getAdminSystemHealth
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 系统健康与可观测性快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSystemHealthApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/ops/alerts/test:
+    post:
+      tags: [Admin]
+      summary: 触发一次运维主动告警链路测试并写入审计日志
+      operationId: testAdminOpsAlert
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 测试告警发送结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsAlertTestApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/ops/refresh-trends:
+    post:
+      tags: [Admin]
+      summary: 手动派发 trends.refresh 运维指令刷新热度趋势与突发热词缓存
+      operationId: triggerAdminTrendsRefresh
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminTrendsRefreshRequest"
+      responses:
+        "202":
+          description: 指令已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsCommandApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/ops/hydrate-short-articles:
+    post:
+      tags: [Admin]
+      summary: 手动派发 content.hydrate_short_articles 运维指令补全历史短正文文章
+      operationId: triggerAdminHydrateShortArticles
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminHydrateShortArticlesRequest"
+      responses:
+        "202":
+          description: 指令已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsCommandApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/dlq/{entry_id}:
+    delete:
+      tags: [Admin]
+      summary: 删除单条 Redis Stream 死信条目并写入审计日志
+      operationId: deleteAdminDlqEntry
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: entry_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDlqDeleteApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 死信条目不存在（code=40401）
+
+  /api/v1/admin/dlq/batch-replay:
+    post:
+      tags: [Admin]
+      summary: 批量将多条死信安全重放回白名单原业务流
+      operationId: batchReplayAdminDlq
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminDlqBatchRequest"
+      responses:
+        "200":
+          description: 批量重放统计与逐条错误详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDlqBatchReplayApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/dlq/batch-delete:
+    post:
+      tags: [Admin]
+      summary: 批量删除多条 Redis Stream 死信条目
+      operationId: batchDeleteAdminDlq
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminDlqBatchRequest"
+      responses:
+        "200":
+          description: 批量删除结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDlqBatchDeleteApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1254,10 +1786,15 @@ components:
       required: [service, status, version, env, nosql_mode]
       properties:
         service: { type: string }
-        status: { type: string }
+        status: { type: string, enum: [UP, DEGRADED] }
         version: { type: string }
         env: { type: string }
         nosql_mode: { type: string }
+        dependencies:
+          type: object
+          properties:
+            mongo: { type: string, enum: [UP, DOWN, UNKNOWN] }
+            redis: { type: string, enum: [UP, DOWN, UNKNOWN] }
 
     ChannelItem:
       type: object
@@ -1753,11 +2290,120 @@ components:
         dlq_count: { type: integer }
         recent_runs_failed_24h: { type: integer }
 
+    AdminSourceCreateRequest:
+      type: object
+      required: [source_id, name, region, connector_type, base_url, use_proxy, default_channel_key, max_items_per_run, enabled]
+      properties:
+        source_id: { type: string, pattern: "^[a-z][a-z0-9_-]{1,47}$" }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        region: { type: string, enum: [domestic, overseas] }
+        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html] }
+        base_url: { type: string, minLength: 1, maxLength: 512 }
+        use_proxy: { type: boolean }
+        default_channel_key: { type: string, minLength: 1, maxLength: 64 }
+        max_items_per_run: { type: integer, minimum: 1, maximum: 50 }
+        enabled: { type: boolean }
+
     AdminSourcePatchRequest:
       type: object
-      required: [enabled]
       properties:
+        enabled: { type: boolean, nullable: true }
+        name: { type: string, minLength: 1, maxLength: 80, nullable: true }
+        region: { type: string, enum: [domestic, overseas], nullable: true }
+        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html], nullable: true }
+        base_url: { type: string, minLength: 1, maxLength: 512, nullable: true }
+        use_proxy: { type: boolean, nullable: true }
+        default_channel_key: { type: string, minLength: 1, maxLength: 64, nullable: true }
+        max_items_per_run: { type: integer, minimum: 1, maximum: 50, nullable: true }
+
+    AdminSourceDeletePayload:
+      type: object
+      required: [source_id, deleted]
+      properties:
+        source_id: { type: string }
+        deleted: { type: boolean }
+
+    AdminSourceDeleteApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminSourceDeletePayload" }
+
+    AdminSourceTestPayload:
+      type: object
+      required: [source_id, ok, latency_ms, preview_count, proxy_skipped, detail]
+      properties:
+        source_id: { type: string }
+        ok: { type: boolean }
+        status_code: { type: integer, nullable: true }
+        latency_ms: { type: integer }
+        content_type: { type: string, nullable: true }
+        preview_count: { type: integer }
+        proxy_skipped: { type: boolean }
+        detail: { type: string }
+
+    AdminSourceTestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminSourceTestPayload" }
+
+    AdminCompliancePolicy:
+      type: object
+      required: [forbid_investment_advice, forbid_stock_recommendation]
+      properties:
+        forbid_investment_advice: { type: boolean }
+        forbid_stock_recommendation: { type: boolean }
+
+    AdminChannelItem:
+      type: object
+      required: [channel_key, display_name, description, sort_order, enabled, compliance_policy]
+      properties:
+        channel_key: { type: string }
+        display_name: { type: string }
+        description: { type: string }
+        sort_order: { type: integer }
         enabled: { type: boolean }
+        compliance_policy: { $ref: "#/components/schemas/AdminCompliancePolicy" }
+        updated_at: { type: string, format: date-time, nullable: true }
+
+    AdminChannelListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data:
+              type: array
+              items: { $ref: "#/components/schemas/AdminChannelItem" }
+
+    AdminChannelApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminChannelItem" }
+
+    AdminChannelCreateRequest:
+      type: object
+      required: [channel_key, display_name, sort_order, enabled]
+      properties:
+        channel_key: { type: string, pattern: "^[a-z][a-z0-9_]{1,31}$" }
+        display_name: { type: string, minLength: 1, maxLength: 40 }
+        description: { type: string, maxLength: 200, default: "" }
+        sort_order: { type: integer, minimum: 0, maximum: 999 }
+        enabled: { type: boolean }
+        compliance_policy: { $ref: "#/components/schemas/AdminCompliancePolicy" }
+
+    AdminChannelPatchRequest:
+      type: object
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 40, nullable: true }
+        description: { type: string, maxLength: 200, nullable: true }
+        sort_order: { type: integer, minimum: 0, maximum: 999, nullable: true }
+        enabled: { type: boolean, nullable: true }
+        compliance_policy: { $ref: "#/components/schemas/AdminCompliancePolicy" }
 
     AdminCrawlTriggerRequest:
       type: object
@@ -1772,6 +2418,7 @@ components:
         name: { type: string }
         region: { type: string, enum: [domestic, overseas] }
         connector_type: { type: string }
+        base_url: { type: string, nullable: true }
         default_channel_key: { type: string }
         use_proxy: { type: boolean }
         max_items_per_run: { type: integer }
@@ -1864,6 +2511,7 @@ components:
         attempts: { type: integer }
         occurred_at: { type: string, nullable: true }
         trace_id: { type: string, nullable: true }
+        raw_payload: { type: string, nullable: true }
 
     AdminDlqListPayload:
       type: object
@@ -2454,3 +3102,315 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/AdminAiBillingPayload" }
+
+    AdminEventBlockRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          enum: [manual_block, financial_advice, stock_recommendation, sensitive_topic, policy_restricted]
+          default: manual_block
+        note:
+          type: string
+          maxLength: 200
+          nullable: true
+
+    AdminEventBlockPayload:
+      type: object
+      required:
+        - event_id
+        - cluster_id
+        - safety_status
+        - safety_reason
+        - articles_blocked
+        - qdrant_sync_queued
+        - already_blocked
+      properties:
+        event_id: { type: string }
+        cluster_id: { type: string }
+        safety_status: { type: string, enum: [blocked] }
+        safety_reason: { type: string }
+        articles_blocked: { type: integer }
+        qdrant_sync_queued: { type: boolean }
+        command_id: { type: string, nullable: true }
+        already_blocked: { type: boolean }
+
+    AdminEventBlockApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminEventBlockPayload" }
+
+    AdminUserItem:
+      type: object
+      required:
+        - user_id
+        - email
+        - display_name
+        - role
+        - plan_tier
+        - status
+        - email_verified
+        - token_version
+        - radar_count
+        - created_at
+        - updated_at
+      properties:
+        user_id: { type: string }
+        email: { type: string }
+        display_name: { type: string }
+        role: { type: string, enum: [user, admin] }
+        plan_tier: { type: string, enum: [beta_free, pro] }
+        status: { type: string, enum: [active, disabled] }
+        email_verified: { type: boolean }
+        token_version: { type: integer }
+        radar_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AdminUserPagePayload:
+      type: object
+      required: [page, page_size, total, items]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminUserItem" }
+
+    AdminUserPageApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminUserPagePayload" }
+
+    AdminUserApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminUserItem" }
+
+    AdminUserPatchRequest:
+      type: object
+      properties:
+        status: { type: string, enum: [active, disabled], nullable: true }
+        role: { type: string, enum: [user, admin], nullable: true }
+        plan_tier: { type: string, enum: [beta_free, pro], nullable: true }
+        reason: { type: string, maxLength: 200, nullable: true }
+
+    AdminUserRevokeSessionsRequest:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 200, nullable: true }
+
+    AdminUserRevokeSessionsPayload:
+      type: object
+      required: [user_id, token_version, revoked]
+      properties:
+        user_id: { type: string }
+        token_version: { type: integer }
+        revoked: { type: boolean }
+
+    AdminUserRevokeSessionsApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminUserRevokeSessionsPayload" }
+
+    AdminAuditLogItem:
+      type: object
+      required: [audit_id, actor_user_id, actor_email, actor_ip, action, target_type, target_id, created_at]
+      properties:
+        audit_id: { type: string }
+        actor_user_id: { type: string }
+        actor_email: { type: string }
+        actor_ip: { type: string }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: string }
+        reason: { type: string, nullable: true }
+        before:
+          type: object
+          additionalProperties: true
+          nullable: true
+        after:
+          type: object
+          additionalProperties: true
+          nullable: true
+        created_at: { type: string, format: date-time }
+
+    AdminAuditLogPagePayload:
+      type: object
+      required: [page, page_size, total, items]
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AdminAuditLogItem" }
+
+    AdminAuditLogPageApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminAuditLogPagePayload" }
+
+    AdminDependencyStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [UP, DOWN, UNKNOWN] }
+        latency_ms: { type: integer, nullable: true }
+        detail: { type: string, nullable: true }
+
+    AdminWorkerHeartbeatStatus:
+      type: object
+      required: [role, online]
+      properties:
+        role: { type: string, enum: [consumer, scheduler] }
+        online: { type: boolean }
+        consumer: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true }
+        age_seconds: { type: integer, nullable: true }
+
+    AdminStreamBacklogStatus:
+      type: object
+      required: [stream, length, pending]
+      properties:
+        stream: { type: string }
+        length: { type: integer }
+        pending: { type: integer }
+
+    AdminAlertStatus:
+      type: object
+      required: [webhook_configured, email_configured, cooldown_seconds, active_warnings]
+      properties:
+        webhook_configured: { type: boolean }
+        email_configured: { type: boolean }
+        cooldown_seconds: { type: integer }
+        active_warnings:
+          type: array
+          items: { type: string }
+
+    AdminSystemHealthPayload:
+      type: object
+      required: [overall_status, checked_at, dependencies, workers, streams, alerts]
+      properties:
+        overall_status: { type: string, enum: [UP, DEGRADED] }
+        checked_at: { type: string, format: date-time }
+        dependencies:
+          type: object
+          properties:
+            mongo: { $ref: "#/components/schemas/AdminDependencyStatus" }
+            redis: { $ref: "#/components/schemas/AdminDependencyStatus" }
+        workers:
+          type: array
+          items: { $ref: "#/components/schemas/AdminWorkerHeartbeatStatus" }
+        streams:
+          type: array
+          items: { $ref: "#/components/schemas/AdminStreamBacklogStatus" }
+        alerts: { $ref: "#/components/schemas/AdminAlertStatus" }
+
+    AdminSystemHealthApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminSystemHealthPayload" }
+
+    AdminOpsAlertTestPayload:
+      type: object
+      required: [sent, channels_attempted, channels_succeeded, detail]
+      properties:
+        sent: { type: boolean }
+        channels_attempted: { type: integer }
+        channels_succeeded: { type: integer }
+        detail: { type: string }
+
+    AdminOpsAlertTestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminOpsAlertTestPayload" }
+
+    AdminTrendsRefreshRequest:
+      type: object
+      properties:
+        days: { type: integer, minimum: 1, maximum: 30, default: 7 }
+
+    AdminHydrateShortArticlesRequest:
+      type: object
+      properties:
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        source_id: { type: string, maxLength: 64, nullable: true }
+
+    AdminDlqDeletePayload:
+      type: object
+      required: [entry_id, deleted]
+      properties:
+        entry_id: { type: string }
+        deleted: { type: boolean }
+
+    AdminDlqDeleteApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminDlqDeletePayload" }
+
+    AdminDlqBatchRequest:
+      type: object
+      required: [entry_ids]
+      properties:
+        entry_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { type: string }
+
+    AdminDlqBatchReplayError:
+      type: object
+      required: [entry_id, error]
+      properties:
+        entry_id: { type: string }
+        error: { type: string }
+
+    AdminDlqBatchReplayPayload:
+      type: object
+      required: [requested, succeeded, failed, errors]
+      properties:
+        requested: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/AdminDlqBatchReplayError" }
+
+    AdminDlqBatchReplayApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminDlqBatchReplayPayload" }
+
+    AdminDlqBatchDeletePayload:
+      type: object
+      required: [requested, deleted]
+      properties:
+        requested: { type: integer }
+        deleted: { type: integer }
+
+    AdminDlqBatchDeleteApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminDlqBatchDeletePayload" }

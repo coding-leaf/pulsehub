@@ -33,6 +33,7 @@ import com.pulsehub.api.security.AuthOtpService;
 import com.pulsehub.api.security.AuthSessionService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
+import com.pulsehub.api.security.LoginLockoutService;
 import com.pulsehub.api.security.PasswordHasher;
 import com.pulsehub.api.security.TurnstileVerifier;
 import java.security.SecureRandom;
@@ -61,6 +62,7 @@ public class AuthService {
     private final PulseHubProperties properties;
     private final AuthOtpService authOtpService;
     private final AuthSessionService authSessionService;
+    private final LoginLockoutService loginLockoutService;
     private final TurnstileVerifier turnstileVerifier;
     private final MailSender mailSender;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -77,6 +79,7 @@ public class AuthService {
             PulseHubProperties properties,
             AuthOtpService authOtpService,
             AuthSessionService authSessionService,
+            LoginLockoutService loginLockoutService,
             TurnstileVerifier turnstileVerifier,
             MailSender mailSender
     ) {
@@ -91,6 +94,7 @@ public class AuthService {
         this.properties = properties;
         this.authOtpService = authOtpService;
         this.authSessionService = authSessionService;
+        this.loginLockoutService = loginLockoutService;
         this.turnstileVerifier = turnstileVerifier;
         this.mailSender = mailSender;
     }
@@ -164,6 +168,7 @@ public class AuthService {
     public AuthTokenResponse register(RegisterRequest request, String clientIp) {
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_REGISTER, clientIp);
         turnstileVerifier.verify(request.turnstileToken(), clientIp);
+        validatePasswordComplexity(request.password());
 
         String email = normalizeEmail(request.email());
         if (userRepository.findByEmail(email).isPresent()) {
@@ -209,16 +214,22 @@ public class AuthService {
 
     public AuthTokenResponse login(LoginRequest request, String clientIp) {
         String email = normalizeEmail(request.email());
+        loginLockoutService.checkNotLocked(email);
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_LOGIN, clientIp + ":" + email);
         turnstileVerifier.verify(request.turnstileToken(), clientIp);
 
         UserDocument user = userRepository.findByEmail(email)
                 .filter(u -> "active".equals(u.status()))
-                .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "invalid email or password"));
+                .orElseThrow(() -> {
+                    loginLockoutService.recordFailure(email);
+                    return new PulseHubException(ErrorCode.UNAUTHORIZED, "invalid email or password");
+                });
 
         if (!passwordHasher.verify(request.password(), user.passwordHash())) {
+            loginLockoutService.recordFailure(email);
             throw new PulseHubException(ErrorCode.UNAUTHORIZED, "invalid email or password");
         }
+        loginLockoutService.clearFailures(email);
         return issueTokenResponse(user);
     }
 
@@ -226,6 +237,7 @@ public class AuthService {
         String email = normalizeEmail(request.email());
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_PASSWORD_RESET, clientIp + ":" + email);
         turnstileVerifier.verify(request.turnstileToken(), clientIp);
+        validatePasswordComplexity(request.newPassword());
 
         UserDocument existing = userRepository.findByEmail(email)
                 .filter(u -> "active".equals(u.status()))
@@ -256,11 +268,13 @@ public class AuthService {
         );
         userRepository.save(updated);
         authSessionService.cacheTokenVersion(existing.userId(), nextVersion);
+        loginLockoutService.clearFailures(email);
         return new ResetPasswordResponse(true);
     }
 
     public AuthTokenResponse changePassword(AuthenticatedUser principal, ChangePasswordRequest request) {
         rateLimiter.checkAllowed(RateLimitPolicies.AUTH_PASSWORD_CHANGE, principal.userId());
+        validatePasswordComplexity(request.newPassword());
 
         UserDocument existing = userRepository.findByUserId(principal.userId())
                 .filter(u -> "active".equals(u.status()))
@@ -297,6 +311,7 @@ public class AuthService {
         );
         UserDocument saved = userRepository.save(updated);
         authSessionService.cacheTokenVersion(saved.userId(), nextVersion);
+        loginLockoutService.clearFailures(existing.email());
         return issueTokenResponse(saved);
     }
 
@@ -444,6 +459,32 @@ public class AuthService {
         byte[] bytes = new byte[numBytes];
         secureRandom.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
+    }
+
+    private static void validatePasswordComplexity(String password) {
+        if (password == null || password.length() < 8 || password.length() > 72) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "password must be 8-72 characters and include at least one letter and one digit"
+            );
+        }
+        boolean hasLetter = false;
+        boolean hasDigit = false;
+        for (int i = 0; i < password.length(); i++) {
+            char c = password.charAt(i);
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                hasLetter = true;
+            } else if (c >= '0' && c <= '9') {
+                hasDigit = true;
+            }
+            if (hasLetter && hasDigit) {
+                return;
+            }
+        }
+        throw new PulseHubException(
+                ErrorCode.BAD_REQUEST,
+                "password must be 8-72 characters and include at least one letter and one digit"
+        );
     }
 
     private static String normalizeEmail(String raw) {

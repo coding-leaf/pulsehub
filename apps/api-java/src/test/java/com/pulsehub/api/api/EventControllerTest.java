@@ -2,9 +2,10 @@ package com.pulsehub.api.api;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
-import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -27,6 +28,11 @@ import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.GlobalExceptionHandler;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.WebConfig;
+import com.pulsehub.api.ratelimit.RateLimitPolicies;
+import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
+import com.pulsehub.api.security.AuthInterceptor;
+import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.JwtTokenProvider;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
@@ -40,17 +46,29 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = EventController.class)
-@Import({GlobalExceptionHandler.class, WebConfig.class, MarkdownBriefRenderer.class})
+@Import({
+        GlobalExceptionHandler.class,
+        WebConfig.class,
+        AuthInterceptor.class,
+        JwtTokenProvider.class,
+        MarkdownBriefRenderer.class
+})
 class EventControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JwtTokenProvider jwtTokenProvider;
 
     @MockitoBean
     private EventQueryService eventQueryService;
 
     @MockitoBean
     private EventSummaryCommandService summaryCommandService;
+
+    @MockitoBean
+    private SlidingWindowRateLimiter rateLimiter;
 
     @Test
     void listEventsSupportsFiltersAndSnakeCasePagination() throws Exception {
@@ -88,7 +106,35 @@ class EventControllerTest {
                 .andExpect(jsonPath("$.data.items[0].summary_status").value("ready"))
                 .andExpect(jsonPath("$.data.items[0].distinct_sources").value(3));
 
+        verify(rateLimiter).checkAllowed(eq(RateLimitPolicies.PUBLIC_EVENT_SEARCH), eq("127.0.0.1"));
         verify(eventQueryService).listEvents(new EventQuery("ai_tech", "嵌入", "latest", 2, 10));
+    }
+
+    @Test
+    void listEventsReturns429WhenKeywordSearchRateLimited() throws Exception {
+        doThrow(new PulseHubException(ErrorCode.RATE_LIMITED, "rate limit exceeded for public_event_search"))
+                .when(rateLimiter)
+                .checkAllowed(eq(RateLimitPolicies.PUBLIC_EVENT_SEARCH), eq("203.0.113.20"));
+
+        mockMvc.perform(get("/api/v1/events")
+                        .param("q", "芯片")
+                        .header("X-Real-IP", "203.0.113.20"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(42901));
+
+        verify(eventQueryService, never()).listEvents(any());
+    }
+
+    @Test
+    void listEventsSkipsSearchRateLimitWhenQueryIsBlank() throws Exception {
+        when(eventQueryService.listEvents(any(EventQuery.class)))
+                .thenReturn(new EventPageResponse(1, 20, 0, List.of()));
+
+        mockMvc.perform(get("/api/v1/events").param("channel_key", "ai_tech"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(rateLimiter, never()).checkAllowed(eq(RateLimitPolicies.PUBLIC_EVENT_SEARCH), any());
     }
 
     @Test
@@ -127,17 +173,50 @@ class EventControllerTest {
     }
 
     @Test
-    void requestSummaryReturns202Accepted() throws Exception {
+    void requestSummaryRequiresAuthentication() throws Exception {
+        mockMvc.perform(post("/api/v1/events/evt_pending/summarize")
+                        .header("X-Trace-Id", "tr_test_123"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(40101));
+
+        verify(summaryCommandService, never()).requestSummary(any(), any());
+    }
+
+    @Test
+    void requestSummaryReturns202AcceptedWhenAuthenticated() throws Exception {
+        String userToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free")
+        );
         when(summaryCommandService.requestSummary(eq("evt_pending"), any()))
                 .thenReturn(new SummaryRequestResponse("evt_pending", "generating", true));
 
         mockMvc.perform(post("/api/v1/events/evt_pending/summarize")
+                        .header("Authorization", "Bearer " + userToken)
                         .header("X-Trace-Id", "tr_test_123"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.cluster_id").value("evt_pending"))
                 .andExpect(jsonPath("$.data.summary_status").value("generating"))
                 .andExpect(jsonPath("$.data.accepted").value(true));
+
+        verify(rateLimiter).checkAllowed(RateLimitPolicies.EVENT_SUMMARIZE, "usr_001");
+    }
+
+    @Test
+    void requestSummaryReturns429WhenUserRateLimited() throws Exception {
+        String userToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_001", "alice@example.com", "user", "beta_free")
+        );
+        doThrow(new PulseHubException(ErrorCode.RATE_LIMITED, "rate limit exceeded for event_summarize"))
+                .when(rateLimiter)
+                .checkAllowed(RateLimitPolicies.EVENT_SUMMARIZE, "usr_001");
+
+        mockMvc.perform(post("/api/v1/events/evt_pending/summarize")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(42901));
+
+        verify(summaryCommandService, never()).requestSummary(any(), any());
     }
 
     @Test

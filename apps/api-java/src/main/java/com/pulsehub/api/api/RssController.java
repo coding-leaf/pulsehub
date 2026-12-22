@@ -1,7 +1,13 @@
 package com.pulsehub.api.api;
 
 import com.pulsehub.api.notification.PersonalRssService;
+import com.pulsehub.api.ratelimit.RateLimitPolicies;
+import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
+import com.pulsehub.api.security.AuthContext;
+import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,13 +24,25 @@ public class RssController {
             new MediaType("application", "rss+xml", StandardCharsets.UTF_8);
 
     private final PersonalRssService personalRssService;
+    private final SlidingWindowRateLimiter rateLimiter;
 
-    public RssController(PersonalRssService personalRssService) {
+    @Autowired
+    public RssController(
+            PersonalRssService personalRssService,
+            ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider
+    ) {
         this.personalRssService = personalRssService;
+        this.rateLimiter = rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null;
     }
 
     @GetMapping(value = "/api/v1/rss/{rssToken}.xml", produces = "application/rss+xml; charset=UTF-8")
-    public ResponseEntity<String> getPersonalRss(@PathVariable("rssToken") String rssToken) {
+    public ResponseEntity<String> getPersonalRss(
+            @PathVariable("rssToken") String rssToken,
+            HttpServletRequest httpRequest
+    ) {
+        if (rateLimiter != null) {
+            rateLimiter.checkAllowed(RateLimitPolicies.PERSONAL_RSS, AuthContext.clientIp(httpRequest));
+        }
         String xml = personalRssService.renderPersonalRss(rssToken);
         return ResponseEntity.ok()
                 .contentType(APPLICATION_RSS_XML_UTF8)

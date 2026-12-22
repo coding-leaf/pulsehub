@@ -1,6 +1,6 @@
 ---
 covers:
-  - apps/web/src/**
+  - apps/web/**
 watch: []
 ---
 
@@ -26,7 +26,7 @@ watch: []
 
 - **Adversarial Legacy Copy**: Never introduce banned legacy wording (`真相脉冲`, `辟谣` as a product claim, `打假`, `反转`, `口径分歧`, `盲区预警`) in UI labels or headings. Keep event timeline badges strictly neutral (`首发`, `权威发布`, `跟进`, `补充细节`).
 - **Unbounded Polling Loops**: Never start `setInterval` polling for async backend jobs (`generating`) without a bounded maximum attempt cap, stale-snapshot grace handling (so a pre-claim `pending`/`failed` poll does not prematurely abort), and `onUnmounted` cleanup.
-- **Inaccessible Navigation**: Never attach `role="menubar"` to standard site navigation `<nav aria-label="Primary">`, and never rely solely on color to indicate the active route (always combine border/underline + weight per WCAG 1.4.1).
+- **Inaccessible Navigation**: Never attach `role="menubar"` to standard site navigation `<nav aria-label="Primary">` (desktop `64px` `<aside>` icon rail on `sm+` and mobile `<header>`), and never rely solely on color to indicate the active route (always combine `aria-current="page"` + structural accent bar/tint + weight per WCAG 1.4.1).
 - **Direct Backend URL Hardcoding**: Always call relative `/api/v1/*` paths so Vite dev proxy and production reverse-proxy work seamlessly.
 
 ---
@@ -42,9 +42,4 @@ watch: []
 
 ---
 
-## Quality Gates
-
-```powershell
-pnpm --dir apps/web type-check
-pnpm --dir apps/web build
-```
+> Run the frontend acceptance commands (`type-check` and `build`) listed in `AGENTS.md` before completion.

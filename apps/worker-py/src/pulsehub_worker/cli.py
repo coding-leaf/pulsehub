@@ -6,10 +6,14 @@ import argparse
 import json
 import logging
 import signal
+import sys
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Sequence
 
 from pulsehub_worker import __version__
+from pulsehub_worker.bus.streams import write_worker_heartbeat
 from pulsehub_worker.config import WorkerSettings
 
 logger = logging.getLogger(__name__)
@@ -30,13 +34,61 @@ def build_health_payload(settings: WorkerSettings) -> dict[str, Any]:
     }
 
 
+def probe_dependencies(stores: Any) -> dict[str, str]:
+    """Probe live MongoDB, Redis, and Qdrant connectivity for health --deep."""
+    mongo_status = "DOWN"
+    try:
+        mongo_db = getattr(stores, "mongo_db", None)
+        if mongo_db is not None:
+            client = getattr(mongo_db, "client", None)
+            if client is not None and hasattr(client, "admin"):
+                client.admin.command("ping")
+                mongo_status = "UP"
+            elif hasattr(mongo_db, "admin"):
+                mongo_db.admin.command("ping")
+                mongo_status = "UP"
+            elif hasattr(mongo_db, "command"):
+                mongo_db.command("ping")
+                mongo_status = "UP"
+    except Exception as exc:
+        logger.warning("Deep health MongoDB probe failed: %s", exc)
+
+    redis_status = "DOWN"
+    try:
+        redis_client = getattr(stores, "redis", None)
+        if redis_client is not None and hasattr(redis_client, "ping") and bool(redis_client.ping()):
+            redis_status = "UP"
+    except Exception as exc:
+        logger.warning("Deep health Redis probe failed: %s", exc)
+
+    qdrant_status = "DOWN"
+    try:
+        qdrant_client = getattr(stores, "qdrant", None)
+        if qdrant_client is not None and hasattr(qdrant_client, "get_collections"):
+            qdrant_client.get_collections()
+            qdrant_status = "UP"
+    except Exception as exc:
+        logger.warning("Deep health Qdrant probe failed: %s", exc)
+
+    return {
+        "mongo": mongo_status,
+        "redis": redis_status,
+        "qdrant": qdrant_status,
+    }
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pulsehub-worker",
         description="PulseHub Data & AI Compute Worker CLI",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("health", help="Print worker health status as JSON")
+    health_parser = subparsers.add_parser("health", help="Print worker health status as JSON")
+    health_parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="Probe live MongoDB, Redis, and Qdrant dependencies",
+    )
     subparsers.add_parser("init-db", help="Idempotently initialize Mongo/Qdrant indexes and seeds")
     subparsers.add_parser("run-once", help="Run one full ingestion, clustering, and AI cycle")
     trends_parser = subparsers.add_parser(
@@ -96,6 +148,21 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fetch and evaluate candidates without writing updates to MongoDB",
     )
+    prune_parser = subparsers.add_parser(
+        "prune-stale",
+        help="Prune cold events, clusters, raw articles, and Qdrant vectors older than --days",
+    )
+    prune_parser.add_argument(
+        "--days",
+        type=int,
+        default=90,
+        help="Retention threshold in days (minimum: 7, default: 90)",
+    )
+    prune_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report prune counts without deleting from MongoDB or Qdrant",
+    )
     return parser
 
 
@@ -105,8 +172,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     settings = WorkerSettings()
 
     if args.command == "health":
-        print(json.dumps(build_health_payload(settings), ensure_ascii=False))
-        return 0
+        payload = build_health_payload(settings)
+        if not args.deep:
+            print(json.dumps(payload, ensure_ascii=False))
+            return 0
+        from pulsehub_worker.storage.stores import StorageContext
+
+        try:
+            deep_stores = StorageContext.from_settings(settings)
+            deps = probe_dependencies(deep_stores)
+        except Exception as exc:
+            logger.warning("Deep health StorageContext initialization failed: %s", exc)
+            deps = {"mongo": "DOWN", "redis": "DOWN", "qdrant": "DOWN"}
+        payload["dependencies"] = deps
+        all_up = all(status == "UP" for status in deps.values())
+        payload["status"] = "UP" if all_up else "DEGRADED"
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if all_up else 1
+
+    if args.command == "prune-stale" and int(args.days) < 7:
+        print(
+            json.dumps(
+                {
+                    "command": "prune-stale",
+                    "error": "prune-stale requires --days >= 7",
+                    "days": int(args.days),
+                },
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 2
 
     from pulsehub_worker.storage.stores import StorageContext
 
@@ -139,6 +235,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             settings,
             limit=args.limit,
             source_id=args.source_id,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    if args.command == "prune-stale":
+        summary = prune_stale_data(
+            stores,
+            days=args.days,
             dry_run=args.dry_run,
         )
         print(json.dumps(summary, ensure_ascii=False))
@@ -288,11 +393,13 @@ def _run_scheduler_loop(
 
     runs = 0
     failures = 0
+    write_worker_heartbeat(stores.redis, "scheduler", consumer_name="scheduler")
     try:
         while not stop_event.is_set():
             if max_runs is not None and runs >= max_runs:
                 break
             runs += 1
+            write_worker_heartbeat(stores.redis, "scheduler", consumer_name="scheduler")
             try:
                 report = run_pipeline_once(
                     stores,
@@ -312,10 +419,18 @@ def _run_scheduler_loop(
                 failures += 1
                 logger.exception("scheduled run failed on iteration %s: %s", runs, exc)
 
+            write_worker_heartbeat(stores.redis, "scheduler", consumer_name="scheduler")
             if max_runs is not None and runs >= max_runs:
                 break
             if eff_interval > 0:
-                stop_event.wait(timeout=eff_interval)
+                deadline = time.monotonic() + eff_interval
+                while not stop_event.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if stop_event.wait(timeout=min(remaining, 30.0)):
+                        break
+                    write_worker_heartbeat(stores.redis, "scheduler", consumer_name="scheduler")
     finally:
         for sig, prev in previous_handlers.items():
             signal.signal(sig, prev)
@@ -437,6 +552,88 @@ def hydrate_short_articles(
         "skipped": skipped,
         "failed": failed,
         "dry_run": bool(dry_run),
+    }
+
+
+def _chunked(items: list[str], size: int = 500) -> list[list[str]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def prune_stale_data(
+    stores: Any,
+    *,
+    days: int = 90,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Prune stale clusters, events, raw articles, and Qdrant vectors while protecting active radars."""
+    eff_days = int(days)
+    if eff_days < 7:
+        raise ValueError("prune-stale requires days >= 7")
+
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+    cutoff = ref_now - timedelta(days=eff_days)
+
+    protected_clusters: set[str] = set()
+    for rule in stores.radar_rules.find({"enabled": True}, {"origin_cluster_id": 1}):
+        origin = str(rule.get("origin_cluster_id") or "").strip()
+        if origin:
+            protected_clusters.add(origin)
+
+    stale_cluster_ids = [
+        str(doc["cluster_id"])
+        for doc in stores.event_clusters.find({"last_active_at": {"$lt": cutoff}})
+        if doc.get("cluster_id") and str(doc["cluster_id"]) not in protected_clusters
+    ]
+    stale_event_ids = [
+        str(doc["event_id"])
+        for doc in stores.events.find({"updated_at": {"$lt": cutoff}})
+        if doc.get("event_id")
+        and str(doc["event_id"]) not in protected_clusters
+        and str(doc.get("cluster_id") or "") not in protected_clusters
+    ]
+    stale_articles = [
+        doc
+        for doc in stores.raw_articles.find({"fetched_at": {"$lt": cutoff}})
+        if str(doc.get("cluster_id") or "") not in protected_clusters
+    ]
+    stale_article_ids = [
+        str(doc["article_id"]) for doc in stale_articles if doc.get("article_id")
+    ]
+    qdrant_point_ids = sorted(
+        {
+            int(doc["qdrant_point_id"])
+            for doc in stale_articles
+            if doc.get("qdrant_point_id") is not None
+        }
+    )
+
+    qdrant_points_pruned = len(qdrant_point_ids)
+    if not dry_run:
+        for batch in _chunked(stale_cluster_ids):
+            stores.event_clusters.delete_many({"cluster_id": {"$in": batch}})
+        for batch in _chunked(stale_event_ids):
+            stores.events.delete_many({"event_id": {"$in": batch}})
+        for batch in _chunked(stale_article_ids):
+            stores.raw_articles.delete_many({"article_id": {"$in": batch}})
+        qdrant_points_pruned = 0
+        if qdrant_point_ids and getattr(stores, "qdrant", None) is not None:
+            try:
+                qdrant_points_pruned = stores.qdrant_store.delete_article_vectors(qdrant_point_ids)
+            except Exception as exc:
+                logger.warning("Failed pruning Qdrant article vectors: %s", exc)
+
+    return {
+        "command": "prune-stale",
+        "days": eff_days,
+        "dry_run": bool(dry_run),
+        "protected_clusters": len(protected_clusters),
+        "clusters_pruned": len(stale_cluster_ids),
+        "events_pruned": len(stale_event_ids),
+        "articles_pruned": len(stale_article_ids),
+        "qdrant_points_pruned": qdrant_points_pruned,
     }
 
 

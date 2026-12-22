@@ -40,11 +40,4 @@ watch:
 | `--ph-accent` | `#1F7A8C` | `#4DB6AC` | Active indicator, CTA, `[cite_id]` |
 | `--ph-accent-soft` | `#E8F4F6` | `#223838` | Active pill & citation highlight tint |
 
----
-
-## 3. Verification & Quality Gates
-
-```powershell
-pnpm --dir apps/web type-check
-pnpm --dir apps/web build
-```
+> Interactive hover/ring (`--ph-accent-hover`, `--ph-accent-ring`) and semantic status tokens (`--ph-success*`, `--ph-warning*`, `--ph-danger*`) are defined alongside these in `apps/web/src/style.css` (single source of truth). Run frontend acceptance commands from `AGENTS.md` after token changes.

@@ -3,6 +3,8 @@ covers:
   - apps/api-java/**
   - apps/worker-py/**
   - contracts/**
+  - deploy/**
+  - .env.example
 watch: []
 ---
 
@@ -49,7 +51,7 @@ watch: []
 - **Irreversible `blocked` Sink**: Whenever Stage-1 or Stage-2 blocks a cluster, propagate `safety_status = "blocked"` to `event_clusters`, associated `raw_articles`, `events`, and Qdrant `articles_vec` payload.
 - **Programmatic Citation Audit**: Strip any LLM-emitted `cite_id` not present in the numbered source corpus and back-hydrate `verbatim_quote` + `url` + optional `event_id` from source records (with `source_id` fallback from the cited article). Split Chinese sentences on `。！？!?` without requiring trailing whitespace (preserving closing quotes/decimals and capping snippets ≤ 220 chars), include real `published_at` in corpus headers (never hardcode example dates in prompts), pass `max_tokens` explicitly to `complete_json` instead of sniffing `"Stage-2"` in prompt text, and never leak raw `[Ax-Sy]` codes or Java class names into user-facing emails, exports, RSS, or channel test responses.
 - **Atomic Status Transition on Async Dispatch**: When `POST /api/v1/events/{cluster_id}/summarize` accepts a `pending` or `failed` cluster, atomically transition `event_clusters.summary_status` to `"generating"` alongside publishing `pulse:summary_requests` so immediate client polls observe consistent state.
-- **Graceful Overseas Degradation**: When `use_proxy=true` and `OUTBOUND_PROXY_URL` is absent or unreachable, record per-source failure stats in `pipeline_runs` and continue domestic ingestion without blocking.
+- **Graceful Overseas Degradation & Env/Proxy Resolution**: When `use_proxy=true` and `OUTBOUND_PROXY_URL` is absent or unreachable, record per-source failure stats in `pipeline_runs` and continue domestic ingestion without blocking. Always check proxy enablement via `settings.resolved_proxy_for_source(use_proxy=True)` (which trims whitespace — never check truthiness of raw `settings.outbound_proxy_url`), and bind unified + service-specific env keys like `WORKER_LOG_LEVEL` / `PULSEHUB_LOG_LEVEL` via Pydantic `AliasChoices`.
 - **Dedup-Before-Hydration for Short RSS Teasers**: In `pipeline/runner.py`, check article `fingerprint` deduplication BEFORE calling `fetch_article_html_safe` so already-ingested articles never trigger extra HTTP fetches; only hydrate when `needs_full_article_hydration(clean_text)` (`""`, `< 100` chars, or `"点击查看原文"`/`"阅读原文"` teaser) and within `MAX_HYDRATIONS_PER_SOURCE = 10`, enforcing SSRF validation (`check_dns=False` when `proxy_url` is set), `follow_redirects=False`, `trust_env=False`, and 1MB streaming cap.
 - **Double Fail-Closed Gate for Radars, RSS & In-Corpus AI Q&A**: Both Python (`radar_matcher.py`, `qa_engine.py`, `digest_engine.py`) and Java (`RadarMatchDeliveryService`, `RadarWorkspaceService`, `QaService`, `PersonalRssService`) must independently enforce `safety_status == "passed"` (for Qdrant vector search, always re-verify both `raw_articles.safety_status == "passed"` and parent `event_clusters.safety_status == "passed"` in MongoDB, short-circuit with `insufficient_evidence=True` on zero hits without calling LLM, and run `has_investment_advice_signal()` on outputs).
 - **Semantic-Gated Radar Matching & High-Signal Keyword Extraction**: Both Java (`RadarWorkspaceService.deriveKeywords`) and Python (`radar_matcher._filter_match_keywords`) must reject pure numeric/date/percent tokens (`10`, `2023`, `3.3%`, `11月`, `月核心`), generic metric labels (`数据发布时点`), and standalone broad stopwords (`美国`, `中国`, `市场`, `同比`, etc.) while preserving compound entities (`美联储`, `核心PCE`); enforce ASCII word boundaries `(?<![A-Za-z0-9])term(?![A-Za-z0-9])`; never let a single lexical keyword cross match threshold without semantic corroboration (`sem < 0.45` capped at `0.50`), and cap 2+ lexical hits at `0.58` when vector search confirms irrelevance (`vector_available and sem < 0.35`) while keeping 2+ valid keyword fallback when embeddings are unavailable.
@@ -74,10 +76,6 @@ watch: []
   - Mongo upsert failure leaves Redis dedup set untouched
   - Public Java endpoints return `404` with zero title leakage for `pending`/`blocked`
   - Shared `contracts/fixtures/*.json` roundtrip verified in both Python and Java
-- All offline gates must pass before completion:
-  ```powershell
-  docker compose -f deploy/docker-compose.yml config -q
-  mvn -f apps/api-java/pom.xml test
-  python -m pytest apps/worker-py/tests
-  python -X utf8 -c "import sys; sys.path.insert(0, 'apps/worker-py/src'); from pulsehub_worker.cli import main; raise SystemExit(main(['health']))"
-  ```
+  - Whitespace-only `OUTBOUND_PROXY_URL` resolves to `None` (`proxy_configured: false`) and `PULSEHUB_LOG_LEVEL` fallback resolves via `AliasChoices`
+
+> Run all backend/compose acceptance commands listed in `AGENTS.md` before completion.

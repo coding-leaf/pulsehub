@@ -43,7 +43,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | **`pulse:dlq`** | 双向 | `dlq.dead_letter` | `cg-admin-ops` | `{ "origin_stream": "...", "origin_entry_id": "...", "error": "...", "attempts": 3, "raw_envelope": { ... } }` | **Slice 1** |
 | **`pulse:radar_sync`** | Java -> Python | `radar.upserted` \| `radar.deleted` | `cg-worker-radars` | `{ "radar_id": "...", "user_id": "...", "name": "...", "semantic_query": "...", "keywords": ["..."], "entities": ["..."], "channel_keys": ["..."], "min_match_score": 0.62, "enabled": true }` | **Slice 2** |
 | **`pulse:radar_matches`** | Python -> Java | `radar.matched` | `cg-api-notifications` | `{ "radar_id": "...", "user_id": "...", "event_id": "...", "channel_key": "...", "match_score": 0.87, "matched_terms": ["..."], "idempotency_key": "rm:{user_id}:{radar_id}:{event_id}" }` | **Slice 2** |
-| **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `trends.refresh` | `cg-worker-ops` | `{ "command_id": "cmd_...", "source_id": "ithome" \| null, "days": 7, "operator_id": "usr_..." }` | **Slice 4** |
+| **`pulse:ops_commands`** | Java -> Python | `crawl.trigger` \| `source.reset_circuit` \| `trends.refresh` \| `content.block_sync` \| `content.hydrate_short_articles` | `cg-worker-ops` | `crawl.trigger` / `source.reset_circuit` / `trends.refresh`: `{ "command_id": "cmd_...", "source_id": "ithome" \| null, "days": 7, "operator_id": "usr_..." }`<br>`content.block_sync`: `{ "command_id": "cmd_...", "cluster_id": "evt_...", "reason": "manual_block", "operator_id": "usr_..." }`<br>`content.hydrate_short_articles`: `{ "command_id": "cmd_...", "limit": 50, "source_id": "ithome" \| null, "operator_id": "usr_..." }` | **Slice 4, 13 & 14** |
 | **`pulse:ai_requests`** | Java -> Python (RPC) | `qa.ask` \| `radar.digest` | `cg-worker-ai` | `qa.ask`: `{ "request_id": "air_...", "reply_key": "pulse:rpc:reply:air_...", "user_id": "...", "scope_type": "global\|channel\|event\|radar", "scope_id": "..."\|null, "question": "...", "radar_event_ids": ["..."] }`<br>`radar.digest`: `{ "request_id": "air_...", "reply_key": "pulse:rpc:reply:air_...", "user_id": "...", "radar_id": "...", "radar_name": "...", "semantic_query": "...", "event_ids": ["..."], "force": false }` | **Slice 5** |
 
 ---
@@ -71,3 +71,7 @@ Redis Streams 每条消息以统一字段结构写入（`payload` 存 `snake_cas
 | `pulse:cache:hot:{channel_key}` | `STRING` (JSON) | `300s` | 零 LLM 热词榜/突发词预计算缓存（Slice 3） |
 | `pulse:heat:zset:{channel_key}` | `ZSET` | 7 天 | 频道实时热度排行辅助索引 |
 | `pulse:rpc:reply:{request_id}` | `LIST` | `60s` | `pulse:ai_requests` 同步 RPC 回复键（Python `RPUSH` + `EXPIRE 60`，Java `BLPOP` 最长 `40s`） |
+| `pulse:auth:login_fail:{email}` | `STRING` (计数器) | `15m` | 账号维度连续登录失败计数（15 分钟窗口，达 5 次触发账号锁定；登录成功或重置密码时清零） |
+| `pulse:auth:login_lock:{email}` | `STRING` | `15m` | 账号维度防撞库临时锁定标记（连续失败 5 次写入，锁定期间登录返回 429 / 42901；登录成功或重置密码时清除） |
+| `pulse:heartbeat:worker:{role}` | `STRING` (JSON) | `90s` | Worker 心跳键（`consumer` / `scheduler` 写入 `{ role, consumer, status, pid, version, updated_at }`，供 `/api/v1/admin/system-health` 探活） |
+| `pulse:ops:alert_cd:{alert_key}` | `STRING` | `1800s` | 运维主动告警冷却去重键（默认 30 分钟，防止告警风暴） |

@@ -19,7 +19,8 @@ public record PulseHubProperties(
         QuotasProperties quotas,
         WebhookProperties webhook,
         SmtpProperties smtp,
-        AuthProperties auth
+        AuthProperties auth,
+        OpsAlertProperties opsAlert
 ) {
 
     @ConstructorBinding
@@ -35,6 +36,24 @@ public record PulseHubProperties(
         webhook = webhook != null ? webhook : new WebhookProperties(false);
         smtp = smtp != null ? smtp : new SmtpProperties("", 465, "", "", "noreply@pulsehub.local");
         auth = auth != null ? auth : new AuthProperties(600, 60, 5, true, "", "");
+        opsAlert = opsAlert != null ? opsAlert : new OpsAlertProperties("", "", 1800, 10, 120, 120000L);
+    }
+
+    public PulseHubProperties(
+            String version,
+            String env,
+            String nosqlMode,
+            String publicBaseUrl,
+            String webBaseUrl,
+            List<String> corsAllowedOrigins,
+            SecurityProperties security,
+            QuotasProperties quotas,
+            WebhookProperties webhook,
+            SmtpProperties smtp,
+            AuthProperties auth
+    ) {
+        this(version, env, nosqlMode, publicBaseUrl, webBaseUrl, corsAllowedOrigins,
+                security, quotas, webhook, smtp, auth, null);
     }
 
     public PulseHubProperties(
@@ -50,7 +69,7 @@ public record PulseHubProperties(
             SmtpProperties smtp
     ) {
         this(version, env, nosqlMode, publicBaseUrl, webBaseUrl, corsAllowedOrigins,
-                security, quotas, webhook, smtp, null);
+                security, quotas, webhook, smtp, null, null);
     }
 
     public record SecurityProperties(
@@ -142,6 +161,24 @@ public record PulseHubProperties(
             otpMaxAttempts = otpMaxAttempts > 0 ? otpMaxAttempts : 5;
             turnstileSiteKey = turnstileSiteKey != null ? turnstileSiteKey.trim() : "";
             turnstileSecretKey = turnstileSecretKey != null ? turnstileSecretKey.trim() : "";
+        }
+    }
+
+    public record OpsAlertProperties(
+            String webhookUrl,
+            String email,
+            int cooldownSeconds,
+            int dlqThreshold,
+            int workerHeartbeatMaxAgeSeconds,
+            long pollDelayMs
+    ) {
+        public OpsAlertProperties {
+            webhookUrl = webhookUrl != null ? webhookUrl.trim() : "";
+            email = email != null ? email.trim() : "";
+            cooldownSeconds = cooldownSeconds > 0 ? cooldownSeconds : 1800;
+            dlqThreshold = dlqThreshold > 0 ? dlqThreshold : 10;
+            workerHeartbeatMaxAgeSeconds = workerHeartbeatMaxAgeSeconds > 0 ? workerHeartbeatMaxAgeSeconds : 120;
+            pollDelayMs = pollDelayMs > 0 ? pollDelayMs : 120000L;
         }
     }
 }

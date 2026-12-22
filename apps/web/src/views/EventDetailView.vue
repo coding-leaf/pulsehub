@@ -14,6 +14,7 @@ const TrendSparklineChart = defineAsyncComponent(
   () => import('@/components/trends/TrendSparklineChart.vue'),
 );
 import { ApiError, formatApiErrorMessage } from '@/services/api';
+import { blockAdminEvent } from '@/services/admin';
 import {
   downloadEventMarkdown,
   fetchChannels,
@@ -23,6 +24,11 @@ import {
 import { fetchRadars, trackRadarFromEvent } from '@/services/radars';
 import { fetchEventTrend } from '@/services/trends';
 import { useAuthStore } from '@/stores/auth';
+import {
+  ADMIN_BLOCK_REASON_OPTIONS,
+  type AdminBlockReason,
+  type AdminEventBlockPayload,
+} from '@/types/admin';
 import type {
   ChannelItem,
   EventDetail,
@@ -55,6 +61,14 @@ const activeCiteId = ref<string | null>(null);
 const coverFailed = ref<boolean>(false);
 const trendPoints = ref<EventTrendPoint[]>([]);
 
+// Admin-only emergency block state
+const showBlockModal = ref<boolean>(false);
+const blockReason = ref<AdminBlockReason>('manual_block');
+const blockNote = ref<string>('');
+const blockingEvent = ref<boolean>(false);
+const blockModalError = ref<string | null>(null);
+const blockedResult = ref<AdminEventBlockPayload | null>(null);
+
 const hasValidCover = computed<boolean>(() => {
   const raw = detail.value?.cover_image_url?.trim();
   return Boolean(raw && /^https?:\/\//i.test(raw) && !coverFailed.value);
@@ -78,6 +92,7 @@ const trendSparklinePoints = computed<SparklinePoint[]>(() =>
 
 let pollTimer: number | null = null;
 let highlightTimer: number | null = null;
+let blockRedirectTimer: number | null = null;
 let awaitingClaim = false;
 let unclaimedPolls = 0;
 let totalPolls = 0;
@@ -103,6 +118,7 @@ const summarizeButtonLabel = computed(() => {
   const status = detail.value?.summary_status;
   if (isRequestingSummary.value) return '正在提交生成请求...';
   if (status === 'generating') return '深度摘要生成中...';
+  if (!authStore.isAuthenticated) return '登录后生成深度摘要';
   if (status === 'failed') return '重新生成摘要';
   return '生成深度摘要';
 });
@@ -225,6 +241,13 @@ async function loadDetail(): Promise<void> {
   coverFailed.value = false;
   trackedRadarId.value = null;
   trendPoints.value = [];
+  showBlockModal.value = false;
+  blockModalError.value = null;
+  blockedResult.value = null;
+  if (blockRedirectTimer !== null) {
+    window.clearTimeout(blockRedirectTimer);
+    blockRedirectTimer = null;
+  }
 
   try {
     const data = await fetchEventDetail(targetId);
@@ -255,6 +278,10 @@ async function loadDetail(): Promise<void> {
 
 async function handleSummarize(): Promise<void> {
   if (!detail.value || isRequestingSummary.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
   const targetEventId = detail.value.event_id;
   const clusterId = detail.value.cluster_id;
   const prevStatus = detail.value.summary_status;
@@ -282,7 +309,11 @@ async function handleSummarize(): Promise<void> {
       startPolling(targetEventId);
     }
   } catch (err) {
-    actionError.value = formatApiErrorMessage(err, '脉络生成请求未能提交，请稍后重试');
+    if (err instanceof ApiError && err.isRateLimited) {
+      actionError.value = '请求过于频繁，请稍后再试';
+    } else {
+      actionError.value = formatApiErrorMessage(err, '脉络生成请求未能提交，请稍后重试');
+    }
   } finally {
     isRequestingSummary.value = false;
   }
@@ -341,6 +372,57 @@ async function handleExportMarkdown(): Promise<void> {
   }
 }
 
+function openAdminBlockModal(): void {
+  if (!authStore.isAdmin || !detail.value) return;
+  blockReason.value = 'manual_block';
+  blockNote.value = '';
+  blockModalError.value = null;
+  showBlockModal.value = true;
+}
+
+function closeAdminBlockModal(): void {
+  if (blockingEvent.value) return;
+  showBlockModal.value = false;
+  blockModalError.value = null;
+}
+
+async function handleConfirmAdminBlock(): Promise<void> {
+  if (!authStore.isAdmin || !detail.value || blockingEvent.value) return;
+  const trimmedNote = blockNote.value.trim();
+  if (trimmedNote.length > 200) {
+    blockModalError.value = '备注长度不能超过 200 个字符';
+    return;
+  }
+
+  const targetId = detail.value.event_id;
+  blockingEvent.value = true;
+  blockModalError.value = null;
+  try {
+    const res = await blockAdminEvent(targetId, {
+      reason: blockReason.value,
+      note: trimmedNote || undefined,
+    });
+    showBlockModal.value = false;
+    stopPolling();
+    detail.value = null;
+    blockedResult.value = res;
+    blockRedirectTimer = window.setTimeout(() => {
+      blockRedirectTimer = null;
+      void router.replace('/');
+    }, 2200);
+  } catch (err) {
+    blockModalError.value = formatApiErrorMessage(err, '执行应急下架失败，请稍后重试');
+  } finally {
+    blockingEvent.value = false;
+  }
+}
+
+function handleModalKeydown(ev: KeyboardEvent): void {
+  if (ev.key === 'Escape' && showBlockModal.value && !blockingEvent.value) {
+    closeAdminBlockModal();
+  }
+}
+
 function findCiteIdBySourceName(sourceName: string): string | null {
   const cites = detail.value?.citations ?? [];
   const normalized = sourceName.trim().toLowerCase();
@@ -379,6 +461,7 @@ function handleSelectCite(citeId: string): void {
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', handleModalKeydown);
   try {
     channels.value = await fetchChannels();
   } catch {
@@ -397,10 +480,15 @@ watch(
 );
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleModalKeydown);
   stopPolling();
   if (highlightTimer !== null) {
     window.clearTimeout(highlightTimer);
     highlightTimer = null;
+  }
+  if (blockRedirectTimer !== null) {
+    window.clearTimeout(blockRedirectTimer);
+    blockRedirectTimer = null;
   }
 });
 </script>
@@ -432,6 +520,34 @@ onUnmounted(() => {
         <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
       </div>
     </div>
+
+    <!-- Admin Emergency Block Completed State -->
+    <section
+      v-else-if="blockedResult"
+      role="status"
+      aria-live="polite"
+      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-danger)]/35 bg-[var(--ph-surface)] p-10 text-center"
+    >
+      <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-danger)] uppercase">
+        BLOCKED
+      </p>
+      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">
+        事件已执行不可逆应急下架
+      </h1>
+      <p class="mt-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+        事件 <code class="font-mono text-[var(--ph-text)]">{{ blockedResult.event_id }}</code>
+        （原因：<code class="font-mono">{{ blockedResult.safety_reason }}</code>）已拦截关联原文
+        {{ blockedResult.articles_blocked }} 篇，{{
+          blockedResult.qdrant_sync_queued ? '已派发向量清理同步指令，' : ''
+        }}正在返回热点广场…
+      </p>
+      <RouterLink
+        to="/"
+        class="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+      >
+        ← 立即返回热点广场
+      </RouterLink>
+    </section>
 
     <!-- Clean 404 State -->
     <section
@@ -545,6 +661,15 @@ onUnmounted(() => {
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
                 <span>{{ isExporting ? '正在导出…' : '导出简报 (.md)' }}</span>
+              </button>
+
+              <button
+                v-if="authStore.isAdmin"
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-danger)]/40 bg-[var(--ph-danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--ph-danger)] transition-colors hover:border-[var(--ph-danger)]"
+                @click="openAdminBlockModal()"
+              >
+                <span>应急下架</span>
               </button>
             </div>
           </div>
@@ -733,6 +858,114 @@ onUnmounted(() => {
           </section>
         </div>
       </aside>
+    </div>
+
+    <!-- Admin-only Irreversible Emergency Block Modal -->
+    <div
+      v-if="authStore.isAdmin && showBlockModal && detail"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="event-detail-block-title"
+      @click.self="closeAdminBlockModal"
+    >
+      <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="event-detail-block-title" class="text-base font-semibold text-[var(--ph-text)]">
+              确认应急下架当前事件
+            </h2>
+            <p class="mt-0.5 font-mono text-xs text-[var(--ph-text-muted)]">
+              {{ detail.event_id }}
+            </p>
+          </div>
+          <button
+            type="button"
+            :disabled="blockingEvent"
+            class="rounded-lg px-2 py-1 text-xs text-[var(--ph-text-muted)] hover:text-[var(--ph-text)] disabled:opacity-50"
+            @click="closeAdminBlockModal"
+          >
+            关闭
+          </button>
+        </div>
+
+        <div
+          role="alert"
+          class="mt-3 rounded-xl border border-[var(--ph-danger)]/35 bg-[var(--ph-danger-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ph-danger)]"
+        >
+          <strong>高风险不可逆操作：</strong>执行后该事件、关联原文及向量索引将永久标记为
+          <code class="font-mono font-semibold">blocked</code>
+          并立即从公开广场下线，无法撤销恢复。
+        </div>
+
+        <form class="mt-4 space-y-3.5" @submit.prevent="handleConfirmAdminBlock">
+          <div>
+            <label for="event-detail-block-reason" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+              下架原因 <span class="text-[var(--ph-danger)]">*</span>
+            </label>
+            <select
+              id="event-detail-block-reason"
+              v-model="blockReason"
+              :disabled="blockingEvent"
+              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+            >
+              <option
+                v-for="opt in ADMIN_BLOCK_REASON_OPTIONS"
+                :key="opt.value"
+                :value="opt.value"
+              >
+                {{ opt.label }}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <label for="event-detail-block-note" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+                补充备注 <span class="font-normal text-[var(--ph-text-muted)]">（选填，勿填写原文标题）</span>
+              </label>
+              <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
+                {{ blockNote.length }} / 200
+              </span>
+            </div>
+            <textarea
+              id="event-detail-block-note"
+              v-model="blockNote"
+              rows="2"
+              maxlength="200"
+              :disabled="blockingEvent"
+              placeholder="例如：详情页巡检人工应急下架（最多 200 字）"
+              class="mt-1.5 w-full resize-none rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            />
+          </div>
+
+          <p
+            v-if="blockModalError"
+            role="alert"
+            class="rounded-xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] px-3 py-2 text-xs text-[var(--ph-danger)]"
+          >
+            {{ blockModalError }}
+          </p>
+
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              :disabled="blockingEvent"
+              class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)] disabled:opacity-50"
+              @click="closeAdminBlockModal"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              :disabled="blockingEvent"
+              class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55"
+            >
+              {{ blockingEvent ? '正在执行下架...' : '确认不可逆下架' }}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 </template>

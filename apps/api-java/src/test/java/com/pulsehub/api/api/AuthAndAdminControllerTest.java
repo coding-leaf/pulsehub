@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,15 +23,29 @@ import com.pulsehub.api.api.dto.AdminAiBudgetPayload;
 import com.pulsehub.api.api.dto.AdminAiDailyBillingItemDto;
 import com.pulsehub.api.api.dto.AdminAiEmergencyStopRequest;
 import com.pulsehub.api.api.dto.AdminAiOperationBreakdownDto;
+import com.pulsehub.api.api.dto.AdminAuditLogItem;
+import com.pulsehub.api.api.dto.AdminAuditLogPageResponse;
+import com.pulsehub.api.api.dto.AdminChannelItem;
+import com.pulsehub.api.api.dto.AdminDlqBatchDeletePayload;
+import com.pulsehub.api.api.dto.AdminDlqBatchReplayPayload;
+import com.pulsehub.api.api.dto.AdminDlqDeletePayload;
 import com.pulsehub.api.api.dto.AdminDlqItem;
 import com.pulsehub.api.api.dto.AdminDlqListPayload;
 import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
+import com.pulsehub.api.api.dto.AdminEventBlockPayload;
+import com.pulsehub.api.api.dto.AdminOpsAlertTestPayload;
 import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminOverviewResponse;
 import com.pulsehub.api.api.dto.AdminPipelineRunItem;
 import com.pulsehub.api.api.dto.AdminSafetyStatsPayload;
+import com.pulsehub.api.api.dto.AdminSourceDeletePayload;
 import com.pulsehub.api.api.dto.AdminSourceItem;
 import com.pulsehub.api.api.dto.AdminSourceRunStat;
+import com.pulsehub.api.api.dto.AdminSourceTestPayload;
+import com.pulsehub.api.api.dto.AdminSystemHealthPayload;
+import com.pulsehub.api.api.dto.AdminUserItem;
+import com.pulsehub.api.api.dto.AdminUserPageResponse;
+import com.pulsehub.api.api.dto.AdminUserRevokeSessionsPayload;
 import com.pulsehub.api.api.dto.AuthConfigResponse;
 import com.pulsehub.api.api.dto.AuthMeResponse;
 import com.pulsehub.api.api.dto.AuthTokenResponse;
@@ -58,8 +73,15 @@ import com.pulsehub.api.security.AuthSessionService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
 import com.pulsehub.api.service.AdminAiBillingService;
+import com.pulsehub.api.service.AdminAuditLogService;
+import com.pulsehub.api.service.AdminGovernanceService;
+import com.pulsehub.api.service.AdminOpsAlertService;
 import com.pulsehub.api.service.AdminOpsService;
 import com.pulsehub.api.service.AdminOverviewService;
+import com.pulsehub.api.service.AdminSourceChannelService;
+import com.pulsehub.api.service.AdminSystemHealthService;
+import java.util.Map;
+import org.mockito.ArgumentCaptor;
 import com.pulsehub.api.service.AuthService;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
@@ -105,6 +127,21 @@ class AuthAndAdminControllerTest {
 
     @MockitoBean
     private AdminAiBillingService adminAiBillingService;
+
+    @MockitoBean
+    private AdminGovernanceService adminGovernanceService;
+
+    @MockitoBean
+    private AdminAuditLogService adminAuditLogService;
+
+    @MockitoBean
+    private AdminSystemHealthService adminSystemHealthService;
+
+    @MockitoBean
+    private AdminOpsAlertService adminOpsAlertService;
+
+    @MockitoBean
+    private AdminSourceChannelService adminSourceChannelService;
 
     @MockitoBean
     private EventQueryService eventQueryService;
@@ -219,7 +256,43 @@ class AuthAndAdminControllerTest {
                         .content("{\"daily_budget_usd\":10.0,\"daily_token_limit\":3000000,\"prompt_usd_per_1m\":0.27,\"completion_usd_per_1m\":1.10,\"usd_to_cny_rate\":7.2}"),
                 post("/api/v1/admin/ai-budget/emergency-stop")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}")
+                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}"),
+                post("/api/v1/admin/events/evt_1/block")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"manual_block\"}"),
+                get("/api/v1/admin/users"),
+                patch("/api/v1/admin/users/usr_2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"disabled\"}"),
+                post("/api/v1/admin/users/usr_2/revoke-sessions"),
+                get("/api/v1/admin/audit-logs"),
+                get("/api/v1/admin/system-health"),
+                post("/api/v1/admin/ops/alerts/test"),
+                post("/api/v1/admin/ops/refresh-trends")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":7}"),
+                post("/api/v1/admin/ops/hydrate-short-articles")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"limit\":50}"),
+                delete("/api/v1/admin/dlq/1732548000-0"),
+                post("/api/v1/admin/dlq/batch-replay")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"),
+                post("/api/v1/admin/dlq/batch-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"),
+                post("/api/v1/admin/sources")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"source_id\":\"s1\",\"name\":\"S1\",\"region\":\"domestic\",\"connector_type\":\"rss\",\"base_url\":\"https://example.org/rss\",\"use_proxy\":false,\"default_channel_key\":\"ai_tech\",\"max_items_per_run\":10,\"enabled\":true}"),
+                delete("/api/v1/admin/sources/s1"),
+                post("/api/v1/admin/sources/s1/test"),
+                get("/api/v1/admin/channels"),
+                post("/api/v1/admin/channels")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"channel_key\":\"c1\",\"display_name\":\"C1\",\"sort_order\":1,\"enabled\":true}"),
+                patch("/api/v1/admin/channels/c1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}")
         );
 
         for (var builder : requests) {
@@ -253,7 +326,52 @@ class AuthAndAdminControllerTest {
                 post("/api/v1/admin/ai-budget/emergency-stop")
                         .header("Authorization", "Bearer " + userToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}")
+                        .content("{\"enabled\":true,\"reason\":\"maintenance\"}"),
+                post("/api/v1/admin/events/evt_1/block")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"manual_block\"}"),
+                get("/api/v1/admin/users").header("Authorization", "Bearer " + userToken),
+                patch("/api/v1/admin/users/usr_2")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"disabled\"}"),
+                post("/api/v1/admin/users/usr_2/revoke-sessions").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/audit-logs").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/system-health").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/ops/alerts/test").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/ops/refresh-trends")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":7}"),
+                post("/api/v1/admin/ops/hydrate-short-articles")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"limit\":50}"),
+                delete("/api/v1/admin/dlq/1732548000-0").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/dlq/batch-replay")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"),
+                post("/api/v1/admin/dlq/batch-delete")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"),
+                post("/api/v1/admin/sources")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"source_id\":\"s1\",\"name\":\"S1\",\"region\":\"domestic\",\"connector_type\":\"rss\",\"base_url\":\"https://example.org/rss\",\"use_proxy\":false,\"default_channel_key\":\"ai_tech\",\"max_items_per_run\":10,\"enabled\":true}"),
+                delete("/api/v1/admin/sources/s1").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/sources/s1/test").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/channels").header("Authorization", "Bearer " + userToken),
+                post("/api/v1/admin/channels")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"channel_key\":\"c1\",\"display_name\":\"C1\",\"sort_order\":1,\"enabled\":true}"),
+                patch("/api/v1/admin/channels/c1")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}")
         );
 
         for (var builder : userRequests) {
@@ -413,6 +531,280 @@ class AuthAndAdminControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.emergency_stop").value(true))
                 .andExpect(jsonPath("$.data.emergency_stop_reason").value("cost audit"));
+
+        ArgumentCaptor<AdminAuditLogService.AuditEntryInput> auditCaptor =
+                ArgumentCaptor.forClass(AdminAuditLogService.AuditEntryInput.class);
+        verify(adminAuditLogService, org.mockito.Mockito.atLeast(7)).record(auditCaptor.capture());
+        List<String> recordedActions = auditCaptor.getAllValues().stream()
+                .map(AdminAuditLogService.AuditEntryInput::action)
+                .toList();
+        org.assertj.core.api.Assertions.assertThat(recordedActions).contains(
+                "source.toggle",
+                "source.reset_circuit",
+                "ops.crawl",
+                "dlq.replay",
+                "ai_budget.reset_circuit",
+                "ai_budget.config",
+                "ai_budget.emergency_stop"
+        );
+    }
+
+    @Test
+    void slice13GovernanceAndAuditEndpointsReturnSnakeCaseAndNeverExposeUserSecrets() throws Exception {
+        String adminToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
+        );
+
+        when(adminGovernanceService.blockEvent(eq("evt_99"), any(), any())).thenReturn(
+                new AdminEventBlockPayload("evt_99", "evt_99", "blocked", "sensitive_topic", 3L, true, "cmd_blk_9", false)
+        );
+        mockMvc.perform(post("/api/v1/admin/events/evt_99/block")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"sensitive_topic\",\"note\":\"manual review\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.event_id").value("evt_99"))
+                .andExpect(jsonPath("$.data.safety_status").value("blocked"))
+                .andExpect(jsonPath("$.data.articles_blocked").value(3))
+                .andExpect(jsonPath("$.data.qdrant_sync_queued").value(true))
+                .andExpect(jsonPath("$.data.command_id").value("cmd_blk_9"))
+                .andExpect(jsonPath("$.data.already_blocked").value(false));
+
+        AdminUserItem userItem = new AdminUserItem(
+                "usr_2", "bob@example.com", "Bob", "user", "pro", "active", true, 2L, 4L,
+                Instant.parse("2026-12-20T08:00:00Z"), Instant.parse("2026-12-22T08:00:00Z")
+        );
+        when(adminGovernanceService.listUsers(any())).thenReturn(
+                new AdminUserPageResponse(1, 20, 1L, List.of(userItem))
+        );
+        mockMvc.perform(get("/api/v1/admin/users?q=bob&status=active")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].user_id").value("usr_2"))
+                .andExpect(jsonPath("$.data.items[0].plan_tier").value("pro"))
+                .andExpect(jsonPath("$.data.items[0].radar_count").value(4))
+                .andExpect(content().string(not(containsString("password_hash"))))
+                .andExpect(content().string(not(containsString("rss_token"))));
+
+        when(adminGovernanceService.updateUser(eq("usr_2"), any(), any())).thenReturn(
+                new AdminUserItem(
+                        "usr_2", "bob@example.com", "Bob", "user", "pro", "disabled", true, 3L, 4L,
+                        Instant.parse("2026-12-20T08:00:00Z"), Instant.parse("2026-12-22T09:00:00Z")
+                )
+        );
+        mockMvc.perform(patch("/api/v1/admin/users/usr_2")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"disabled\",\"reason\":\"policy\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("disabled"))
+                .andExpect(jsonPath("$.data.token_version").value(3));
+
+        when(adminGovernanceService.revokeUserSessions(eq("usr_2"), any(), any())).thenReturn(
+                new AdminUserRevokeSessionsPayload("usr_2", 4L, true)
+        );
+        mockMvc.perform(post("/api/v1/admin/users/usr_2/revoke-sessions")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"force logout\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.user_id").value("usr_2"))
+                .andExpect(jsonPath("$.data.token_version").value(4))
+                .andExpect(jsonPath("$.data.revoked").value(true));
+
+        when(adminAuditLogService.listAuditLogs(any())).thenReturn(
+                new AdminAuditLogPageResponse(
+                        1, 20, 1L,
+                        List.of(new AdminAuditLogItem(
+                                "aud_1", "usr_admin", "admin@pulsehub.local", "127.0.0.1",
+                                "event.block", "event", "evt_99", "sensitive_topic",
+                                Map.of("safety_status", "passed"), Map.of("safety_status", "blocked"),
+                                Instant.parse("2026-12-22T09:10:00Z")
+                        ))
+                )
+        );
+        mockMvc.perform(get("/api/v1/admin/audit-logs?action=event.block&target_type=event")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items[0].audit_id").value("aud_1"))
+                .andExpect(jsonPath("$.data.items[0].action").value("event.block"))
+                .andExpect(jsonPath("$.data.items[0].target_type").value("event"))
+                .andExpect(jsonPath("$.data.items[0].after.safety_status").value("blocked"));
+    }
+
+    @Test
+    void slice14ObservabilityDlqAndOpsEndpointsWorkAndRecordAuditLogsForAdmin() throws Exception {
+        String adminToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
+        );
+
+        when(adminSystemHealthService.getSystemHealth()).thenReturn(new AdminSystemHealthPayload(
+                "UP",
+                Instant.parse("2026-12-22T14:00:00Z"),
+                Map.of(
+                        "mongo", new AdminSystemHealthPayload.DependencyStatus("UP", 2L, null),
+                        "redis", new AdminSystemHealthPayload.DependencyStatus("UP", 1L, null)
+                ),
+                List.of(new AdminSystemHealthPayload.WorkerHeartbeatStatus(
+                        "consumer", true, "worker-1", Instant.parse("2026-12-22T13:59:50Z"), 10L
+                )),
+                List.of(new AdminSystemHealthPayload.StreamBacklogStatus("pulse:dlq", 0L, 0L)),
+                new AdminSystemHealthPayload.AlertStatus(true, false, 1800, List.of())
+        ));
+        mockMvc.perform(get("/api/v1/admin/system-health")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.overall_status").value("UP"))
+                .andExpect(jsonPath("$.data.dependencies.mongo.latency_ms").value(2))
+                .andExpect(jsonPath("$.data.workers[0].role").value("consumer"))
+                .andExpect(jsonPath("$.data.alerts.webhook_configured").value(true));
+
+        when(adminOpsAlertService.sendTestAlert(any(), any()))
+                .thenReturn(new AdminOpsAlertTestPayload(true, 1, 1, "Webhook(feishu): 成功"));
+        mockMvc.perform(post("/api/v1/admin/ops/alerts/test")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sent").value(true))
+                .andExpect(jsonPath("$.data.channels_succeeded").value(1));
+
+        when(adminOpsService.triggerTrendsRefresh(7, "usr_admin"))
+                .thenReturn(new AdminOpsCommandPayload("cmd_tr_1", "trends.refresh", null, true));
+        mockMvc.perform(post("/api/v1/admin/ops/refresh-trends")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":7}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.event_type").value("trends.refresh"));
+
+        when(adminOpsService.triggerHydrateShortArticles(50, "ithome", "usr_admin"))
+                .thenReturn(new AdminOpsCommandPayload("cmd_hy_1", "content.hydrate_short_articles", "ithome", true));
+        mockMvc.perform(post("/api/v1/admin/ops/hydrate-short-articles")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"limit\":50,\"source_id\":\"ithome\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.event_type").value("content.hydrate_short_articles"));
+
+        when(adminOpsService.deleteDlqEntry("1732548000-0"))
+                .thenReturn(new AdminDlqDeletePayload("1732548000-0", true));
+        mockMvc.perform(delete("/api/v1/admin/dlq/1732548000-0")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted").value(true));
+
+        when(adminOpsService.batchReplayDlq(List.of("1732548000-0")))
+                .thenReturn(new AdminDlqBatchReplayPayload(1, 1, 0, List.of()));
+        mockMvc.perform(post("/api/v1/admin/dlq/batch-replay")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.succeeded").value(1));
+
+        when(adminOpsService.batchDeleteDlq(List.of("1732548000-0")))
+                .thenReturn(new AdminDlqBatchDeletePayload(1, 1L));
+        mockMvc.perform(post("/api/v1/admin/dlq/batch-delete")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"entry_ids\":[\"1732548000-0\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted").value(1));
+
+        ArgumentCaptor<AdminAuditLogService.AuditEntryInput> auditCaptor =
+                ArgumentCaptor.forClass(AdminAuditLogService.AuditEntryInput.class);
+        verify(adminAuditLogService, org.mockito.Mockito.atLeast(5)).record(auditCaptor.capture());
+        List<String> actions = auditCaptor.getAllValues().stream()
+                .map(AdminAuditLogService.AuditEntryInput::action)
+                .toList();
+        org.assertj.core.api.Assertions.assertThat(actions).contains(
+                "ops.trends_refresh",
+                "ops.hydrate_short_articles",
+                "dlq.delete",
+                "dlq.batch_replay",
+                "dlq.batch_delete"
+        );
+    }
+
+    @Test
+    void slice15SourceAndChannelCrudEndpointsReturnSnakeCaseForAdmin() throws Exception {
+        String adminToken = jwtTokenProvider.issueToken(
+                new AuthenticatedUser("usr_admin", "admin@pulsehub.local", "admin", "pro")
+        );
+
+        AdminSourceItem sourceItem = new AdminSourceItem(
+                "custom_rss", "自定义源", "domestic", "rss", "ai_tech",
+                false, 20, true, "closed", 0, null, null, null, "https://example.org/rss.xml"
+        );
+        when(adminSourceChannelService.createSource(any(), any(), any())).thenReturn(sourceItem);
+        when(adminSourceChannelService.updateSource(eq("custom_rss"), any(), any(), any())).thenReturn(sourceItem);
+        when(adminSourceChannelService.deleteSource(eq("custom_rss"), any(), any()))
+                .thenReturn(new AdminSourceDeletePayload("custom_rss", true));
+        when(adminSourceChannelService.testSource(eq("custom_rss"), any(), any()))
+                .thenReturn(new AdminSourceTestPayload(
+                        "custom_rss", true, 200, 120L, "application/rss+xml", 5, false, "ok"
+                ));
+
+        mockMvc.perform(post("/api/v1/admin/sources")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"source_id":"custom_rss","name":"自定义源","region":"domestic","connector_type":"rss","base_url":"https://example.org/rss.xml","use_proxy":false,"default_channel_key":"ai_tech","max_items_per_run":20,"enabled":true}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.source_id").value("custom_rss"))
+                .andExpect(jsonPath("$.data.base_url").value("https://example.org/rss.xml"));
+
+        mockMvc.perform(patch("/api/v1/admin/sources/custom_rss")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"自定义源\",\"max_items_per_run\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source_id").value("custom_rss"));
+
+        mockMvc.perform(post("/api/v1/admin/sources/custom_rss/test")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ok").value(true))
+                .andExpect(jsonPath("$.data.preview_count").value(5))
+                .andExpect(jsonPath("$.data.proxy_skipped").value(false));
+
+        mockMvc.perform(delete("/api/v1/admin/sources/custom_rss")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deleted").value(true));
+
+        AdminChannelItem ch = new AdminChannelItem(
+                "ai_tech", "AI 与科技", "科技资讯", 1, true,
+                new AdminChannelItem.CompliancePolicyDto(true, true),
+                Instant.parse("2026-12-22T14:00:00Z")
+        );
+        when(adminSourceChannelService.listChannels()).thenReturn(List.of(ch));
+        when(adminSourceChannelService.createChannel(any(), any(), any())).thenReturn(ch);
+        when(adminSourceChannelService.updateChannel(eq("ai_tech"), any(), any(), any())).thenReturn(ch);
+
+        mockMvc.perform(get("/api/v1/admin/channels")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].channel_key").value("ai_tech"))
+                .andExpect(jsonPath("$.data[0].compliance_policy.forbid_investment_advice").value(true));
+
+        mockMvc.perform(post("/api/v1/admin/channels")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"channel_key":"science_lab","display_name":"前沿科学","description":"desc","sort_order":6,"enabled":true,"compliance_policy":{"forbid_investment_advice":true,"forbid_stock_recommendation":true}}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.channel_key").value("ai_tech"));
+
+        mockMvc.perform(patch("/api/v1/admin/channels/ai_tech")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"display_name\":\"AI 与科技前沿\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.channel_key").value("ai_tech"));
     }
 
     @Test
@@ -514,6 +906,23 @@ class AuthAndAdminControllerTest {
                         .content("{\"email\":\"alice@example.com\",\"password\":\"Password123!\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(40001));
+
+        // Weak letter-only or digit-only password fails bean validation -> 400 / 40001
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"password\":\"onlyletters\",\"email_code\":\"123456\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message", containsString("letter")))
+                .andExpect(jsonPath("$.message", containsString("digit")));
+
+        mockMvc.perform(post("/api/v1/auth/password/reset")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"alice@example.com\",\"email_code\":\"654321\",\"new_password\":\"12345678\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(40001))
+                .andExpect(jsonPath("$.message", containsString("letter")))
+                .andExpect(jsonPath("$.message", containsString("digit")));
 
         when(authService.resetPassword(any(), any())).thenReturn(new ResetPasswordResponse(true));
         mockMvc.perform(post("/api/v1/auth/password/reset")

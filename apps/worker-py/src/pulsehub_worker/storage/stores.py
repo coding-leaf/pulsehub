@@ -18,6 +18,9 @@ PIPELINE_RUNS_TTL_SECONDS = 90 * 86400  # 90 days
 HEAT_TIMESERIES_TTL_SECONDS = 30 * 86400  # 30 days
 RADAR_DIGESTS_TTL_SECONDS = 90 * 86400  # 90 days
 QA_LOGS_TTL_SECONDS = 30 * 86400  # 30 days
+ADMIN_AUDIT_LOGS_TTL_SECONDS = 180 * 86400  # 180 days
+DELIVERY_LOGS_TTL_SECONDS = 90 * 86400  # 90 days
+QUOTA_USAGE_TTL_SECONDS = 180 * 86400  # 180 days
 
 STARTER_CHANNELS: tuple[dict[str, Any], ...] = (
     {
@@ -455,6 +458,28 @@ class QdrantStore:
             selector = [point_id]
         self.client.delete(collection_name=self.radars_collection, points_selector=selector)
 
+    def delete_article_vectors(self, point_ids: list[int]) -> int:
+        """Delete article embedding points from articles_vec in safe batches."""
+        if self.client is None or not point_ids:
+            return 0
+        unique_ids = sorted({int(pid) for pid in point_ids})
+        deleted = 0
+        chunk_size = 500
+        for idx in range(0, len(unique_ids), chunk_size):
+            batch = unique_ids[idx : idx + chunk_size]
+            try:
+                from qdrant_client.models import PointIdsList
+
+                selector: Any = PointIdsList(points=batch)
+            except Exception:
+                selector = batch
+            self.client.delete(
+                collection_name=self.articles_collection,
+                points_selector=selector,
+            )
+            deleted += len(batch)
+        return deleted
+
     def search_matching_radars(
         self,
         vector: list[float],
@@ -794,6 +819,46 @@ class MongoStore:
             expireAfterSeconds=QA_LOGS_TTL_SECONDS,
         )
 
+    def ensure_slice13_indexes(self) -> None:
+        """Idempotently create Slice 13 admin_audit_logs indexes aligned with contracts/mongodb-schema.md."""
+        admin_audit_logs = self.db["admin_audit_logs"]
+        _safe_create_index(admin_audit_logs, [("audit_id", 1)], name="uk_audit_id", unique=True)
+        _safe_create_index(admin_audit_logs, [("created_at", -1)], name="idx_created_at")
+        _safe_create_index(
+            admin_audit_logs,
+            [("action", 1), ("created_at", -1)],
+            name="idx_action_created",
+        )
+        _safe_create_index(
+            admin_audit_logs,
+            [("actor_user_id", 1), ("created_at", -1)],
+            name="idx_actor_created",
+        )
+        _safe_create_index(
+            admin_audit_logs,
+            [("created_at", 1)],
+            name="ttl_created_at",
+            expireAfterSeconds=ADMIN_AUDIT_LOGS_TTL_SECONDS,
+        )
+
+    def ensure_slice14_indexes(self) -> None:
+        """Idempotently create Slice 14 TTL indexes aligned with contracts/mongodb-schema.md."""
+        delivery_logs = self.db["delivery_logs"]
+        _safe_create_index(
+            delivery_logs,
+            [("created_at", 1)],
+            name="ttl_created_at",
+            expireAfterSeconds=DELIVERY_LOGS_TTL_SECONDS,
+        )
+
+        quota_usage = self.db["quota_usage"]
+        _safe_create_index(
+            quota_usage,
+            [("updated_at", 1)],
+            name="ttl_updated_at",
+            expireAfterSeconds=QUOTA_USAGE_TTL_SECONDS,
+        )
+
     def insert_radar_digest(self, doc: dict[str, Any]) -> None:
         """Persist a Radar AI stage digest audit record."""
         self.db["radar_digests"].insert_one(dict(doc))
@@ -989,6 +1054,10 @@ class StorageContext:
         return self.mongo_db["qa_logs"]
 
     @property
+    def admin_audit_logs(self) -> Any:
+        return self.mongo_db["admin_audit_logs"]
+
+    @property
     def mongo_store(self) -> MongoStore:
         return MongoStore(self.mongo_db)
 
@@ -1005,6 +1074,8 @@ class StorageContext:
         self._ensure_mongo_indexes()
         self.mongo_store.ensure_slice2_indexes()
         self.mongo_store.ensure_slice5_indexes()
+        self.mongo_store.ensure_slice13_indexes()
+        self.mongo_store.ensure_slice14_indexes()
         self._ensure_qdrant_collection()
         self.qdrant_store.ensure_radars_collection()
         now = datetime.now(timezone.utc)
@@ -1113,7 +1184,7 @@ class StorageContext:
             doc = {**channel, "updated_at": now}
             self.channels.update_one(
                 {"channel_key": channel["channel_key"]},
-                {"$set": doc},
+                {"$setOnInsert": doc},
                 upsert=True,
             )
             count += 1

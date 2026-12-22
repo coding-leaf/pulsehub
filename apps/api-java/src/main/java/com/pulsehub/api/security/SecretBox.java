@@ -32,9 +32,16 @@ public class SecretBox {
 
     public SecretBox(PulseHubProperties properties) {
         PulseHubProperties.SecurityProperties sec = properties.security();
-        String rawSecret = (sec.encryptionSecret() != null && !sec.encryptionSecret().isBlank())
-                ? sec.encryptionSecret()
-                : sec.jwtSecret();
+        boolean isProd = properties.env() != null && "prod".equalsIgnoreCase(properties.env().trim());
+        String encryptionSecret = sec.encryptionSecret();
+        String rawSecret;
+        if (encryptionSecret != null && !encryptionSecret.isBlank()) {
+            rawSecret = encryptionSecret;
+        } else if (isProd) {
+            throw new IllegalStateException("PULSEHUB_ENCRYPTION_SECRET must be explicitly configured in prod");
+        } else {
+            rawSecret = sec.jwtSecret();
+        }
         this.secretKey = deriveAes256Key(rawSecret);
     }
 

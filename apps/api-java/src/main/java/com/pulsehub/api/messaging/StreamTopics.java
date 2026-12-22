@@ -15,10 +15,15 @@ public final class StreamTopics {
 
     public static final String CG_API_EVENTS = "cg-api-events";
     public static final String CG_API_NOTIFICATIONS = "cg-api-notifications";
+    public static final String CG_WORKER_SYNTHESIS = "cg-worker-synthesis";
     public static final String CG_WORKER_RADARS = "cg-worker-radars";
+    public static final String CG_WORKER_OPS = "cg-worker-ops";
     public static final String CG_WORKER_AI = "cg-worker-ai";
+    public static final String CG_ADMIN_OPS = "cg-admin-ops";
     public static final String CACHE_EVENTS_VER_PREFIX = "pulse:cache:events:ver:";
     public static final String RPC_REPLY_PREFIX = "pulse:rpc:reply:";
+    public static final String WORKER_HEARTBEAT_PREFIX = "pulse:heartbeat:worker:";
+    public static final String OPS_ALERT_COOLDOWN_PREFIX = "pulse:ops:alert_cd:";
     public static final long MAX_STREAM_LEN = 10_000L;
 
     private StreamTopics() {

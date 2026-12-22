@@ -37,6 +37,7 @@ import com.pulsehub.api.security.AuthOtpService;
 import com.pulsehub.api.security.AuthSessionService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.JwtTokenProvider;
+import com.pulsehub.api.security.LoginLockoutService;
 import com.pulsehub.api.security.PasswordHasher;
 import com.pulsehub.api.security.TurnstileVerifier;
 import java.net.URI;
@@ -135,6 +136,7 @@ class AuthServiceTest {
         JwtTokenProvider jwtProvider = new JwtTokenProvider(props, objectMapper);
         AuthOtpService otpService = new AuthOtpService(redisTemplate, objectMapper, props);
         AuthSessionService sessionService = new AuthSessionService(userRepository, redisTemplate);
+        LoginLockoutService loginLockoutService = new LoginLockoutService(redisTemplate);
         AuthService authService = new AuthService(
                 userRepository,
                 channelRepository,
@@ -147,10 +149,11 @@ class AuthServiceTest {
                 props,
                 otpService,
                 sessionService,
+                loginLockoutService,
                 turnstile,
                 mailSender
         );
-        return new AuthHarness(authService, jwtProvider, otpService, sessionService);
+        return new AuthHarness(authService, jwtProvider, otpService, sessionService, loginLockoutService);
     }
 
     @Test
@@ -482,6 +485,108 @@ class AuthServiceTest {
         verify(mockHttp, org.mockito.Mockito.times(2)).send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
     }
 
+    @Test
+    void loginLocksAccountAfterFiveFailuresAndClearsOnSuccessOrReset() {
+        PulseHubProperties props = buildProperties("dev", "", true, "", "");
+        AuthHarness harness = createHarness(props, new DevLogMailSender(), new TurnstileVerifier(props, objectMapper));
+
+        seedUser("usr_lock", "lock@example.com", "ValidPass2026", 1L);
+
+        // 4 failed logins followed by a successful login resets the failure streak
+        for (int i = 0; i < 4; i++) {
+            assertThatThrownBy(() -> harness.authService().login(
+                    new LoginRequest("lock@example.com", "WrongPass2026", null), "127.0.0.1"
+            ))
+                    .isInstanceOf(PulseHubException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.UNAUTHORIZED);
+        }
+        AuthTokenResponse okBeforeLock = harness.authService().login(
+                new LoginRequest("LOCK@example.com", "ValidPass2026", null), "127.0.0.1"
+        );
+        assertThat(okBeforeLock.accessToken()).isNotBlank();
+        assertThat(harness.loginLockoutService().isLocked("lock@example.com")).isFalse();
+
+        // 5 consecutive wrong passwords trigger 15-minute lockout
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> harness.authService().login(
+                    new LoginRequest("lock@example.com", "BadPass999", null), "127.0.0.1"
+            ))
+                    .isInstanceOf(PulseHubException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.UNAUTHORIZED);
+        }
+        assertThat(harness.loginLockoutService().isLocked("lock@example.com")).isTrue();
+
+        // Subsequent attempt even with the CORRECT password is rejected with 429 / 42901
+        assertThatThrownBy(() -> harness.authService().login(
+                new LoginRequest("lock@example.com", "ValidPass2026", null), "127.0.0.1"
+        ))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> {
+                    PulseHubException phe = (PulseHubException) ex;
+                    assertThat(phe.getErrorCode()).isEqualTo(ErrorCode.RATE_LIMITED);
+                    assertThat(phe.getMessage()).contains("temporarily locked");
+                });
+
+        // Password reset clears lockout so user can log in immediately with the new password
+        SendEmailCodeResponse resetOtp = harness.authService().sendEmailCode(
+                new SendEmailCodeRequest("lock@example.com", "reset_password", null), "127.0.0.1"
+        );
+        harness.authService().resetPassword(
+                new ResetPasswordRequest("lock@example.com", resetOtp.devPreviewCode(), "RecoveredPass99", null),
+                "127.0.0.1"
+        );
+        assertThat(harness.loginLockoutService().isLocked("lock@example.com")).isFalse();
+
+        AuthTokenResponse loginAfterReset = harness.authService().login(
+                new LoginRequest("lock@example.com", "RecoveredPass99", null), "127.0.0.1"
+        );
+        assertThat(loginAfterReset.accessToken()).isNotBlank();
+    }
+
+    @Test
+    void passwordComplexityRejectsLetterOnlyAndDigitOnlyPasswords() {
+        PulseHubProperties props = buildProperties("dev", "", true, "", "");
+        AuthHarness harness = createHarness(props, new DevLogMailSender(), new TurnstileVerifier(props, objectMapper));
+
+        for (String weakPassword : List.of("onlyletters", "12345678", "short1", "!!!!!!!!")) {
+            assertThatThrownBy(() -> harness.authService().register(
+                    new RegisterRequest("weak@example.com", weakPassword, "Weak", "123456", null),
+                    "127.0.0.1"
+            ))
+                    .isInstanceOf(PulseHubException.class)
+                    .satisfies(ex -> {
+                        PulseHubException phe = (PulseHubException) ex;
+                        assertThat(phe.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                        assertThat(phe.getMessage()).contains("letter").contains("digit");
+                    });
+
+            assertThatThrownBy(() -> harness.authService().resetPassword(
+                    new ResetPasswordRequest("weak@example.com", "123456", weakPassword, null),
+                    "127.0.0.1"
+            ))
+                    .isInstanceOf(PulseHubException.class)
+                    .satisfies(ex -> {
+                        PulseHubException phe = (PulseHubException) ex;
+                        assertThat(phe.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                        assertThat(phe.getMessage()).contains("letter").contains("digit");
+                    });
+
+            AuthenticatedUser principal = new AuthenticatedUser("usr_w", "weak@example.com", "user", "beta_free", 1L);
+            assertThatThrownBy(() -> harness.authService().changePassword(
+                    principal,
+                    new ChangePasswordRequest("CurrentPass1!", weakPassword)
+            ))
+                    .isInstanceOf(PulseHubException.class)
+                    .satisfies(ex -> {
+                        PulseHubException phe = (PulseHubException) ex;
+                        assertThat(phe.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                        assertThat(phe.getMessage()).contains("letter").contains("digit");
+                    });
+        }
+    }
+
     private UserDocument seedUser(String userId, String email, String rawPassword, long tokenVersion) {
         Instant now = Instant.now();
         UserDocument doc = new UserDocument(
@@ -512,7 +617,8 @@ class AuthServiceTest {
             AuthService authService,
             JwtTokenProvider jwtProvider,
             AuthOtpService otpService,
-            AuthSessionService sessionService
+            AuthSessionService sessionService,
+            LoginLockoutService loginLockoutService
     ) {
     }
 }

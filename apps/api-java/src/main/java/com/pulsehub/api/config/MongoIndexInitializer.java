@@ -41,6 +41,8 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureSlice2Indexes();
         ensureSlice3Indexes();
         ensureSlice5Indexes();
+        ensureSlice13Indexes();
+        ensureSlice14Indexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -163,5 +165,37 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("created_at", Sort.Direction.ASC)
                 .named("ttl_created_at")
                 .expire(Duration.ofDays(30)));
+    }
+
+    private void ensureSlice13Indexes() {
+        IndexOperations auditLogs = mongoTemplate.indexOps("admin_audit_logs");
+        auditLogs.ensureIndex(new Index().on("audit_id", Sort.Direction.ASC).named("uk_audit_id").unique());
+        auditLogs.ensureIndex(new Index().on("created_at", Sort.Direction.DESC).named("idx_created_at"));
+        auditLogs.ensureIndex(new Index()
+                .on("action", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_action_created"));
+        auditLogs.ensureIndex(new Index()
+                .on("actor_user_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_actor_created"));
+        auditLogs.ensureIndex(new Index()
+                .on("created_at", Sort.Direction.ASC)
+                .named("ttl_created_at")
+                .expire(Duration.ofDays(180)));
+    }
+
+    private void ensureSlice14Indexes() {
+        IndexOperations deliveries = mongoTemplate.indexOps("delivery_logs");
+        deliveries.ensureIndex(new Index()
+                .on("created_at", Sort.Direction.ASC)
+                .named("ttl_created_at")
+                .expire(Duration.ofDays(90)));
+
+        IndexOperations quotaUsage = mongoTemplate.indexOps("quota_usage");
+        quotaUsage.ensureIndex(new Index()
+                .on("updated_at", Sort.Direction.ASC)
+                .named("ttl_updated_at")
+                .expire(Duration.ofDays(180)));
     }
 }

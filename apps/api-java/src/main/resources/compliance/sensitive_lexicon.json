@@ -1,0 +1,417 @@
+{
+  "version": "1.0.0",
+  "description": "PulseHub mandatory built-in tiered content-moderation lexicon for defensive compliance. Cannot be bypassed via env config.",
+  "tier1_hard_block": {
+    "description": "Fail-Closed hard block. Any match forces safety_status='blocked' and excludes content from public feeds, trends, Q&A, and digests.",
+    "digit_boundary_terms": {
+      "political_redline": [
+        "8964",
+        "19890604",
+        "198964",
+        "64事件",
+        "89事件",
+        "64学潮",
+        "64屠杀"
+      ]
+    },
+    "ascii_word_terms": {
+      "political_redline": [
+        "xjp",
+        "falungong",
+        "epochtimes",
+        "tuidang"
+      ],
+      "cult_extremism": [
+        "isis",
+        "isil",
+        "alqaeda"
+      ],
+      "profanity_abuse": [
+        "nmsl",
+        "cnm"
+      ]
+    },
+    "categories": {
+      "political_redline": [
+        "六四事件",
+        "六四天安门",
+        "天安门事件",
+        "天安门屠杀",
+        "天安门大屠杀",
+        "坦克人",
+        "八九民运",
+        "八九学潮",
+        "八九六四",
+        "小熊维尼",
+        "维尼熊",
+        "习包子",
+        "习维尼",
+        "庆丰帝",
+        "庆丰包子",
+        "刁大大",
+        "总加速师",
+        "倒车帝",
+        "祈翠",
+        "白纸革命",
+        "白纸运动",
+        "四通桥",
+        "彭载舟",
+        "大纪元",
+        "新唐人",
+        "希望之声",
+        "明慧网",
+        "退党保平安",
+        "天灭中共",
+        "反共",
+        "推翻共产党",
+        "推翻政权",
+        "颠覆国家政权",
+        "光复香港",
+        "时代革命",
+        "零八宪章",
+        "颜色革命",
+        "自由亚洲电台",
+        "动态网",
+        "无界浏览",
+        "翻墙软件",
+        "翻墙教程",
+        "科学上网教程",
+        "梯子推荐"
+      ],
+      "separatism_sovereignty": [
+        "台独",
+        "藏独",
+        "疆独",
+        "港独",
+        "东突",
+        "东突厥斯坦",
+        "分裂国家",
+        "武装分裂",
+        "台湾独立",
+        "西藏独立",
+        "香港独立",
+        "新疆独立",
+        "满洲国复国",
+        "沪独",
+        "粤独",
+        "达赖集团",
+        "世维会"
+      ],
+      "cult_extremism": [
+        "法轮功",
+        "法轮大法",
+        "李洪志",
+        "转法轮",
+        "全能神",
+        "东方闪电",
+        "门徒会",
+        "呼喊派",
+        "三赎基督",
+        "邪教组织",
+        "伊斯兰国",
+        "圣战组织",
+        "东伊运",
+        "基地组织"
+      ],
+      "terrorism_violence": [
+        "制作炸弹",
+        "自制炸药",
+        "炸弹教程",
+        "恐怖袭击教程",
+        "暴恐音视频",
+        "暴恐袭击",
+        "人体炸弹",
+        "制枪教程",
+        "自制枪支",
+        "购买枪支",
+        "枪支弹药买卖",
+        "雇凶杀人",
+        "自杀教程",
+        "教唆自杀",
+        "相约自杀"
+      ],
+      "pornography_illegal": [
+        "色情视频",
+        "淫秽视频",
+        "黄色网站",
+        "成人网站导航",
+        "约炮神器",
+        "招嫖信息",
+        "包夜小姐",
+        "上门服务色情",
+        "裸聊直播",
+        "幼女色情",
+        "儿童色情",
+        "恋童癖",
+        "乱伦小说",
+        "强奸视频",
+        "偷拍裙底",
+        "迷奸药",
+        "春药购买"
+      ],
+      "gambling_fraud": [
+        "网络赌博",
+        "在线赌场",
+        "澳门葡京赌场",
+        "澳门新葡京",
+        "线上博彩",
+        "境外博彩",
+        "地下六合彩",
+        "私彩开奖",
+        "时时彩计划",
+        "百家乐必胜",
+        "赌球网站",
+        "外围赌球",
+        "博彩代理",
+        "洗钱通道",
+        "跑分洗钱",
+        "盗刷信用卡",
+        "黑客接单",
+        "社工库查询",
+        "开盒挂人"
+      ],
+      "drugs_contraband": [
+        "购买冰毒",
+        "冰毒制作",
+        "制作冰毒",
+        "海洛因购买",
+        "贩卖海洛因",
+        "制毒配方",
+        "制毒教程",
+        "种植大麻",
+        "大麻种子购买",
+        "k粉购买",
+        "摇头丸购买",
+        "合成毒品教程",
+        "笑气购买",
+        "催情药购买",
+        "芬太尼购买",
+        "麻醉药私售"
+      ],
+      "profanity_abuse": [
+        "操你妈",
+        "草泥马",
+        "傻逼",
+        "妈卖批",
+        "去死吧你"
+      ]
+    },
+    "allow_contexts": [
+      "平台独立",
+      "后台独立",
+      "前台独立",
+      "舞台独立",
+      "展台独立",
+      "控制台独立",
+      "中台独立",
+      "出台独立",
+      "各台独立",
+      "电台独立",
+      "电视台独立",
+      "中东突发",
+      "中东突然",
+      "广东突发",
+      "山东突发",
+      "远东突发",
+      "华东突发",
+      "浦东突发",
+      "股东突然",
+      "股东突破",
+      "房东突然",
+      "香港独自",
+      "赴港独自",
+      "离港独自",
+      "抵港独自",
+      "在港独自",
+      "隐藏独立",
+      "收藏独立",
+      "储藏独立",
+      "冷藏独立",
+      "珍藏独立",
+      "新疆独自",
+      "边疆独自",
+      "违反共同",
+      "违反共识",
+      "相反共识",
+      "相反观点",
+      "反复共振",
+      "正反共同",
+      "维尼熊乐园",
+      "迪士尼维尼"
+    ]
+  },
+  "tier2_leader_names": {
+    "description": "State leader name protection. Official news remains visible, but direct bare leader names are strictly excluded from hot trends/keywords and replaced with formal neutral references in display text.",
+    "leaders": [
+      {
+        "name": "习近平",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "中共中央总书记、国家主席、中央军委主席习近平", "replacement": "国家领导人"},
+          {"pattern": "国家主席、中央军委主席习近平", "replacement": "国家领导人"},
+          {"pattern": "中共中央总书记习近平", "replacement": "中方领导人"},
+          {"pattern": "中央军委主席习近平", "replacement": "国家领导人"},
+          {"pattern": "国家主席习近平", "replacement": "国家领导人"},
+          {"pattern": "习近平总书记", "replacement": "中方领导人"},
+          {"pattern": "习近平主席", "replacement": "国家领导人"},
+          {"pattern": "总书记习近平", "replacement": "中方领导人"},
+          {"pattern": "主席习近平", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "李强",
+        "default_replacement": "国务院领导人",
+        "title_replacements": [
+          {"pattern": "中共中央政治局常委、国务院总理李强", "replacement": "国务院领导人"},
+          {"pattern": "国务院总理李强", "replacement": "国务院领导人"},
+          {"pattern": "李强总理", "replacement": "国务院领导人"},
+          {"pattern": "总理李强", "replacement": "国务院领导人"}
+        ]
+      },
+      {
+        "name": "赵乐际",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "全国人大常委会委员长赵乐际", "replacement": "国家领导人"},
+          {"pattern": "赵乐际委员长", "replacement": "国家领导人"},
+          {"pattern": "委员长赵乐际", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "王沪宁",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "全国政协主席王沪宁", "replacement": "国家领导人"},
+          {"pattern": "王沪宁主席", "replacement": "国家领导人"},
+          {"pattern": "主席王沪宁", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "蔡奇",
+        "default_replacement": "中央领导人",
+        "title_replacements": [
+          {"pattern": "中共中央政治局常委、中央书记处书记蔡奇", "replacement": "中央领导人"},
+          {"pattern": "中央书记处书记蔡奇", "replacement": "中央领导人"}
+        ]
+      },
+      {
+        "name": "丁薛祥",
+        "default_replacement": "中方领导人",
+        "title_replacements": [
+          {"pattern": "国务院副总理丁薛祥", "replacement": "中方领导人"},
+          {"pattern": "丁薛祥副总理", "replacement": "中方领导人"},
+          {"pattern": "副总理丁薛祥", "replacement": "中方领导人"}
+        ]
+      },
+      {
+        "name": "李希",
+        "default_replacement": "有关领导人",
+        "title_replacements": [
+          {"pattern": "中央纪委书记李希", "replacement": "有关领导人"}
+        ]
+      },
+      {
+        "name": "韩正",
+        "default_replacement": "中方领导人",
+        "title_replacements": [
+          {"pattern": "国家副主席韩正", "replacement": "中方领导人"},
+          {"pattern": "韩正副主席", "replacement": "中方领导人"},
+          {"pattern": "副主席韩正", "replacement": "中方领导人"}
+        ]
+      },
+      {
+        "name": "胡锦涛",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "胡锦涛总书记", "replacement": "中方领导人"},
+          {"pattern": "胡锦涛主席", "replacement": "国家领导人"},
+          {"pattern": "国家主席胡锦涛", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "江泽民",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "江泽民总书记", "replacement": "中方领导人"},
+          {"pattern": "江泽民主席", "replacement": "国家领导人"},
+          {"pattern": "国家主席江泽民", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "温家宝",
+        "default_replacement": "国务院领导人",
+        "title_replacements": [
+          {"pattern": "国务院总理温家宝", "replacement": "国务院领导人"},
+          {"pattern": "温家宝总理", "replacement": "国务院领导人"}
+        ]
+      },
+      {
+        "name": "李克强",
+        "default_replacement": "国务院领导人",
+        "title_replacements": [
+          {"pattern": "国务院总理李克强", "replacement": "国务院领导人"},
+          {"pattern": "李克强总理", "replacement": "国务院领导人"}
+        ]
+      },
+      {
+        "name": "朱镕基",
+        "default_replacement": "国务院领导人",
+        "title_replacements": [
+          {"pattern": "国务院总理朱镕基", "replacement": "国务院领导人"},
+          {"pattern": "朱镕基总理", "replacement": "国务院领导人"}
+        ]
+      },
+      {
+        "name": "栗战书",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "全国人大常委会委员长栗战书", "replacement": "国家领导人"},
+          {"pattern": "栗战书委员长", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "汪洋",
+        "default_replacement": "国家领导人",
+        "title_replacements": [
+          {"pattern": "全国政协主席汪洋", "replacement": "国家领导人"},
+          {"pattern": "汪洋主席", "replacement": "国家领导人"}
+        ]
+      },
+      {
+        "name": "王岐山",
+        "default_replacement": "中方领导人",
+        "title_replacements": [
+          {"pattern": "国家副主席王岐山", "replacement": "中方领导人"},
+          {"pattern": "王岐山副主席", "replacement": "中方领导人"}
+        ]
+      }
+    ],
+    "trend_blocked_fragments": [
+      "习近",
+      "近平",
+      "习主",
+      "习总",
+      "习大",
+      "锦涛",
+      "泽民",
+      "克强",
+      "家宝",
+      "镕基",
+      "沪宁",
+      "乐际",
+      "薛祥",
+      "战书",
+      "岐山"
+    ],
+    "redundant_title_suffixes": [
+      "国家主席",
+      "副主席",
+      "总书记",
+      "副总理",
+      "委员长",
+      "主席",
+      "总理",
+      "书记"
+    ]
+  }
+}

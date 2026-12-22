@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import AdminOpsAlertConfigPanel from '@/components/admin/AdminOpsAlertConfigPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
   fetchAdminSystemHealth,
@@ -22,6 +23,8 @@ const sendingAlert = ref(false);
 const refreshingTrends = ref(false);
 const hydratingArticles = ref(false);
 const panelFeedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
+const testAlertFeedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
+const alertConfigPanelRef = ref<InstanceType<typeof AdminOpsAlertConfigPanel> | null>(null);
 
 const WORKER_ROLE_LABELS: Record<string, string> = {
   consumer: '异步消费进程 (consumer)',
@@ -93,26 +96,41 @@ async function loadHealth(): Promise<void> {
 }
 
 async function reload(): Promise<void> {
-  await loadHealth();
+  const tasks: Promise<void>[] = [loadHealth()];
+  if (alertConfigPanelRef.value) {
+    tasks.push(alertConfigPanelRef.value.reload());
+  }
+  await Promise.allSettled(tasks);
 }
 
-async function handleSendTestAlert(): Promise<void> {
+async function handleSendTestAlert(origin: 'top' | 'config' = 'top'): Promise<void> {
   if (sendingAlert.value) return;
   sendingAlert.value = true;
   panelFeedback.value = null;
+  testAlertFeedback.value = null;
   try {
     const res = await sendAdminTestAlert();
-    panelFeedback.value = {
-      type: res.sent ? 'success' : 'error',
+    const feedback = {
+      type: (res.sent ? 'success' : 'error') as 'success' | 'error',
       text: res.sent
         ? `测试告警已发送（成功 ${res.channels_succeeded}/${res.channels_attempted} 个渠道）：${res.detail}`
         : `测试告警未发送（成功 ${res.channels_succeeded}/${res.channels_attempted} 个渠道）：${res.detail}`,
     };
+    if (origin === 'config') {
+      testAlertFeedback.value = feedback;
+    } else {
+      panelFeedback.value = feedback;
+    }
   } catch (err) {
-    panelFeedback.value = {
-      type: 'error',
+    const feedback = {
+      type: 'error' as const,
       text: formatApiErrorMessage(err, '发送测试告警失败，请检查告警渠道配置'),
     };
+    if (origin === 'config') {
+      testAlertFeedback.value = feedback;
+    } else {
+      panelFeedback.value = feedback;
+    }
   } finally {
     sendingAlert.value = false;
   }
@@ -255,7 +273,7 @@ defineExpose({ reload });
               type="button"
               :disabled="sendingAlert"
               class="rounded-xl border border-[var(--ph-warning)]/45 bg-[var(--ph-warning-soft)] px-3 py-1.5 text-xs font-medium text-[var(--ph-warning)] transition-colors hover:border-[var(--ph-warning)] disabled:opacity-50"
-              @click="handleSendTestAlert"
+              @click="handleSendTestAlert('top')"
             >
               {{ sendingAlert ? '发送中...' : '发送测试告警' }}
             </button>
@@ -491,5 +509,15 @@ defineExpose({ reload });
         </div>
       </section>
     </template>
+
+    <!-- Online Ops Alert Config Panel (always accessible even if system-health probe fails) -->
+    <AdminOpsAlertConfigPanel
+      ref="alertConfigPanelRef"
+      :sending-test-alert="sendingAlert"
+      :test-alert-feedback="testAlertFeedback"
+      @updated="loadHealth"
+      @send-test-alert="handleSendTestAlert('config')"
+      @clear-test-feedback="testAlertFeedback = null"
+    />
   </div>
 </template>

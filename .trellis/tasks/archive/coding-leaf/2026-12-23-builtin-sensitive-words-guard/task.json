@@ -1,0 +1,10 @@
+{
+  "slug": "builtin-sensitive-words-guard",
+  "dirName": "2026-12-23-builtin-sensitive-words-guard",
+  "title": "builtin-sensitive-words-guard",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-22T16:07:38.158Z",
+  "baseCommit": "77686adf2920566bf85204f7f035f16ad3a4f0fe",
+  "archivedAt": "2026-12-22T17:04:58.624Z"
+}

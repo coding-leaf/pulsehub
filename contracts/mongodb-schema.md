@@ -38,7 +38,7 @@
 
 ---
 
-### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（9 个集合，Slice 6 新增 `ai_budget_config` 与 `ai_budget_daily.breakdown`）
+### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（10 个集合，含 `ai_budget_config` 与运维告警单例 `ops_alert_config`）
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
@@ -49,6 +49,7 @@
 | **`quota_usage`** | 用户级按日配额使用统计（支持免费公测期原子防超发限流与后续套餐切换） | `user_id`, `day` (`YYYY-MM-DD`), `metric` (`radar_matches`\|`webhook_pushes`\|`exports`\|`api_requests`\|`ai_qa`\|`radar_digests`), `used`, `limit`, `updated_at`, `schema_version` | `uk_user_day_metric`: `{ user_id: 1, day: 1, metric: 1 }` (unique)<br>`ttl_updated_at`: `{ updated_at: 1 }` (`expireAfterSeconds: 15552000`, 180 天) |
 | **`ai_budget_daily`** | 全局每日 AI Token 计费账本、分业务拆解与熔断状态（Stage-1/Stage-2/AI 追问/阶段综述共享上限与 Fail-Closed 保护） | `day` (`YYYY-MM-DD`), `prompt_tokens`, `completion_tokens`, `total_tokens`, `total_cost_usd`, `budget_limit_usd`, `token_limit`, `circuit_open`, `blocked_count`, `call_count`, `breakdown` (`{ stage1_screen\|stage2_summary\|ai_qa\|radar_digest\|other: { calls, prompt_tokens, completion_tokens, total_tokens, cost_usd } }`), `updated_at`, `schema_version` | `uk_day`: `{ day: 1 }` (unique) |
 | **`ai_budget_config`** | 全局运行时 AI 预算上限、模型输入/输出单价与手动一键急停配置（Slice 6，固定单例 `_id: "global"`，免重启实时生效） | `_id` (`"global"`), `daily_budget_usd`, `daily_token_limit`, `prompt_usd_per_1m`, `completion_usd_per_1m`, `usd_to_cny_rate`, `emergency_stop`, `emergency_stop_reason`, `updated_by`, `updated_at`, `schema_version` | 主键 `_id: "global"`（单例） |
+| **`ops_alert_config`** | 运维故障主动告警运行时配置（固定单例 `_id: "default"`，免重启实时生效；缺省字段回退环境变量 `PULSEHUB_OPS_ALERT_*`） | `_id` (`"default"`), `webhook_url_encrypted` (AES-256-GCM 密文，可空), `webhook_url_masked` (脱敏展示，可空), `alert_email` (可空), `cooldown_seconds` (`60..86400`), `dlq_alert_threshold` (`1..10000`), `updated_at`, `updated_by`, `schema_version` | 主键 `_id: "default"`（单例） |
 | **`radar_digests`** | 雷达 AI 阶段脉络综述历史（Slice 5，90 天自动 TTL 清理，最新一条镜像至 `radar_rules.latest_digest`） | `digest_id`, `radar_id`, `user_id`, `summary`, `key_changes` (`[{ fact, event_id, cite_id }]`), `citations` (`[{ cite_id, article_id, url, source_name, title, verbatim_quote }]`), `covered_event_count`, `source_event_ids`, `model`, `created_at`, `schema_version` | `uk_digest_id`: `{ digest_id: 1 }` (unique)<br>`idx_radar_created`: `{ radar_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 7776000`, 90 天) |
 | **`qa_logs`** | 库内有据 AI 追问审计日志（Slice 5，严格只基于 `safety_status=passed` 语料，30 天 TTL 清理） | `qa_id`, `user_id`, `scope_type` (`global`\|`channel`\|`event`\|`radar`), `scope_id`, `question`, `answer`, `key_points` (`[{ text, cite_id }]`), `citations`, `insufficient_evidence`, `safety_status` (`passed`\|`refused`), `model`, `latency_ms`, `created_at`, `schema_version` | `uk_qa_id`: `{ qa_id: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 2592000`, 30 天) |
 

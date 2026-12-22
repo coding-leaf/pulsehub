@@ -1609,6 +1609,50 @@ paths:
         "403":
           description: 非管理员禁止访问（code=40301）
 
+  /api/v1/admin/ops/alerts/config:
+    get:
+      tags: [Admin]
+      summary: 获取运维故障告警生效配置（Webhook 脱敏展示，数据库未配置时回退环境变量）
+      operationId: getAdminOpsAlertConfig
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 运维告警运行时配置（含 source/webhook_source/email_source 及 env fallback 状态）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsAlertConfigApiResponse"
+        "401":
+          description: 未登录或凭证无效（code=40101）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+    put:
+      tags: [Admin]
+      summary: 更新运维故障告警运行时配置（SSRF 与官方域名校验、AES-256-GCM 加密存储、免重启生效并记审计日志）
+      operationId: updateAdminOpsAlertConfig
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminOpsAlertConfigUpdateRequest"
+      responses:
+        "200":
+          description: 更新后的脱敏运维告警配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOpsAlertConfigApiResponse"
+        "400":
+          description: 参数越界、邮箱格式非法、Webhook SSRF/非官方域名拒绝或清空参数冲突（code=40001）
+        "401":
+          description: 未登录或凭证无效（code=40101）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
   /api/v1/admin/ops/alerts/test:
     post:
       tags: [Admin]
@@ -3324,6 +3368,68 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/AdminSystemHealthPayload" }
+
+    AdminOpsAlertConfigPayload:
+      type: object
+      required:
+        [
+          source,
+          webhook_configured,
+          webhook_source,
+          email_configured,
+          email_source,
+          cooldown_seconds,
+          dlq_alert_threshold,
+          env_webhook_fallback_available,
+          env_email_fallback_available,
+        ]
+      properties:
+        source: { type: string, enum: [database, env, unconfigured] }
+        webhook_configured: { type: boolean }
+        webhook_source: { type: string, enum: [database, env, unconfigured] }
+        webhook_channel_type: { type: string, enum: [feishu, dingtalk, wecom], nullable: true }
+        webhook_url_masked: { type: string, nullable: true }
+        email_configured: { type: boolean }
+        email_source: { type: string, enum: [database, env, unconfigured] }
+        alert_email: { type: string, nullable: true }
+        cooldown_seconds: { type: integer, minimum: 60, maximum: 86400 }
+        dlq_alert_threshold: { type: integer, minimum: 1, maximum: 10000 }
+        env_webhook_fallback_available: { type: boolean }
+        env_email_fallback_available: { type: boolean }
+        updated_at: { type: string, format: date-time, nullable: true }
+        updated_by: { type: string, nullable: true }
+
+    AdminOpsAlertConfigApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/AdminOpsAlertConfigPayload" }
+
+    AdminOpsAlertConfigUpdateRequest:
+      type: object
+      required: [cooldown_seconds, dlq_alert_threshold]
+      properties:
+        webhook_url:
+          type: string
+          nullable: true
+          description: 留空或省略表示保留当前数据库已保存的 Webhook；传入非空 URL 时校验 HTTPS/SSRF 及官方飞书/钉钉/企微域名并加密保存
+        clear_webhook_url:
+          type: boolean
+          nullable: true
+          default: false
+          description: 为 true 时清除数据库 Webhook 覆盖（若环境变量存在则回退至环境变量）；不可与非空 webhook_url 同时传入
+        alert_email:
+          type: string
+          nullable: true
+          description: 省略（null）保留现有数据库邮箱；传空字符串 "" 清除数据库邮箱覆盖；非空字符串校验格式后小写保存
+        clear_alert_email:
+          type: boolean
+          nullable: true
+          default: false
+          description: 为 true 时清除数据库邮箱覆盖（若环境变量存在则回退至环境变量）；不可与非空 alert_email 同时传入
+        cooldown_seconds: { type: integer, minimum: 60, maximum: 86400 }
+        dlq_alert_threshold: { type: integer, minimum: 1, maximum: 10000 }
 
     AdminOpsAlertTestPayload:
       type: object

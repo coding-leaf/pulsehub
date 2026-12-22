@@ -43,6 +43,8 @@ public class AdminAuditLogService {
             "current_password",
             "rss_token",
             "target_encrypted",
+            "webhook_url",
+            "webhook_url_encrypted",
             "secret",
             "jwt_secret",
             "encryption_secret",

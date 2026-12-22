@@ -10,6 +10,12 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from pulsehub_worker.ai.sensitive_guard import (
+    get_compiled_lexicon,
+    has_hard_block_signal,
+    is_sensitive_trend_keyword,
+)
+
 logger = logging.getLogger(__name__)
 
 TREND_CACHE_KEY_PREFIX = "pulse:cache:hot:"
@@ -79,13 +85,27 @@ def _ensure_utc(dt: Any, fallback: datetime | None = None) -> datetime | None:
     return fallback
 
 
+def _strip_leader_spans_for_keywords(text: str) -> str:
+    """Replace protected leader name spans with spaces so neither full names nor n-grams leak."""
+    if not text:
+        return ""
+    result = text
+    for _name, pat in get_compiled_lexicon().leader_detect_patterns:
+        if pat.search(result):
+            result = pat.sub(" ", result)
+    return result
+
+
 def extract_keywords(text: str, *, max_keywords: int = 12) -> list[str]:
     """Extract clean Chinese/English entity phrases and high-frequency terms without LLMs."""
     if not text or not isinstance(text, str):
         return []
+    if has_hard_block_signal(text):
+        return []
 
     cleaned = _URL_RE.sub(" ", text)
     cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+    cleaned = _strip_leader_spans_for_keywords(cleaned)
 
     scores: Counter[str] = Counter()
     display_form: dict[str, str] = {}
@@ -121,7 +141,15 @@ def extract_keywords(text: str, *, max_keywords: int = 12) -> list[str]:
                             display_form.setdefault(sub, sub)
 
     ordered = sorted(scores.items(), key=lambda kv: (-kv[1], -len(display_form[kv[0]]), kv[0]))
-    return [display_form[key] for key, _ in ordered[:max_keywords]]
+    safe_keywords: list[str] = []
+    for key, _ in ordered:
+        candidate = display_form[key]
+        if is_sensitive_trend_keyword(candidate):
+            continue
+        safe_keywords.append(candidate)
+        if len(safe_keywords) >= max_keywords:
+            break
+    return safe_keywords
 
 
 def record_heat_snapshots(
@@ -160,6 +188,8 @@ def record_heat_snapshots(
 
         channel_key = str(cluster.get("channel_key") or "general_hot")
         kw_source = f"{cluster.get('representative_title') or ''} {cluster.get('summary_lead') or ''}"
+        if has_hard_block_signal(kw_source):
+            continue
         keywords = extract_keywords(kw_source, max_keywords=10)
 
         snapshot = {
@@ -270,7 +300,11 @@ def _build_channel_trend_payload(
         pt_dt = _ensure_utc(pt.get("ts"))
         if pt_dt is None:
             continue
-        kws = [str(k) for k in (pt.get("keywords_snapshot") or []) if str(k).strip()]
+        kws = [
+            str(k).strip()
+            for k in (pt.get("keywords_snapshot") or [])
+            if str(k).strip() and not is_sensitive_trend_keyword(str(k).strip())
+        ]
         if not kws:
             continue
         if pt_dt >= t_24h:
@@ -357,12 +391,20 @@ def compute_and_cache_trends(
     passed_by_id: dict[str, dict[str, Any]] = {}
     for cluster in passed_clusters_list:
         cid = str(cluster.get("cluster_id") or "").strip()
-        if cid:
-            passed_by_id[cid] = dict(cluster)
+        if not cid:
+            continue
+        c_text = f"{cluster.get('representative_title') or ''} {cluster.get('summary_lead') or ''}"
+        if has_hard_block_signal(c_text):
+            continue
+        passed_by_id[cid] = dict(cluster)
 
     for ev in stores.events.find({"safety_status": "passed"}):
         cid = str(ev.get("cluster_id") or ev.get("event_id") or "").strip()
         if not cid:
+            continue
+        ev_text = f"{ev.get('title') or ''} {ev.get('summary_lead') or ''}"
+        if has_hard_block_signal(ev_text):
+            passed_by_id.pop(cid, None)
             continue
         if cid in passed_by_id:
             merged = dict(passed_by_id[cid])

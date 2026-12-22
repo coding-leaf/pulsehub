@@ -83,6 +83,8 @@ public class AdminSystemHealthService {
     public AdminSystemHealthPayload getSystemHealth() {
         Instant now = Instant.now();
         PulseHubProperties.OpsAlertProperties alertProps = properties.opsAlert();
+        AdminOpsAlertService.EffectiveHealthAlertSettings effectiveAlerts =
+                AdminOpsAlertService.resolveHealthAlertSettings(mongoTemplate, alertProps);
 
         DependencyStatus mongoStatus = probeMongo();
         DependencyStatus redisStatus = probeRedis();
@@ -111,13 +113,13 @@ public class AdminSystemHealthService {
                 redisStatus,
                 workers,
                 dlqLength,
-                alertProps.dlqThreshold()
+                effectiveAlerts.dlqThreshold()
         );
 
         AlertStatus alertStatus = new AlertStatus(
-                !alertProps.webhookUrl().isBlank(),
-                !alertProps.email().isBlank(),
-                alertProps.cooldownSeconds(),
+                effectiveAlerts.webhookConfigured(),
+                effectiveAlerts.emailConfigured(),
+                effectiveAlerts.cooldownSeconds(),
                 activeWarnings
         );
 

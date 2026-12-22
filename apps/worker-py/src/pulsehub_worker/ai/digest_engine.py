@@ -22,6 +22,10 @@ from pulsehub_worker.ai.safety import (
     has_investment_advice_signal,
     parse_json_object,
 )
+from pulsehub_worker.ai.sensitive_guard import (
+    has_hard_block_signal,
+    sanitize_leader_names,
+)
 from pulsehub_worker.config import WorkerSettings
 
 logger = logging.getLogger(__name__)
@@ -37,7 +41,8 @@ SAFETY_REFUSED_MESSAGE = "本次主题简报涉及投顾或敏感内容限制，
 _DIGEST_SYSTEM_PROMPT = """你是 PulseHub 的专题主编，负责基于追踪事件的参考素材撰写简明、清晰的阶段主题简报。
 你必须严格遵守以下规则：
 1. 仅基于提供的【追踪事件参考素材】客观梳理最新变化与演进脉络，严禁主观推测或编造数据。
-2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测或真伪裁定；若触发合规风险，将 contains_investment_advice 设为 true。
+2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测或真伪裁定；若触发投顾或政治红线、分裂、邪教、暴恐、黄赌毒等合规风险，将 contains_investment_advice 设为 true。
+   - 涉及党和国家领导人正式政务、外事活动时，严禁在简报和要点中直呼领导人姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
 3. 写作风格要求像资深新闻主编的简报：
    - 直接交代最新核心变化，再串联关键前因与背景；严禁以“根据已审核语料”“从已审核语料看”“该追踪主题近期围绕……持续演进”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
    - 严禁出现“语料”“系统编号”“首篇报道”或裸露编号（如“（A1、A2）”）。
@@ -120,11 +125,15 @@ def _select_passed_events_and_articles(
     if not selected_event_ids:
         return [], []
 
-    raw_articles = list(
-        stores.raw_articles.find(
+    raw_articles = [
+        art
+        for art in stores.raw_articles.find(
             {"cluster_id": {"$in": selected_event_ids}, "safety_status": "passed"}
         )
-    )
+        if not has_hard_block_signal(
+            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}"
+        )
+    ]
     if not raw_articles:
         return [], []
 
@@ -269,12 +278,24 @@ def generate_radar_digest(
     citations = sync_used_citations(audited_summary, audited_changes, citations)
 
     combined_text = f"{audited_summary}\n" + "\n".join(kc["fact"] for kc in audited_changes)
-    if has_investment_advice_signal(combined_text) or not audited_summary:
+    if (
+        has_hard_block_signal(combined_text)
+        or has_investment_advice_signal(combined_text)
+        or not audited_summary
+    ):
         return {
             "ok": False,
             "error_code": "SAFETY_REFUSED",
             "message": SAFETY_REFUSED_MESSAGE,
         }
+
+    # Tier-2 deterministic post-processing: sanitize direct state leader names.
+    audited_summary = sanitize_leader_names(audited_summary)
+    for kc in audited_changes:
+        kc["fact"] = sanitize_leader_names(str(kc.get("fact") or ""))
+    for cite in citations:
+        cite["title"] = sanitize_leader_names(str(cite.get("title") or ""))
+        cite["verbatim_quote"] = sanitize_leader_names(str(cite.get("verbatim_quote") or ""))
 
     digest_id = f"dg_{uuid.uuid4().hex[:12]}"
     covered_event_count = len(selected_event_ids)

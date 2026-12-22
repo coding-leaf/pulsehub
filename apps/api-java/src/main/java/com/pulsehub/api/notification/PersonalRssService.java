@@ -1,5 +1,6 @@
 package com.pulsehub.api.notification;
 
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -101,7 +102,7 @@ public class PersonalRssService {
 
         for (Map.Entry<String, DeliveryLogDocument> entry : uniqueByEvent.entrySet()) {
             EventDocument event = passedMap.get(entry.getKey());
-            if (event == null) {
+            if (event == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(event.title(), event.summaryLead())) {
                 continue;
             }
             DeliveryLogDocument delivery = entry.getValue();
@@ -110,14 +111,17 @@ public class PersonalRssService {
                     ? event.publishedAt()
                     : (delivery.createdAt() != null ? delivery.createdAt() : Instant.now());
 
-            String cleanedSummary = EditorialTextUtils.stripInlineCitations(event.summaryLead());
+            String cleanedSummary = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                    EditorialTextUtils.stripInlineCitations(event.summaryLead())
+            );
             String summary = !cleanedSummary.isBlank()
                     ? cleanedSummary
                     : "点击查看该事件的多源报道与时间线进展。";
+            String safeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title());
             String description = "[" + (delivery.radarName() != null ? delivery.radarName() : "主题雷达") + "] " + summary;
 
             xml.append("    <item>\n");
-            xml.append("      <title>").append(escapeXml(event.title())).append("</title>\n");
+            xml.append("      <title>").append(escapeXml(safeTitle)).append("</title>\n");
             xml.append("      <link>").append(escapeXml(eventLink)).append("</link>\n");
             xml.append("      <guid isPermaLink=\"false\">").append(escapeXml(event.eventId())).append("</guid>\n");
             xml.append("      <category>").append(escapeXml(EditorialTextUtils.channelDisplayName(event.channelKey()))).append("</category>\n");

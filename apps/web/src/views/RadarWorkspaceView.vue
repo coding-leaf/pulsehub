@@ -7,8 +7,10 @@ import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
+import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { fetchChannels } from '@/services/events';
+import { fetchNotificationChannels } from '@/services/notifications';
 import {
   deleteRadar,
   deliverRadarDigest,
@@ -19,6 +21,7 @@ import {
 } from '@/services/radars';
 import { useAuthStore } from '@/stores/auth';
 import type { ChannelItem } from '@/types/events';
+import type { NotificationChannelItem } from '@/types/notifications';
 import type { RadarWorkspacePayload } from '@/types/radars';
 import {
   buildCitationIndex,
@@ -36,6 +39,9 @@ const radarId = computed(() => String(route.params.id ?? '').trim());
 
 const workspace = ref<RadarWorkspacePayload | null>(null);
 const channels = ref<ChannelItem[]>([]);
+const deliveryChannels = ref<NotificationChannelItem[]>([]);
+const deliveryChannelsLoading = ref(true);
+const deliveryChannelsError = ref<string | null>(null);
 const loading = ref(true);
 const notFound = ref(false);
 const loadError = ref<string | null>(null);
@@ -450,7 +456,20 @@ watch(
   { immediate: true },
 );
 
+async function loadDeliveryChannels(): Promise<void> {
+  deliveryChannelsLoading.value = true;
+  deliveryChannelsError.value = null;
+  try {
+    deliveryChannels.value = await fetchNotificationChannels();
+  } catch (err) {
+    deliveryChannelsError.value = formatApiErrorMessage(err, '推送渠道状态加载失败');
+  } finally {
+    deliveryChannelsLoading.value = false;
+  }
+}
+
 onMounted(() => {
+  void loadDeliveryChannels();
   window.addEventListener('keydown', handleEscapeKey);
 });
 
@@ -710,6 +729,16 @@ onUnmounted(() => {
             最近定时推送：{{ workspace.radar.last_scheduled_digest_day }}
           </span>
         </div>
+
+        <!-- Bound External Push Channels & Trigger Info -->
+        <PushChannelsSummaryBanner
+          class="mt-3"
+          variant="inline"
+          show-trigger-hint
+          :channels="deliveryChannels"
+          :loading="deliveryChannelsLoading"
+          :error="deliveryChannelsError"
+        />
 
         <div
           v-if="digestError"

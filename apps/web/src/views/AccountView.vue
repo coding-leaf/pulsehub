@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
+import { fetchNotificationChannels } from '@/services/notifications';
 import { useAuthStore } from '@/stores/auth';
 import type { QuotaItem, QuotaMetric } from '@/types/auth';
+import type { NotificationChannelItem } from '@/types/notifications';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -25,6 +28,9 @@ const QUOTA_ORDER: QuotaMeta[] = [
 
 const refreshing = ref(false);
 const refreshError = ref<string | null>(null);
+const deliveryChannels = ref<NotificationChannelItem[]>([]);
+const deliveryChannelsLoading = ref(true);
+const deliveryChannelsError = ref<string | null>(null);
 
 // Profile editing state
 const displayNameInput = ref(authStore.user?.display_name ?? '');
@@ -137,11 +143,13 @@ async function handleRefreshAccount(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   refreshError.value = null;
+  const channelsPromise = loadDeliveryChannels();
   try {
     await authStore.refreshMe();
   } catch (err) {
     refreshError.value = formatApiErrorMessage(err, '刷新账户与配额信息失败，请稍后重试');
   } finally {
+    await channelsPromise;
     refreshing.value = false;
   }
 }
@@ -349,6 +357,18 @@ watch(
     }
   },
 );
+
+async function loadDeliveryChannels(): Promise<void> {
+  deliveryChannelsLoading.value = true;
+  deliveryChannelsError.value = null;
+  try {
+    deliveryChannels.value = await fetchNotificationChannels();
+  } catch (err) {
+    deliveryChannelsError.value = formatApiErrorMessage(err, '推送渠道状态加载失败');
+  } finally {
+    deliveryChannelsLoading.value = false;
+  }
+}
 
 onMounted(() => {
   void handleRefreshAccount();
@@ -592,6 +612,14 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+          <!-- Bound Push Channels Summary -->
+          <PushChannelsSummaryBanner
+            class="mt-4"
+            variant="inline"
+            :channels="deliveryChannels"
+            :loading="deliveryChannelsLoading"
+            :error="deliveryChannelsError"
+          />
         </section>
       </div>
 

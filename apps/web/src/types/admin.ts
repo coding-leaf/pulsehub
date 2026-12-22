@@ -420,6 +420,36 @@ export interface AdminAlertTestPayload {
   detail: string;
 }
 
+export type OpsAlertConfigSource = 'database' | 'env' | 'unconfigured';
+
+export type OpsAlertWebhookChannelType = 'feishu' | 'dingtalk' | 'wecom';
+
+export interface AdminOpsAlertConfigPayload {
+  source: OpsAlertConfigSource;
+  webhook_configured: boolean;
+  webhook_source: OpsAlertConfigSource;
+  webhook_channel_type?: OpsAlertWebhookChannelType | null;
+  webhook_url_masked?: string | null;
+  email_configured: boolean;
+  email_source: OpsAlertConfigSource;
+  alert_email?: string | null;
+  cooldown_seconds: number;
+  dlq_alert_threshold: number;
+  env_webhook_fallback_available: boolean;
+  env_email_fallback_available: boolean;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface AdminOpsAlertConfigUpdateRequest {
+  webhook_url?: string | null;
+  clear_webhook_url?: boolean;
+  alert_email?: string | null;
+  clear_alert_email?: boolean;
+  cooldown_seconds: number;
+  dlq_alert_threshold: number;
+}
+
 export interface AdminRefreshTrendsRequest {
   days?: number;
 }

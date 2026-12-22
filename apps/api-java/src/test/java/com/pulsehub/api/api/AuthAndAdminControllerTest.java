@@ -33,6 +33,7 @@ import com.pulsehub.api.api.dto.AdminDlqItem;
 import com.pulsehub.api.api.dto.AdminDlqListPayload;
 import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
 import com.pulsehub.api.api.dto.AdminEventBlockPayload;
+import com.pulsehub.api.api.dto.AdminOpsAlertConfigPayload;
 import com.pulsehub.api.api.dto.AdminOpsAlertTestPayload;
 import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminOverviewResponse;
@@ -267,6 +268,10 @@ class AuthAndAdminControllerTest {
                 post("/api/v1/admin/users/usr_2/revoke-sessions"),
                 get("/api/v1/admin/audit-logs"),
                 get("/api/v1/admin/system-health"),
+                get("/api/v1/admin/ops/alerts/config"),
+                put("/api/v1/admin/ops/alerts/config")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cooldown_seconds\":600,\"dlq_alert_threshold\":10}"),
                 post("/api/v1/admin/ops/alerts/test"),
                 post("/api/v1/admin/ops/refresh-trends")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -339,6 +344,11 @@ class AuthAndAdminControllerTest {
                 post("/api/v1/admin/users/usr_2/revoke-sessions").header("Authorization", "Bearer " + userToken),
                 get("/api/v1/admin/audit-logs").header("Authorization", "Bearer " + userToken),
                 get("/api/v1/admin/system-health").header("Authorization", "Bearer " + userToken),
+                get("/api/v1/admin/ops/alerts/config").header("Authorization", "Bearer " + userToken),
+                put("/api/v1/admin/ops/alerts/config")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cooldown_seconds\":600,\"dlq_alert_threshold\":10}"),
                 post("/api/v1/admin/ops/alerts/test").header("Authorization", "Bearer " + userToken),
                 post("/api/v1/admin/ops/refresh-trends")
                         .header("Authorization", "Bearer " + userToken)
@@ -660,6 +670,44 @@ class AuthAndAdminControllerTest {
                 .andExpect(jsonPath("$.data.dependencies.mongo.latency_ms").value(2))
                 .andExpect(jsonPath("$.data.workers[0].role").value("consumer"))
                 .andExpect(jsonPath("$.data.alerts.webhook_configured").value(true));
+
+        AdminOpsAlertConfigPayload alertCfg = new AdminOpsAlertConfigPayload(
+                "database",
+                true,
+                "database",
+                "feishu",
+                "https://open.feishu.cn/.../****9988",
+                true,
+                "env",
+                "ops@example.com",
+                600,
+                5,
+                false,
+                true,
+                Instant.parse("2026-12-22T16:50:00Z"),
+                "admin@pulsehub.local"
+        );
+        when(adminOpsAlertService.getConfig()).thenReturn(alertCfg);
+        mockMvc.perform(get("/api/v1/admin/ops/alerts/config")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source").value("database"))
+                .andExpect(jsonPath("$.data.webhook_source").value("database"))
+                .andExpect(jsonPath("$.data.webhook_channel_type").value("feishu"))
+                .andExpect(jsonPath("$.data.webhook_url_masked").value("https://open.feishu.cn/.../****9988"))
+                .andExpect(jsonPath("$.data.email_source").value("env"))
+                .andExpect(jsonPath("$.data.cooldown_seconds").value(600))
+                .andExpect(jsonPath("$.data.dlq_alert_threshold").value(5))
+                .andExpect(jsonPath("$.data.env_email_fallback_available").value(true));
+
+        when(adminOpsAlertService.updateConfig(any(), any(), any())).thenReturn(alertCfg);
+        mockMvc.perform(put("/api/v1/admin/ops/alerts/config")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_url\":\"https://open.feishu.cn/open-apis/bot/v2/hook/secret9988\",\"cooldown_seconds\":600,\"dlq_alert_threshold\":5}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.webhook_url_masked").value("https://open.feishu.cn/.../****9988"))
+                .andExpect(jsonPath("$.data.dlq_alert_threshold").value(5));
 
         when(adminOpsAlertService.sendTestAlert(any(), any()))
                 .thenReturn(new AdminOpsAlertTestPayload(true, 1, 1, "Webhook(feishu): 成功"));

@@ -19,6 +19,8 @@ import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
 import com.pulsehub.api.api.dto.AdminEventBlockPayload;
 import com.pulsehub.api.api.dto.AdminEventBlockRequest;
 import com.pulsehub.api.api.dto.AdminHydrateShortArticlesRequest;
+import com.pulsehub.api.api.dto.AdminOpsAlertConfigPayload;
+import com.pulsehub.api.api.dto.AdminOpsAlertConfigUpdateRequest;
 import com.pulsehub.api.api.dto.AdminOpsAlertTestPayload;
 import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminOverviewResponse;
@@ -486,6 +488,20 @@ public class AdminController {
     @GetMapping("/system-health")
     public ApiResponse<AdminSystemHealthPayload> getSystemHealth() {
         return ApiResponse.ok(adminSystemHealthService.getSystemHealth());
+    }
+
+    @GetMapping("/ops/alerts/config")
+    public ApiResponse<AdminOpsAlertConfigPayload> getOpsAlertConfig() {
+        return ApiResponse.ok(adminOpsAlertService.getConfig());
+    }
+
+    @PutMapping("/ops/alerts/config")
+    public ApiResponse<AdminOpsAlertConfigPayload> updateOpsAlertConfig(
+            @Valid @RequestBody AdminOpsAlertConfigUpdateRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        AuthenticatedUser admin = AuthContext.requireUser(httpRequest);
+        return ApiResponse.ok(adminOpsAlertService.updateConfig(request, admin, AuthContext.clientIp(httpRequest)));
     }
 
     @PostMapping("/ops/alerts/test")

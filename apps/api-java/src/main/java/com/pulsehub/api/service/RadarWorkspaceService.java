@@ -12,6 +12,7 @@ import com.pulsehub.api.api.dto.RadarOriginEventDto;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarTrackFromEventResponse;
 import com.pulsehub.api.api.dto.RadarWorkspaceResponse;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -701,10 +702,14 @@ public class RadarWorkspaceService {
                     .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
                     .orElse(null);
         }
-        if (origin == null) {
+        if (origin == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(origin.title(), origin.summaryLead())) {
             return null;
         }
-        return new RadarOriginEventDto(origin.eventId(), origin.title(), origin.channelKey());
+        return new RadarOriginEventDto(
+                origin.eventId(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(origin.title()),
+                origin.channelKey()
+        );
     }
 
     private RadarStats computeSingleRadarStats(String userId, RadarRuleDocument radar) {
@@ -823,10 +828,27 @@ public class RadarWorkspaceService {
             RadarRuleDocument.RadarDigestSnapshot snapshot,
             boolean cached
     ) {
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(snapshot.summary())) {
+            return new RadarDigestResponse(
+                    snapshot.digestId(),
+                    "该简报涉及受限内容，暂不展示。",
+                    List.of(),
+                    List.of(),
+                    0,
+                    List.of(),
+                    cached,
+                    snapshot.generatedAt()
+            );
+        }
         List<RadarDigestKeyChangeDto> keyChanges = snapshot.keyChanges() == null
                 ? List.of()
                 : snapshot.keyChanges().stream()
-                        .map(kc -> new RadarDigestKeyChangeDto(kc.fact(), kc.eventId(), kc.citeId()))
+                        .filter(kc -> kc != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kc.fact()))
+                        .map(kc -> new RadarDigestKeyChangeDto(
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(kc.fact()),
+                                kc.eventId(),
+                                kc.citeId()
+                        ))
                         .toList();
         Map<String, String> keyChangeEventByCiteId = new LinkedHashMap<>();
         for (RadarDigestKeyChangeDto kc : keyChanges) {
@@ -838,6 +860,7 @@ public class RadarWorkspaceService {
         List<CitationDto> citations = snapshot.citations() == null
                 ? List.of()
                 : snapshot.citations().stream()
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(c.title(), c.verbatimQuote()))
                         .map(c -> {
                             String resolvedEventId = c.resolvedEventId();
                             if (resolvedEventId == null && c.citeId() != null) {
@@ -848,15 +871,15 @@ public class RadarWorkspaceService {
                                     c.articleId(),
                                     c.url(),
                                     c.sourceName(),
-                                    c.title(),
-                                    c.verbatimQuote(),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
                                     resolvedEventId
                             );
                         })
                         .toList();
         return new RadarDigestResponse(
                 snapshot.digestId(),
-                snapshot.summary(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(snapshot.summary()),
                 keyChanges,
                 citations,
                 snapshot.coveredEventCount(),

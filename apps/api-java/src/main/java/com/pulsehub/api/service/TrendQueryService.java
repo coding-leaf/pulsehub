@@ -6,6 +6,7 @@ import com.pulsehub.api.api.dto.EventTrendResponse;
 import com.pulsehub.api.api.dto.HotKeywordDto;
 import com.pulsehub.api.api.dto.TrendOverviewResponse;
 import com.pulsehub.api.api.dto.TrendSeriesPointDto;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventClusterDocument;
@@ -136,7 +137,18 @@ public class TrendQueryService {
             }
             TrendOverviewResponse parsed = objectMapper.readValue(raw, TrendOverviewResponse.class);
             if (parsed != null && parsed.series() != null && parsed.hotKeywords() != null) {
-                return parsed;
+                List<HotKeywordDto> safeKeywords = parsed.hotKeywords().stream()
+                        .filter(k -> k != null && !BuiltInSensitiveWordGuard.isSensitiveTrendKeyword(k.keyword()))
+                        .toList();
+                return new TrendOverviewResponse(
+                        parsed.channelKey(),
+                        parsed.days(),
+                        parsed.series(),
+                        safeKeywords,
+                        parsed.activeSourcesCount(),
+                        parsed.totalPassedEvents(),
+                        parsed.updatedAt()
+                );
             }
         } catch (Exception ex) {
             log.debug("Redis hot trend cache fallback for channel={}: {}", channelKey, ex.getMessage());
@@ -162,7 +174,9 @@ public class TrendQueryService {
         Query windowQuery = Query.query(new Criteria().andOperator(windowCriteriaList.toArray(Criteria[]::new)))
                 .with(Sort.by(Sort.Order.desc("heat_score")));
 
-        List<EventDocument> events = safeList(mongoTemplate.find(windowQuery, EventDocument.class));
+        List<EventDocument> events = safeList(mongoTemplate.find(windowQuery, EventDocument.class)).stream()
+                .filter(event -> !isHardBlockedEvent(event))
+                .toList();
         long activeSourcesCount = mongoTemplate.count(Query.query(Criteria.where("enabled").is(true)), "sources");
         long totalPassedEvents = mongoTemplate.count(Query.query(passedCriteria), EventDocument.class);
 
@@ -196,7 +210,7 @@ public class TrendQueryService {
         );
         if (eventOpt.isPresent()) {
             EventDocument event = eventOpt.get();
-            if (!SafetyStatus.isPassed(event.safetyStatus())) {
+            if (!SafetyStatus.isPassed(event.safetyStatus()) || isHardBlockedEvent(event)) {
                 throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
             }
             Instant ts = event.updatedAt() != null ? event.updatedAt() : event.publishedAt();
@@ -212,6 +226,9 @@ public class TrendQueryService {
 
         if (clusterOpt.isPresent()) {
             EventClusterDocument cluster = clusterOpt.get();
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle())) {
+                throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
+            }
             Instant ts = cluster.updatedAt() != null ? cluster.updatedAt() : cluster.lastActiveAt();
             return new PassedEventSnapshot(
                     cluster.clusterId(),
@@ -292,7 +309,10 @@ public class TrendQueryService {
         Map<String, KeywordStats> statsByKey = new HashMap<>();
 
         for (EventDocument event : events) {
-            if (!SafetyStatus.isPassed(event.safetyStatus()) || event.title() == null || event.title().isBlank()) {
+            if (!SafetyStatus.isPassed(event.safetyStatus())
+                    || event.title() == null
+                    || event.title().isBlank()
+                    || isHardBlockedEvent(event)) {
                 continue;
             }
             Instant ts = event.updatedAt() != null ? event.updatedAt() : event.publishedAt();
@@ -325,16 +345,21 @@ public class TrendQueryService {
     }
 
     static Set<String> extractTokens(String text) {
+        if (text == null || text.isBlank() || BuiltInSensitiveWordGuard.hasHardBlockSignal(text)) {
+            return Set.of();
+        }
+        String sanitized = BuiltInSensitiveWordGuard.stripLeaderNames(text);
         Set<String> tokens = new LinkedHashSet<>();
-        Matcher enMatcher = EN_TOKEN_PATTERN.matcher(text);
+        Matcher enMatcher = EN_TOKEN_PATTERN.matcher(sanitized);
         while (enMatcher.find()) {
             String candidate = enMatcher.group();
-            if (!EN_STOPWORDS.contains(candidate.toLowerCase(Locale.ROOT))) {
+            if (!EN_STOPWORDS.contains(candidate.toLowerCase(Locale.ROOT))
+                    && !BuiltInSensitiveWordGuard.isSensitiveTrendKeyword(candidate)) {
                 tokens.add(candidate);
             }
         }
 
-        Matcher cjkMatcher = CJK_SEQ_PATTERN.matcher(text);
+        Matcher cjkMatcher = CJK_SEQ_PATTERN.matcher(sanitized);
         while (cjkMatcher.find()) {
             String seq = cjkMatcher.group();
             for (String segment : CJK_SPLIT_PATTERN.split(seq)) {
@@ -342,20 +367,26 @@ public class TrendQueryService {
                     continue;
                 }
                 if (segment.length() <= 4) {
-                    if (!ZH_STOPWORDS.contains(segment)) {
+                    if (!ZH_STOPWORDS.contains(segment)
+                            && !BuiltInSensitiveWordGuard.isSensitiveTrendKeyword(segment)) {
                         tokens.add(segment);
                     }
                     continue;
                 }
                 for (int i = 0; i <= segment.length() - 2; i++) {
                     String bi = segment.substring(i, i + 2);
-                    if (!ZH_STOPWORDS.contains(bi)) {
+                    if (!ZH_STOPWORDS.contains(bi)
+                            && !BuiltInSensitiveWordGuard.isSensitiveTrendKeyword(bi)) {
                         tokens.add(bi);
                     }
                 }
             }
         }
         return tokens;
+    }
+
+    private static boolean isHardBlockedEvent(EventDocument event) {
+        return event != null && BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(event.title(), event.summaryLead());
     }
 
     private static void validateDays(int days) {

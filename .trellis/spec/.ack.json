@@ -4,7 +4,7 @@
     "files": {
       "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "e38528227ee734ffe4b3ecba65afa649",
       "apps/worker-py/src/pulsehub_worker/storage/stores.py": "5cedff5646833f2731b86483f9add87c",
-      "contracts/mongodb-schema.md": "76f395527d9365074367473c94c21127",
+      "contracts/mongodb-schema.md": "1385d2c3a81ca78d74649adf45d3dab3",
       "contracts/redis-streams.md": "780e27acc777885ed8d44835078de7eb"
     }
   },

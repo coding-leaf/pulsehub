@@ -21,6 +21,8 @@ import type {
   AdminEventBlockPayload,
   AdminEventBlockRequest,
   AdminHydrateShortArticlesRequest,
+  AdminOpsAlertConfigPayload,
+  AdminOpsAlertConfigUpdateRequest,
   AdminOpsCommandPayload,
   AdminPipelineRunItem,
   AdminRefreshTrendsRequest,
@@ -246,6 +248,19 @@ export async function fetchAdminSystemHealth(): Promise<AdminSystemHealthPayload
 export async function sendAdminTestAlert(): Promise<AdminAlertTestPayload> {
   return requestApi<AdminAlertTestPayload>('/api/v1/admin/ops/alerts/test', {
     method: 'POST',
+  });
+}
+
+export async function fetchAdminOpsAlertConfig(): Promise<AdminOpsAlertConfigPayload> {
+  return requestApi<AdminOpsAlertConfigPayload>('/api/v1/admin/ops/alerts/config');
+}
+
+export async function updateAdminOpsAlertConfig(
+  payload: AdminOpsAlertConfigUpdateRequest,
+): Promise<AdminOpsAlertConfigPayload> {
+  return requestApi<AdminOpsAlertConfigPayload>('/api/v1/admin/ops/alerts/config', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
   });
 }
 

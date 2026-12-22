@@ -298,7 +298,7 @@ defineExpose({ reload });
         <div>
           <h2 class="text-sm font-semibold text-[var(--ph-text)]">频道与合规策略管理</h2>
           <p class="mt-0.5 text-xs text-[var(--ph-text-muted)]">
-            管理公开广场频道排序、名称与启停状态（不提供硬删除以避免悬空历史事件）。
+            直接控制公开广场顶部分类标签（资讯频道）的排序、名称与启停，以及 AI 审核与摘要时的财经禁投顾、禁荐股等合规规则（不提供硬删除以避免悬空历史事件）。
             <span class="text-[var(--ph-text-secondary)]">{{ LOCKED_COMPLIANCE_HINT }}。</span>
           </p>
         </div>

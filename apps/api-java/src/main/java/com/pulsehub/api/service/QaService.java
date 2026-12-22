@@ -4,6 +4,7 @@ import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.api.dto.QaKeyPointDto;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.QaLogDocument;
@@ -18,9 +19,11 @@ import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.QaLogRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -70,6 +73,21 @@ public class QaService {
             throw new PulseHubException(
                     ErrorCode.BAD_REQUEST,
                     "question must be between 2 and 300 characters"
+            );
+        }
+
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(question)) {
+            return new QaAskResponse(
+                    "qa_refused_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                    request.scopeType() == null ? "global" : request.scopeType().trim().toLowerCase(Locale.ROOT),
+                    normalizeBlankToNull(request.scopeId()),
+                    "",
+                    "该问题涉及受限内容，无法基于站内信源回答。",
+                    List.of(),
+                    List.of(),
+                    false,
+                    "refused",
+                    Instant.now()
             );
         }
 
@@ -131,7 +149,7 @@ public class QaService {
                 radarEventIds,
                 null
         ));
-        return enrichEventScopeCitations(response, scopeType, scopeId);
+        return sanitizeQaResponse(enrichEventScopeCitations(response, scopeType, scopeId));
     }
 
     public List<QaAskResponse> listHistory(
@@ -160,6 +178,7 @@ public class QaService {
                         user.userId(), normalizedScope, normalizedScopeId, pageable);
 
         return logs.stream()
+                .filter(doc -> !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(doc.question(), doc.answer()))
                 .map(QaService::toAskResponse)
                 .toList();
     }
@@ -195,7 +214,62 @@ public class QaService {
                 doc.safetyStatus(),
                 doc.createdAt()
         );
-        return enrichEventScopeCitations(response, doc.scopeType(), doc.scopeId());
+        return sanitizeQaResponse(enrichEventScopeCitations(response, doc.scopeType(), doc.scopeId()));
+    }
+
+    private static QaAskResponse sanitizeQaResponse(QaAskResponse response) {
+        if (response == null) {
+            return null;
+        }
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(response.answer())) {
+            return new QaAskResponse(
+                    response.qaId(),
+                    response.scopeType(),
+                    response.scopeId(),
+                    "",
+                    "该内容涉及受限信息，暂不展示。",
+                    List.of(),
+                    List.of(),
+                    false,
+                    "refused",
+                    response.createdAt()
+            );
+        }
+        List<QaKeyPointDto> safeKeyPoints = response.keyPoints() == null
+                ? List.of()
+                : response.keyPoints().stream()
+                        .filter(kp -> kp != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kp.text()))
+                        .map(kp -> new QaKeyPointDto(
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(kp.text()),
+                                kp.citeId()
+                        ))
+                        .toList();
+        List<CitationDto> safeCitations = response.citations() == null
+                ? List.of()
+                : response.citations().stream()
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(c.title(), c.verbatimQuote()))
+                        .map(c -> new CitationDto(
+                                c.citeId(),
+                                c.articleId(),
+                                c.url(),
+                                c.sourceName(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
+                                c.eventId()
+                        ))
+                        .toList();
+        return new QaAskResponse(
+                response.qaId(),
+                response.scopeType(),
+                response.scopeId(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(response.question()),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(response.answer()),
+                safeKeyPoints,
+                safeCitations,
+                response.insufficientEvidence(),
+                response.safetyStatus(),
+                response.createdAt()
+        );
     }
 
     private static QaAskResponse enrichEventScopeCitations(

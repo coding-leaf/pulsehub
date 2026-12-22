@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchChannels } from '@/services/events';
+import { fetchNotificationChannels } from '@/services/notifications';
 import { createRadar, deleteRadar, fetchRadars, updateRadar } from '@/services/radars';
 import { useAuthStore } from '@/stores/auth';
 import type { ChannelItem } from '@/types/events';
+import type { NotificationChannelItem } from '@/types/notifications';
 import type { RadarItem } from '@/types/radars';
 import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
@@ -13,6 +16,9 @@ const authStore = useAuthStore();
 
 const radars = ref<RadarItem[]>([]);
 const channels = ref<ChannelItem[]>([]);
+const deliveryChannels = ref<NotificationChannelItem[]>([]);
+const deliveryChannelsLoading = ref(true);
+const deliveryChannelsError = ref<string | null>(null);
 const loading = ref(true);
 const loadError = ref<string | null>(null);
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -269,8 +275,21 @@ function handleEscapeKey(ev: KeyboardEvent): void {
   }
 }
 
+async function loadDeliveryChannels(): Promise<void> {
+  deliveryChannelsLoading.value = true;
+  deliveryChannelsError.value = null;
+  try {
+    deliveryChannels.value = await fetchNotificationChannels();
+  } catch (err) {
+    deliveryChannelsError.value = formatApiErrorMessage(err, '推送渠道状态加载失败');
+  } finally {
+    deliveryChannelsLoading.value = false;
+  }
+}
+
 onMounted(() => {
   void loadInitialData();
+  void loadDeliveryChannels();
   window.addEventListener('keydown', handleEscapeKey);
 });
 
@@ -332,6 +351,13 @@ onUnmounted(() => {
       </span>
     </section>
 
+    <!-- Push Channels Entry Banner -->
+    <PushChannelsSummaryBanner
+      :channels="deliveryChannels"
+      :loading="deliveryChannelsLoading"
+      :error="deliveryChannelsError"
+    />
+
     <!-- Feedback Toast -->
     <div
       v-if="feedback"
@@ -384,16 +410,24 @@ onUnmounted(() => {
     <!-- Empty State -->
     <section v-else-if="radars.length === 0" class="ph-card rounded-2xl p-10 text-center">
       <h2 class="text-base font-semibold text-[var(--ph-text)]">还没有设置追踪雷达</h2>
-      <p class="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        添加你关注的行业方向、公司机构或关键词后，有相关新事件更新时 PulseHub 会自动为你匹配并提醒。
+      <p class="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+        添加你关注的行业方向、公司机构或关键词后，支持「每 5 分钟实时自动匹配推送 + 每日定时简报」双触发方式，自动投递到站内消息及已绑定的外部渠道。
       </p>
-      <button
-        type="button"
-        class="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
-        @click="openCreateDrawer"
-      >
-        新建第一条雷达
-      </button>
+      <div class="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+          @click="openCreateDrawer"
+        >
+          新建第一条雷达
+        </button>
+        <RouterLink
+          to="/notifications?tab=channels"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-4 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+        >
+          先去绑定飞书 / 企微 / 邮件
+        </RouterLink>
+      </div>
     </section>
 
     <!-- Radar Cards -->

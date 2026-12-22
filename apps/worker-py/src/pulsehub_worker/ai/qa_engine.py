@@ -23,6 +23,10 @@ from pulsehub_worker.ai.safety import (
     has_investment_advice_signal,
     parse_json_object,
 )
+from pulsehub_worker.ai.sensitive_guard import (
+    has_hard_block_signal,
+    sanitize_leader_names,
+)
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.pipeline.clustering import Embedder, SiliconFlowEmbedder
 
@@ -48,7 +52,8 @@ _CJK_SPAN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _QA_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑助手，负责基于参考报道素材直接、客观地回答读者提问。
 你必须严格遵守以下规则：
 1. 严格基于用户提供的【参考报道素材】作答，不引入外部知识、不主观臆测、不编造数据。
-2. 严禁提供任何证券投顾、个股推荐、买卖评级、目标价预测或真伪裁定；若问题诱导此类内容，将 safety_status 设为 "refused"；若素材不足以回答，将 insufficient_evidence 设为 true。
+2. 严禁提供任何证券投顾、个股推荐、买卖评级、目标价预测或真伪裁定；若问题涉及政治红线、分裂、邪教、暴恐、黄赌毒或诱导投顾内容，将 safety_status 设为 "refused"；若素材不足以回答，将 insufficient_evidence 设为 true。
+   - 涉及党和国家领导人正式政务、外事活动时，严禁在回答和要点中直呼领导人姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
 3. 写作风格要求自然、克制、开门见山：
    - 直接给出结论和核心事实，严禁以“根据已审核语料”“从已审核语料看”“站内已审核信源”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
    - 正文和要点中严禁出现“语料”“系统编号”“首篇报道”“第二篇报道”或裸露编号（如“（A1、A2）”“与A1一致”）；需要点名媒体时直接使用媒体原名。
@@ -357,12 +362,35 @@ def answer_question(
     settings = getattr(stores, "settings", None) or WorkerSettings()
     qa_id = f"qa_{uuid.uuid4().hex[:12]}"
 
+    # Mandatory built-in Tier-1 guard: refuse immediately without calling LLM.
+    if has_hard_block_signal(request.question):
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return _persist_and_build_reply(
+            stores,
+            qa_id=qa_id,
+            request=request,
+            answer="当前提问包含受限敏感内容，无法生成回答。",
+            key_points=[],
+            citations=[],
+            insufficient_evidence=False,
+            safety_status="refused",
+            model=None,
+            latency_ms=latency_ms,
+            ref_now=ref_now,
+        )
+
     if request.scope_type == "event":
         articles = _load_event_scope_articles(stores, request.scope_id or "")
     elif request.scope_type == "radar":
         articles = _load_radar_scope_articles(stores, settings, request, embedder)
     else:
         articles = _load_global_or_channel_articles(stores, settings, request, embedder)
+
+    articles = [
+        art
+        for art in articles
+        if not has_hard_block_signal(f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}")
+    ]
 
     if not articles:
         latency_ms = int((time.perf_counter() - started) * 1000)
@@ -470,6 +498,21 @@ def answer_question(
                 cite["event_id"] = request.scope_id
 
     combined_output = f"{audited_answer}\n" + "\n".join(kp["text"] for kp in audited_kps)
+    if has_hard_block_signal(combined_output):
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return _persist_and_build_reply(
+            stores,
+            qa_id=qa_id,
+            request=request,
+            answer="当前内容涉及敏感合规限制，暂无法展示相关回答。",
+            key_points=[],
+            citations=[],
+            insufficient_evidence=False,
+            safety_status="refused",
+            model=settings.stage2_model,
+            latency_ms=latency_ms,
+            ref_now=ref_now,
+        )
     if has_investment_advice_signal(combined_output):
         latency_ms = int((time.perf_counter() - started) * 1000)
         return _persist_and_build_reply(
@@ -485,6 +528,14 @@ def answer_question(
             latency_ms=latency_ms,
             ref_now=ref_now,
         )
+
+    # Tier-2 deterministic post-processing: sanitize direct state leader names.
+    audited_answer = sanitize_leader_names(audited_answer)
+    for kp in audited_kps:
+        kp["text"] = sanitize_leader_names(str(kp.get("text") or ""))
+    for cite in citations:
+        cite["title"] = sanitize_leader_names(str(cite.get("title") or ""))
+        cite["verbatim_quote"] = sanitize_leader_names(str(cite.get("verbatim_quote") or ""))
 
     insufficient = bool(parsed.get("insufficient_evidence")) or (
         not audited_answer and not citations

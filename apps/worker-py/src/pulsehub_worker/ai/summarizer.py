@@ -30,6 +30,11 @@ from pulsehub_worker.ai.safety import (
     has_investment_advice_signal,
     parse_json_object,
 )
+from pulsehub_worker.ai.sensitive_guard import (
+    find_hard_block_match,
+    has_hard_block_signal,
+    sanitize_leader_names,
+)
 from pulsehub_worker.bus.streams import STREAM_SUMMARY_COMPLETED, StreamEnvelope, publish_event
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.pipeline.cover_image import fetch_og_image_safe, sanitize_image_url
@@ -41,7 +46,8 @@ MAX_ARTICLES_FOR_SUMMARY = 8
 
 _STAGE2_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑与合规复核助手，负责将多源报道整理为准确、克制、可读性强的中文事件脉络。
 你必须严格遵守以下规则：
-1. 先执行全文合规复核：严禁辟谣或真伪裁定，严禁任何证券投顾、个股推荐、买卖评级或目标价预测。若存在合规风险，将 safety_status 设为 "blocked"。
+1. 先执行全文合规复核：严禁辟谣或真伪裁定，严禁任何证券投顾、个股推荐、买卖评级或目标价预测；若存在政治红线、分裂、邪教、暴恐、黄赌毒等合规风险，将 safety_status 设为 "blocked"。
+   - 涉及党和国家领导人正式政务、外事活动时，严禁在标题或正文中直呼领导人姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
 2. 写作克制精炼、按信息密度自然成文（80–260 字）：
    - 素材充实时用 2–4 句讲清核心事实、背景进展、关键数据与各方表态；若素材仅为简讯，如实精炼写 1–3 句即可，绝不为了凑字数注水。
    - 严禁“凸显了”“折射出”“标志着”“体现出”“对……而言”“现实意义”“行业意义”“具有重要意义”“值得注意的是”“综上所述”等空泛评论文风。
@@ -222,6 +228,31 @@ def summarize_cluster(
             )
 
         corpus, lookup, source_ids_by_cite = _build_numbered_corpus(selected)
+        corpus_hard_match = find_hard_block_match(corpus)
+        if corpus_hard_match is not None:
+            reason = f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}"
+            apply_blocked_sink(
+                stores,
+                cluster_id,
+                reason,
+                article_ids=article_ids,
+                now=ref_now,
+            )
+            _publish_completion(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+                trace_id=eff_trace,
+            )
+            return SummaryOutcome(
+                cluster_id=cluster_id,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+            )
         if has_investment_advice_signal(corpus):
             reason = "stage2_local_investment_advice_blocked"
             apply_blocked_sink(
@@ -353,11 +384,36 @@ def summarize_cluster(
                 reason=reason,
             )
 
-        title = _strip_inline_citations(
+        raw_title = _strip_inline_citations(
             str(parsed.get("title") or cluster.get("representative_title") or "")
         )
-        summary_lead = _strip_inline_citations(str(parsed.get("summary_lead") or ""))
-        if has_investment_advice_signal(f"{title}\n{summary_lead}"):
+        raw_summary_lead = _strip_inline_citations(str(parsed.get("summary_lead") or ""))
+        out_hard_match = find_hard_block_match(f"{raw_title}\n{raw_summary_lead}")
+        if out_hard_match is not None:
+            reason = f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}"
+            apply_blocked_sink(
+                stores,
+                cluster_id,
+                reason,
+                article_ids=article_ids,
+                now=ref_now,
+            )
+            _publish_completion(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+                trace_id=eff_trace,
+            )
+            return SummaryOutcome(
+                cluster_id=cluster_id,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+            )
+        if has_investment_advice_signal(f"{raw_title}\n{raw_summary_lead}"):
             reason = "stage2_output_investment_advice_blocked"
             apply_blocked_sink(
                 stores,
@@ -390,6 +446,54 @@ def summarize_cluster(
             ref_now,
             article_published_at=article_published_at,
         )
+
+        # Fail-Closed Tier-1 scan over structured items before display sanitization.
+        items_text = "\n".join(
+            [
+                *(f"{m.get('label', '')} {m.get('value', '')} {m.get('context', '')}" for m in metrics),
+                *(str(s.get("angle") or "") for s in mosaic),
+                *(str(t.get("fact") or "") for t in timeline),
+            ]
+        )
+        if has_hard_block_signal(items_text):
+            reason = "stage2_items_hard_block_blocked"
+            apply_blocked_sink(
+                stores,
+                cluster_id,
+                reason,
+                article_ids=article_ids,
+                now=ref_now,
+            )
+            _publish_completion(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+                trace_id=eff_trace,
+            )
+            return SummaryOutcome(
+                cluster_id=cluster_id,
+                status="blocked",
+                safety_status="blocked",
+                reason=reason,
+            )
+
+        # Tier-2 deterministic post-processing: replace direct state leader names cleanly.
+        title = sanitize_leader_names(raw_title)
+        summary_lead = sanitize_leader_names(raw_summary_lead)
+        for m in metrics:
+            m["label"] = sanitize_leader_names(str(m.get("label") or ""))
+            m["value"] = sanitize_leader_names(str(m.get("value") or ""))
+            m["context"] = sanitize_leader_names(str(m.get("context") or ""))
+        for s in mosaic:
+            s["angle"] = sanitize_leader_names(str(s.get("angle") or ""))
+        for t in timeline:
+            t["fact"] = sanitize_leader_names(str(t.get("fact") or ""))
+        for c in citations:
+            c["title"] = sanitize_leader_names(str(c.get("title") or ""))
+            c["verbatim_quote"] = sanitize_leader_names(str(c.get("verbatim_quote") or ""))
 
         cover_image_url = sanitize_image_url(cluster.get("cover_image_url"))
         if not cover_image_url:

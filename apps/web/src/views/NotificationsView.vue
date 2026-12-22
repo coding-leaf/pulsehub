@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchChannels } from '@/services/events';
 import {
@@ -26,65 +26,23 @@ import type {
 import type { RadarItem } from '@/types/radars';
 import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
+import { CHANNEL_TYPE_META, CREATABLE_CHANNEL_TYPES } from '@/utils/notificationChannels';
 
 type ActiveTab = 'hits' | 'channels';
 type ChannelScopeFilter = 'in_app' | 'external';
 
 const PAGE_SIZE = 15;
 
-const CHANNEL_TYPE_META: Record<
-  NotificationChannelType,
-  { label: string; targetLabel: string; placeholder: string; hint: string }
-> = {
-  in_app: {
-    label: '站内消息',
-    targetLabel: '站内收件箱',
-    placeholder: '',
-    hint: '系统默认开启的站内提醒通道，支持启停但不可删除。',
-  },
-  feishu: {
-    label: '飞书机器人',
-    targetLabel: '飞书机器人地址（Webhook）',
-    placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
-    hint: '仅支持 https://open.feishu.cn/... 或 https://open.larksuite.com/... 官方机器人地址。',
-  },
-  dingtalk: {
-    label: '钉钉机器人',
-    targetLabel: '钉钉机器人地址（Webhook）',
-    placeholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
-    hint: '仅支持 https://oapi.dingtalk.com/... 官方机器人地址。',
-  },
-  wecom: {
-    label: '企业微信',
-    targetLabel: '企微机器人地址（Webhook）',
-    placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
-    hint: '仅支持 https://qyapi.weixin.qq.com/... 官方机器人地址。',
-  },
-  email: {
-    label: '电子邮箱',
-    targetLabel: '接收邮箱地址',
-    placeholder: 'name@example.com',
-    hint: '请输入常用电子邮箱地址，命中高匹配事件时自动发送邮件提醒。',
-  },
-  rss: {
-    label: 'RSS 订阅',
-    targetLabel: '专属订阅链接',
-    placeholder: '',
-    hint: '专属 RSS 订阅地址可在上方直接复制或重置。',
-  },
-};
-
-const CREATABLE_CHANNEL_TYPES: CreatableNotificationChannelType[] = [
-  'feishu',
-  'dingtalk',
-  'wecom',
-  'email',
-];
-
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
-const activeTab = ref<ActiveTab>('hits');
+function resolveTabFromQuery(rawTab: unknown): ActiveTab {
+  const first = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+  return first === 'channels' ? 'channels' : 'hits';
+}
+
+const activeTab = ref<ActiveTab>(resolveTabFromQuery(route.query.tab));
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 
 // Tab 1: Hits
@@ -103,7 +61,7 @@ const retryingDeliveryId = ref<string | null>(null);
 
 // Tab 2: RSS & Delivery Channels
 const deliveryChannels = ref<NotificationChannelItem[]>([]);
-const channelsLoading = ref(false);
+const channelsLoading = ref(activeTab.value === 'channels');
 const channelsError = ref<string | null>(null);
 const copiedRss = ref(false);
 const confirmRotateRss = ref(false);
@@ -187,10 +145,30 @@ async function loadDeliveryChannels(): Promise<void> {
 
 function switchTab(tab: ActiveTab): void {
   activeTab.value = tab;
+  const nextQuery = { ...route.query };
+  if (tab === 'channels') {
+    nextQuery.tab = 'channels';
+  } else {
+    delete nextQuery.tab;
+  }
+  void router.replace({ query: nextQuery });
   if (tab === 'channels' && deliveryChannels.value.length === 0 && !channelsLoading.value) {
     void loadDeliveryChannels();
   }
 }
+
+watch(
+  () => route.query.tab,
+  (rawTab) => {
+    const nextTab = resolveTabFromQuery(rawTab);
+    if (activeTab.value !== nextTab) {
+      activeTab.value = nextTab;
+    }
+    if (nextTab === 'channels' && deliveryChannels.value.length === 0 && !channelsLoading.value) {
+      void loadDeliveryChannels();
+    }
+  },
+);
 
 function handleFilterChange(): void {
   page.value = 1;
@@ -431,6 +409,9 @@ async function handleCreateChannel(): Promise<void> {
 
 onMounted(() => {
   void loadNotifications();
+  if (activeTab.value === 'channels') {
+    void loadDeliveryChannels();
+  }
   void fetchRadars()
     .then((list) => {
       radars.value = list;
@@ -857,7 +838,7 @@ onMounted(() => {
           <div>
             <h2 class="text-base font-semibold text-[var(--ph-text)]">已配置推送渠道</h2>
             <p class="mt-1 text-xs text-[var(--ph-text-secondary)]">
-              启用中的渠道将在雷达命中新事件时同步发送提醒
+              启用中的外部渠道将在雷达每 5 分钟自动匹配新事件及每日定时简报触发时同步发送提醒
             </p>
           </div>
           <button
@@ -1005,6 +986,21 @@ onMounted(() => {
                 {{ CHANNEL_TYPE_META[typeKey].label }}
               </button>
             </div>
+          </div>
+
+          <!-- Platform Setup Guide -->
+          <div
+            v-if="selectedTypeMeta.setupSteps.length > 0"
+            class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/70 px-3.5 py-3"
+          >
+            <p class="text-xs font-medium text-[var(--ph-text)]">
+              {{ selectedTypeMeta.setupTitle }}
+            </p>
+            <ol class="mt-2 list-decimal space-y-1 pl-4 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+              <li v-for="(step, idx) in selectedTypeMeta.setupSteps" :key="idx">
+                {{ step }}
+              </li>
+            </ol>
           </div>
 
           <div class="grid gap-4 sm:grid-cols-3">

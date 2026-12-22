@@ -8,6 +8,7 @@ import com.pulsehub.api.api.dto.EventQuery;
 import com.pulsehub.api.api.dto.KeyMetricDto;
 import com.pulsehub.api.api.dto.SourceMosaicDto;
 import com.pulsehub.api.api.dto.TimelineNodeDto;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventClusterDocument;
@@ -86,6 +87,7 @@ public class EventQueryService {
 
         List<EventListItemResponse> items = clusters.stream()
                 .filter(cluster -> SafetyStatus.isPassed(cluster.safetyStatus()))
+                .filter(cluster -> !isHardBlocked(cluster, eventsByClusterId.get(cluster.clusterId())))
                 .map(cluster -> toListItem(cluster, eventsByClusterId.get(cluster.clusterId())))
                 .toList();
 
@@ -104,7 +106,7 @@ public class EventQueryService {
         );
         if (eventOpt.isPresent()) {
             EventDocument event = eventOpt.get();
-            if (!SafetyStatus.isPassed(event.safetyStatus())) {
+            if (!SafetyStatus.isPassed(event.safetyStatus()) || isHardBlocked(clusterOpt.orElse(null), event)) {
                 throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
             }
             String summaryStatus = clusterOpt
@@ -114,7 +116,11 @@ public class EventQueryService {
         }
 
         if (clusterOpt.isPresent()) {
-            return toDetailFromCluster(clusterOpt.get());
+            EventClusterDocument cluster = clusterOpt.get();
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle())) {
+                throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
+            }
+            return toDetailFromCluster(cluster);
         }
 
         throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
@@ -163,8 +169,12 @@ public class EventQueryService {
     }
 
     private static EventListItemResponse toListItem(EventClusterDocument cluster, EventDocument event) {
-        String title = (event != null && hasText(event.title())) ? event.title() : cluster.representativeTitle();
-        String summaryLead = (event != null) ? event.summaryLead() : null;
+        String title = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                (event != null && hasText(event.title())) ? event.title() : cluster.representativeTitle()
+        );
+        String summaryLead = (event != null && event.summaryLead() != null)
+                ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.summaryLead())
+                : null;
         String coverImageUrl = firstNonBlank(event != null ? event.coverImageUrl() : null, cluster.coverImageUrl());
         String summaryStatus = SummaryStatus.normalize(cluster.summaryStatus());
         List<String> sourceNames = (event != null && event.sourceNames() != null && !event.sourceNames().isEmpty())
@@ -209,13 +219,28 @@ public class EventQueryService {
                 fallbackCluster != null ? fallbackCluster.coverImageUrl() : null
         );
         List<KeyMetricDto> metrics = safeList(event.keyMetrics()).stream()
-                .map(m -> new KeyMetricDto(m.label(), m.value(), m.context(), m.citeId()))
+                .map(m -> new KeyMetricDto(
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(m.label()),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(m.value()),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(m.context()),
+                        m.citeId()
+                ))
                 .toList();
         List<SourceMosaicDto> mosaic = safeList(event.sourceMosaic()).stream()
-                .map(s -> new SourceMosaicDto(s.sourceId(), s.sourceName(), s.angle(), s.citeId()))
+                .map(s -> new SourceMosaicDto(
+                        s.sourceId(),
+                        s.sourceName(),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(s.angle()),
+                        s.citeId()
+                ))
                 .toList();
         List<TimelineNodeDto> timeline = safeList(event.timeline()).stream()
-                .map(t -> new TimelineNodeDto(t.ts(), t.nodeType(), t.fact(), t.citeId()))
+                .map(t -> new TimelineNodeDto(
+                        t.ts(),
+                        t.nodeType(),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(t.fact()),
+                        t.citeId()
+                ))
                 .toList();
         String fallbackEventId = firstNonBlank(event.eventId(), event.clusterId());
         List<CitationDto> citations = safeList(event.citations()).stream()
@@ -224,8 +249,8 @@ public class EventQueryService {
                         c.articleId(),
                         c.url(),
                         c.sourceName(),
-                        c.title(),
-                        c.verbatimQuote(),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                        BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
                         firstNonBlank(c.resolvedEventId(), fallbackEventId)
                 ))
                 .toList();
@@ -234,8 +259,8 @@ public class EventQueryService {
                 event.eventId(),
                 event.clusterId(),
                 event.channelKey(),
-                event.title(),
-                event.summaryLead(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title()),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.summaryLead()),
                 coverImageUrl,
                 summaryStatus,
                 event.articleCount(),
@@ -258,7 +283,7 @@ public class EventQueryService {
                 cluster.clusterId(),
                 cluster.clusterId(),
                 cluster.channelKey(),
-                cluster.representativeTitle(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(cluster.representativeTitle()),
                 null,
                 coverImageUrl,
                 SummaryStatus.normalize(cluster.summaryStatus()),
@@ -273,6 +298,34 @@ public class EventQueryService {
                 cluster.firstSeenAt(),
                 updatedAt
         );
+    }
+
+    private static boolean isHardBlocked(EventClusterDocument cluster, EventDocument event) {
+        if (cluster != null && BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle())) {
+            return true;
+        }
+        if (event == null) {
+            return false;
+        }
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(event.title(), event.summaryLead())) {
+            return true;
+        }
+        for (var metric : safeList(event.keyMetrics())) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(metric.label(), metric.value(), metric.context())) {
+                return true;
+            }
+        }
+        for (var node : safeList(event.timeline())) {
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(node.fact())) {
+                return true;
+            }
+        }
+        for (var citation : safeList(event.citations())) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(citation.title(), citation.verbatimQuote())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static <T> List<T> safeList(List<T> items) {

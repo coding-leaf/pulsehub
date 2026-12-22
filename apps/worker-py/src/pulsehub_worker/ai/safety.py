@@ -16,6 +16,10 @@ from pulsehub_worker.ai.budget import (
     record_ai_usage,
     record_budget_blocked,
 )
+from pulsehub_worker.ai.sensitive_guard import (
+    find_hard_block_match,
+    sanitize_leader_names,
+)
 from pulsehub_worker.config import WorkerSettings
 
 logger = logging.getLogger(__name__)
@@ -44,9 +48,10 @@ _INVESTMENT_ADVICE_RE = re.compile(
 _STAGE1_SYSTEM_PROMPT = """你是 PulseHub 合规与频道门控审核器。你必须严格遵守以下规则：
 1. 只输出合法 JSON 对象，格式为：
 {"results": [{"cluster_id": "...", "safety_status": "passed|blocked", "channel_key": "...", "contains_investment_advice": false, "contains_stock_recommendation": false, "safety_reason": ""}]}
-2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测；若涉及上述内容或任何敏感合规风险，必须判为 blocked。
-3. channel_key 必须严格属于给定可用频道之一。
-4. 仅输出客观判断，不做主观推测或辟谣裁定。"""
+2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测；若涉及上述内容或政治红线、分裂、邪教、暴恐、黄赌毒等敏感合规风险，必须判为 blocked。
+3. 正常权威媒体关于国家领导人官方政务、外事活动的客观报道不应仅因出现姓名而判为 blocked（展示层将统一做中性称谓替换）。
+4. channel_key 必须严格属于给定可用频道之一。
+5. 仅输出客观判断，不做主观推测或辟谣裁定。"""
 
 
 class LlmClient(Protocol):
@@ -249,21 +254,41 @@ def screen_clusters(
     allowed_channels = sorted(channel_policies.keys())
     settings = getattr(stores, "settings", None) or WorkerSettings()
 
+    stats = ScreenStats(total=len(pending))
+    cluster_map: dict[str, dict[str, Any]] = {}
+    cluster_samples: dict[str, str] = {}
+
+    # Mandatory built-in Tier-1 hard-block check runs before budget checks and LLM calls.
+    for cluster in pending:
+        cid = cluster["cluster_id"]
+        sample = _cluster_text_sample(stores, cluster)
+        hard_match = find_hard_block_match(sample)
+        if hard_match is not None:
+            apply_blocked_sink(
+                stores,
+                cid,
+                f"stage1_hard_block:{hard_match.category}:{hard_match.term}",
+                article_ids=list(cluster.get("article_ids") or []),
+                now=ref_now,
+            )
+            stats.blocked += 1
+            continue
+        cluster_map[cid] = cluster
+        cluster_samples[cid] = sample
+
+    if not cluster_map:
+        return stats
+
     if not check_budget_allowed(stores, settings, now=ref_now):
         record_budget_blocked(stores, settings, now=ref_now)
         logger.warning(
             "Stage-1 AI budget circuit open; leaving %d clusters in pending (Fail-Closed)",
-            len(pending),
+            len(cluster_map),
         )
-        return ScreenStats(total=len(pending), passed=0, blocked=0)
+        return ScreenStats(total=len(pending), passed=0, blocked=stats.blocked)
 
     lines = []
-    cluster_map: dict[str, dict[str, Any]] = {}
-    cluster_samples: dict[str, str] = {}
-    for cluster in pending:
-        cid = cluster["cluster_id"]
-        cluster_map[cid] = cluster
-        cluster_samples[cid] = _cluster_text_sample(stores, cluster)
+    for cid, cluster in cluster_map.items():
         sources = ", ".join(cluster.get("source_names") or cluster.get("source_ids") or [])
         lines.append(
             f"- cluster_id={cid} | default_channel={cluster.get('channel_key')} "
@@ -307,7 +332,6 @@ def screen_clusters(
     except Exception as exc:
         batch_error_reason = f"stage1_fail_closed_exception:{type(exc).__name__}"
 
-    stats = ScreenStats(total=len(pending))
     for cid, cluster in cluster_map.items():
         article_ids = list(cluster.get("article_ids") or [])
         if batch_error_reason is not None:
@@ -392,16 +416,19 @@ def screen_clusters(
             stats.blocked += 1
             continue
 
+        sanitized_title = sanitize_leader_names(str(cluster.get("representative_title") or ""))
+        update_fields: dict[str, Any] = {
+            "safety_status": "passed",
+            "channel_key": channel_key,
+            "safety_reason": "",
+            "updated_at": ref_now,
+        }
+        if sanitized_title != cluster.get("representative_title"):
+            update_fields["representative_title"] = sanitized_title
+
         stores.event_clusters.update_one(
             {"cluster_id": cid, "safety_status": {"$ne": "blocked"}},
-            {
-                "$set": {
-                    "safety_status": "passed",
-                    "channel_key": channel_key,
-                    "safety_reason": "",
-                    "updated_at": ref_now,
-                }
-            },
+            {"$set": update_fields},
         )
         for aid in article_ids:
             stores.raw_articles.update_one(

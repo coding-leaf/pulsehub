@@ -15,18 +15,11 @@ from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
     is_sensitive_trend_keyword,
 )
+from pulsehub_worker.bus.keys import TREND_CACHE_KEY_PREFIX, TREND_CACHE_TTL_SECONDS
+from pulsehub_worker.storage.seeds import DEFAULT_CHANNEL_KEYS
+from pulsehub_worker.utils.time import ensure_utc as _ensure_utc
 
 logger = logging.getLogger(__name__)
-
-TREND_CACHE_KEY_PREFIX = "pulse:cache:hot:"
-TREND_CACHE_TTL_SECONDS = 300
-DEFAULT_CHANNEL_KEYS: tuple[str, ...] = (
-    "ai_tech",
-    "business_industry",
-    "policy_macro",
-    "global_pulse",
-    "general_hot",
-)
 
 _EN_TOKEN_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9.+#_-]{1,24}\b")
 _ZH_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
@@ -71,18 +64,6 @@ _ZH_STOPWORDS = frozenset(
         "开启", "亮相", "登场", "迎来", "全球", "国内", "海外", "中国", "美国",
     }
 )
-
-
-def _ensure_utc(dt: Any, fallback: datetime | None = None) -> datetime | None:
-    if isinstance(dt, datetime):
-        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-    if isinstance(dt, str) and dt.strip():
-        try:
-            parsed = datetime.fromisoformat(dt.strip().replace("Z", "+00:00"))
-            return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
-        except ValueError:
-            return fallback
-    return fallback
 
 
 def _strip_leader_spans_for_keywords(text: str) -> str:

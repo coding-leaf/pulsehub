@@ -18,6 +18,10 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, Field
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from pulsehub_worker.utils.http_safe import (
+    QSTHEORY_TAIL_RE,
+    extract_html_text,
+)
 from pulsehub_worker.pipeline.cover_image import (
     extract_eastmoney_cover_image,
     extract_rss_cover_image,
@@ -328,8 +332,6 @@ def _parse_qstheory_article_html(
     date_str: str,
     source: SourceConfig,
 ) -> RawCandidate | None:
-    from pulsehub_worker.pipeline.cleaner import _QSTHEORY_TAIL_RE, _extract_html_text
-
     soup = BeautifulSoup(article_html, "html.parser")
     h1 = soup.find("h1")
     title = (
@@ -359,8 +361,8 @@ def _parse_qstheory_article_html(
             base_url=article_url,
         )
 
-    body_text = _extract_html_text(article_html)
-    body_text = _QSTHEORY_TAIL_RE.sub("", body_text).strip()
+    body_text = extract_html_text(article_html)
+    body_text = QSTHEORY_TAIL_RE.sub("", body_text).strip()
     if not body_text:
         body_text = meta_desc or title
 

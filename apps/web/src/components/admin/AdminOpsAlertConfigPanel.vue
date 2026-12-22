@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
+import { formatApiErrorMessage } from '@/services/api';
 import { fetchAdminOpsAlertConfig, updateAdminOpsAlertConfig } from '@/services/admin';
 import type {
   AdminOpsAlertConfigPayload,
@@ -9,6 +9,7 @@ import type {
   OpsAlertWebhookChannelType,
 } from '@/types/admin';
 import { formatDateTime } from '@/utils/format';
+import { EMAIL_PATTERN } from '@/utils/validation';
 
 interface PanelFeedback {
   type: 'success' | 'error';
@@ -39,7 +40,6 @@ const ALLOWED_WEBHOOK_HOSTS = new Set([
   'qyapi.weixin.qq.com',
 ]);
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const SOURCE_META: Record<OpsAlertConfigSource, { label: string; cls: string }> = {
   database: {
@@ -161,37 +161,38 @@ function resetForm(): void {
 }
 
 function mapSaveError(err: unknown): string {
-  if (err instanceof ApiError) {
-    const lower = err.message.toLowerCase();
-    if (lower.includes('cooldown')) {
-      return '冷却窗口需为 60 至 86,400 秒之间的整数';
-    }
-    if (lower.includes('dlq') || lower.includes('threshold')) {
-      return '死信告警阈值需为 1 至 10,000 之间的整数';
-    }
-    if (lower.includes('email')) {
-      return '告警接收邮箱格式有误，请核对后重试';
-    }
-    if (lower.includes('webhook')) {
-      if (lower.includes('https')) {
-        return 'Webhook 仅支持 https:// 开头的官方群机器人地址';
+  return formatApiErrorMessage(err, '保存运维告警配置失败，请稍后重试', {
+    match(_apiErr, lower) {
+      if (lower.includes('cooldown')) {
+        return '冷却窗口需为 60 至 86,400 秒之间的整数';
       }
-      if (lower.includes('clear') || lower.includes('mutually')) {
-        return '填写新 Webhook 地址时不能同时勾选清除操作';
+      if (lower.includes('dlq') || lower.includes('threshold')) {
+        return '死信告警阈值需为 1 至 10,000 之间的整数';
       }
-      if (
-        lower.includes('allowlist') ||
-        lower.includes('not allowed') ||
-        lower.includes('host') ||
-        lower.includes('private') ||
-        lower.includes('loopback') ||
-        lower.includes('ssrf')
-      ) {
-        return '仅支持飞书、钉钉或企业微信官方 HTTPS 群机器人地址';
+      if (lower.includes('email')) {
+        return '告警接收邮箱格式有误，请核对后重试';
       }
-    }
-  }
-  return formatApiErrorMessage(err, '保存运维告警配置失败，请稍后重试');
+      if (lower.includes('webhook')) {
+        if (lower.includes('https')) {
+          return 'Webhook 仅支持 https:// 开头的官方群机器人地址';
+        }
+        if (lower.includes('clear') || lower.includes('mutually')) {
+          return '填写新 Webhook 地址时不能同时勾选清除操作';
+        }
+        if (
+          lower.includes('allowlist') ||
+          lower.includes('not allowed') ||
+          lower.includes('host') ||
+          lower.includes('private') ||
+          lower.includes('loopback') ||
+          lower.includes('ssrf')
+        ) {
+          return '仅支持飞书、钉钉或企业微信官方 HTTPS 群机器人地址';
+        }
+      }
+      return null;
+    },
+  });
 }
 
 function validateAndBuildPayload(): {

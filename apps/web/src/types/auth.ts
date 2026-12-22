@@ -116,21 +116,3 @@ export interface RssTokenPayload {
   rss_token: string;
   rss_url: string;
 }
-
-export interface AdminOverviewPayload {
-  users_total: number;
-  active_radars_total: number;
-  deliveries_24h: number;
-  passed_events_total: number;
-  blocked_clusters_total: number;
-  ai_budget_used_usd?: number;
-  ai_budget_limit_usd?: number;
-  ai_circuit_open?: boolean;
-  ai_tokens_used_today?: number;
-  ai_token_limit_today?: number;
-  ai_emergency_stop?: boolean;
-  sources_enabled_total?: number;
-  sources_open_circuit_total?: number;
-  dlq_count?: number;
-  recent_runs_failed_24h?: number;
-}

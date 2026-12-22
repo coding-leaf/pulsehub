@@ -80,25 +80,7 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
             if (!needsUpdate) {
                 adminUser = existing;
             } else {
-                adminUser = new UserDocument(
-                        existing.id(),
-                        existing.userId(),
-                        existing.workspaceId() != null ? existing.workspaceId() : existing.userId(),
-                        existing.email(),
-                        existing.displayName(),
-                        existing.passwordHash(),
-                        "admin",
-                        existing.planTier() != null ? existing.planTier() : "pro",
-                        existing.preferredChannels() != null ? existing.preferredChannels() : List.of(),
-                        rssToken,
-                        "active",
-                        existing.createdAt() != null ? existing.createdAt() : now,
-                        now,
-                        "0.7",
-                        Boolean.TRUE,
-                        existing.effectiveTokenVersion(),
-                        existing.passwordUpdatedAt()
-                );
+                adminUser = existing.withBootstrapAdmin(rssToken, now);
                 adminUser = userRepository.save(adminUser);
                 log.info("Ensured bootstrap admin privileges for user_id={}", adminUser.userId());
             }
@@ -118,7 +100,7 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
                     "active",
                     now,
                     now,
-                    "0.7",
+                    UserDocument.CURRENT_SCHEMA_VERSION,
                     Boolean.TRUE,
                     1L,
                     now
@@ -127,28 +109,11 @@ public class BootstrapAdminInitializer implements ApplicationRunner {
             log.info("Created bootstrap admin account user_id={}", adminUser.userId());
         }
 
-        if (!notificationChannelRepository.existsByUserIdAndChannelType(adminUser.userId(), "in_app")) {
-            notificationChannelRepository.save(new NotificationChannelDocument(
-                    null,
-                    "nch_" + generateHexToken(12),
-                    adminUser.userId(),
-                    adminUser.workspaceId(),
-                    "in_app",
-                    "站内消息中心",
-                    "站内消息中心",
-                    null,
-                    true,
-                    true,
-                    now,
-                    now,
-                    "0.3"
-            ));
-        }
+        com.pulsehub.api.notification.NotificationChannelService.ensureDefaultInAppChannel(
+                notificationChannelRepository, adminUser, now);
     }
 
     private String generateHexToken(int numBytes) {
-        byte[] bytes = new byte[numBytes];
-        secureRandom.nextBytes(bytes);
-        return HexFormat.of().formatHex(bytes);
+        return com.pulsehub.api.notification.NotificationChannelService.generateHexToken(numBytes);
     }
 }

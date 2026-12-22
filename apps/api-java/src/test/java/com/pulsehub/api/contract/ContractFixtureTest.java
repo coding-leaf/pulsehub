@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.QaAskResponse;
-import com.pulsehub.api.messaging.OpsCommandPayload;
 import com.pulsehub.api.messaging.RadarMatchPayload;
 import com.pulsehub.api.messaging.RadarSyncPayload;
 import com.pulsehub.api.messaging.StreamEnvelope;
@@ -50,14 +49,22 @@ class ContractFixtureTest {
 
     @Test
     void streamEnvelopeFixturesRoundtripSnakeCaseCleanly() throws IOException {
-        for (String name : new String[]{"stream_summary_request.json", "stream_summary_completed.json"}) {
+        for (String name : new String[]{
+                "stream_summary_request.json",
+                "stream_summary_completed.json",
+                "stream_radar_sync.json",
+                "stream_radar_match.json",
+                "stream_ops_command.json",
+                "stream_ai_request.json"
+        }) {
             String raw = Files.readString(resolveFixture(name));
             StreamEnvelope envelope = objectMapper.readValue(raw, StreamEnvelope.class);
 
-            assertThat(envelope.schemaVersion()).isEqualTo("0.2");
+            assertThat(envelope.schemaVersion()).isEqualTo("1.0");
             assertThat(envelope.eventId()).isNotBlank();
             assertThat(envelope.traceId()).isNotBlank();
             assertThat(envelope.payload()).isNotBlank();
+            assertThat(objectMapper.readTree(envelope.payload()).isObject()).isTrue();
 
             JsonNode reserialized = objectMapper.readTree(objectMapper.writeValueAsString(envelope));
             assertThat(reserialized.has("event_id")).isTrue();
@@ -65,15 +72,17 @@ class ContractFixtureTest {
             assertThat(reserialized.has("schema_version")).isTrue();
             assertThat(reserialized.has("occurred_at")).isTrue();
             assertThat(reserialized.has("trace_id")).isTrue();
+            assertThat(reserialized.get("payload").isTextual()).isTrue();
         }
     }
 
     @Test
     void slice2RadarStreamFixturesRoundtripSnakeCaseCleanly() throws IOException {
         JsonNode syncNode = objectMapper.readTree(Files.readString(resolveFixture("stream_radar_sync.json")));
-        assertThat(syncNode.get("schema_version").asText()).isEqualTo("0.3");
+        assertThat(syncNode.get("schema_version").asText()).isEqualTo("1.0");
         assertThat(syncNode.get("event_type").asText()).isEqualTo("radar.upserted");
-        RadarSyncPayload syncPayload = objectMapper.treeToValue(syncNode.get("payload"), RadarSyncPayload.class);
+        assertThat(syncNode.get("payload").isTextual()).isTrue();
+        RadarSyncPayload syncPayload = objectMapper.readValue(syncNode.get("payload").asText(), RadarSyncPayload.class);
         assertThat(syncPayload.radarId()).isEqualTo("rad_01j9xradar01");
         assertThat(syncPayload.userId()).isEqualTo("usr_01j9xuser01");
         assertThat(syncPayload.keywords()).contains("核电", "C919");
@@ -87,9 +96,10 @@ class ContractFixtureTest {
         assertThat(syncReserialized.has("min_match_score")).isTrue();
 
         JsonNode matchNode = objectMapper.readTree(Files.readString(resolveFixture("stream_radar_match.json")));
-        assertThat(matchNode.get("schema_version").asText()).isEqualTo("0.3");
+        assertThat(matchNode.get("schema_version").asText()).isEqualTo("1.0");
         assertThat(matchNode.get("event_type").asText()).isEqualTo("radar.matched");
-        RadarMatchPayload matchPayload = objectMapper.treeToValue(matchNode.get("payload"), RadarMatchPayload.class);
+        assertThat(matchNode.get("payload").isTextual()).isTrue();
+        RadarMatchPayload matchPayload = objectMapper.readValue(matchNode.get("payload").asText(), RadarMatchPayload.class);
         assertThat(matchPayload.radarId()).isEqualTo("rad_01j9xradar01");
         assertThat(matchPayload.eventId()).isEqualTo("evt_01j9xcluster01");
         assertThat(matchPayload.matchedTerms()).containsExactly("核电", "中广核");
@@ -108,27 +118,24 @@ class ContractFixtureTest {
         assertThat(opsNode.get("event_type").asText()).isEqualTo("crawl.trigger");
         assertThat(opsNode.get("producer").asText()).isEqualTo("api-java");
         assertThat(opsNode.get("trace_id").asText()).isEqualTo("tr_ops_cmd_001");
+        assertThat(opsNode.get("payload").isTextual()).isTrue();
 
-        OpsCommandPayload payload = objectMapper.treeToValue(opsNode.get("payload"), OpsCommandPayload.class);
-        assertThat(payload.commandId()).isEqualTo("cmd_01j9xops001");
-        assertThat(payload.sourceId()).isEqualTo("ithome");
-        assertThat(payload.days()).isEqualTo(7);
-        assertThat(payload.operatorId()).isEqualTo("usr_admin_01");
-
-        JsonNode reserialized = objectMapper.readTree(objectMapper.writeValueAsString(payload));
-        assertThat(reserialized.get("command_id").asText()).isEqualTo("cmd_01j9xops001");
-        assertThat(reserialized.get("source_id").asText()).isEqualTo("ithome");
-        assertThat(reserialized.get("days").asInt()).isEqualTo(7);
-        assertThat(reserialized.get("operator_id").asText()).isEqualTo("usr_admin_01");
+        JsonNode payload = objectMapper.readTree(opsNode.get("payload").asText());
+        assertThat(payload.get("command_id").asText()).isEqualTo("cmd_01j9xops001");
+        assertThat(payload.get("source_id").asText()).isEqualTo("ithome");
+        assertThat(payload.get("days").asInt()).isEqualTo(7);
+        assertThat(payload.get("operator_id").asText()).isEqualTo("usr_admin_01");
     }
 
     @Test
     void slice5AiRequestAndQaAnswerFixturesRoundtripSnakeCaseCleanly() throws IOException {
         JsonNode aiReqNode = objectMapper.readTree(Files.readString(resolveFixture("stream_ai_request.json")));
-        assertThat(aiReqNode.get("schema_version").asText()).isEqualTo("0.5");
+        assertThat(aiReqNode.get("schema_version").asText()).isEqualTo("1.0");
         assertThat(aiReqNode.get("event_type").asText()).isEqualTo("qa.ask");
         assertThat(aiReqNode.get("producer").asText()).isEqualTo("api-java");
-        assertThat(aiReqNode.get("payload").get("reply_key").asText())
+        assertThat(aiReqNode.get("payload").isTextual()).isTrue();
+        JsonNode aiPayload = objectMapper.readTree(aiReqNode.get("payload").asText());
+        assertThat(aiPayload.get("reply_key").asText())
                 .isEqualTo("pulse:rpc:reply:air_01j9xqa01");
 
         String qaRaw = Files.readString(resolveFixture("qa_answer_sample.json"));

@@ -27,7 +27,7 @@ import org.springframework.stereotype.Service;
 public class AdminAuditLogService {
 
     public static final String COLLECTION = "admin_audit_logs";
-    public static final String SCHEMA_VERSION = "0.9";
+    public static final String SCHEMA_VERSION = "1.0";
     private static final int MAX_PAGE_SIZE = 50;
     private static final int MAX_REASON_LENGTH = 240;
 
@@ -229,24 +229,11 @@ public class AdminAuditLogService {
     }
 
     private static String asString(Object value) {
-        return value == null ? null : String.valueOf(value);
+        return com.pulsehub.api.common.BsonDocumentUtils.asString(value);
     }
 
     private static Instant asInstant(Object value) {
-        if (value instanceof Instant instant) {
-            return instant;
-        }
-        if (value instanceof Date date) {
-            return date.toInstant();
-        }
-        if (value instanceof String str && !str.isBlank()) {
-            try {
-                return Instant.parse(str.trim());
-            } catch (Exception ignored) {
-                return null;
-            }
-        }
-        return null;
+        return com.pulsehub.api.common.BsonDocumentUtils.toInstant(value);
     }
 
     public record AuditEntryInput(

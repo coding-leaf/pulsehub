@@ -11,24 +11,23 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from pulsehub_worker.ai.budget import BudgetGuard, estimate_usage_tokens
+from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import (
     audit_cited_text_and_items,
     build_numbered_corpus,
     sync_used_citations,
 )
-from pulsehub_worker.ai.safety import (
-    DeepSeekLlmClient,
-    LlmClient,
-    has_investment_advice_signal,
-    parse_json_object,
-)
+from pulsehub_worker.ai.embedder import Embedder, build_embedder
+from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
+from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
+    sanitize_citations,
     sanitize_leader_names,
 )
+from pulsehub_worker.bus.streams import CURRENT_SCHEMA_VERSION
 from pulsehub_worker.config import WorkerSettings
-from pulsehub_worker.pipeline.clustering import Embedder, SiliconFlowEmbedder
+from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +108,6 @@ def _extract_search_terms(question: str) -> list[str]:
     return terms
 
 
-def _ensure_utc_dt(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-    return datetime.min.replace(tzinfo=timezone.utc)
-
-
 def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, Any]]:
     cid = cluster_id.strip()
     if not cid:
@@ -141,7 +134,7 @@ def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, A
     articles = list(by_id.values())
     articles.sort(
         key=lambda a: (
-            _ensure_utc_dt(a.get("published_at") or a.get("fetched_at")),
+            ensure_utc(a.get("published_at") or a.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)),
             int(a.get("content_len") or 0),
         ),
         reverse=True,
@@ -176,9 +169,7 @@ def _load_radar_scope_articles(
     if not passed_articles:
         return []
 
-    eff_embedder = embedder or (
-        SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-    )
+    eff_embedder = embedder or build_embedder(settings)
     if eff_embedder is not None and getattr(stores, "qdrant", None) is not None:
         try:
             q_vec = eff_embedder.embed_texts([request.question])[0]
@@ -255,7 +246,7 @@ def _keyword_fallback_search(
         hits = sum(1 for t in terms if t in haystack)
         if hits > 0:
             scored.append(
-                (hits, _ensure_utc_dt(art.get("published_at") or art.get("fetched_at")), art)
+                (hits, ensure_utc(art.get("published_at") or art.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)), art)
             )
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in scored[:MAX_QA_ARTICLES]]
@@ -270,9 +261,7 @@ def _load_global_or_channel_articles(
     eff_channel = request.channel_key or (
         request.scope_id if request.scope_type == "channel" else None
     )
-    eff_embedder = embedder or (
-        SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-    )
+    eff_embedder = embedder or build_embedder(settings)
     if eff_embedder is not None and getattr(stores, "qdrant", None) is not None:
         try:
             q_vec = eff_embedder.embed_texts([request.question])[0]
@@ -323,7 +312,7 @@ def _persist_and_build_reply(
             "model": model,
             "latency_ms": latency_ms,
             "created_at": ref_now,
-            "schema_version": "0.5",
+            "schema_version": CURRENT_SCHEMA_VERSION,
         }
     )
     return {
@@ -353,11 +342,7 @@ def answer_question(
 ) -> dict[str, Any]:
     """Execute double Fail-Closed in-corpus cited Q&A with budget guard and citation audit."""
     started = time.perf_counter()
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
-    else:
-        ref_now = ref_now.astimezone(timezone.utc)
+    ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
     qa_id = f"qa_{uuid.uuid4().hex[:12]}"
@@ -408,8 +393,8 @@ def answer_question(
             ref_now=ref_now,
         )
 
-    if not BudgetGuard.check_and_allow(stores, settings, now=ref_now):
-        BudgetGuard.record_usage(stores, settings, blocked=True, now=ref_now)
+    if not check_budget_allowed(stores, settings, now=ref_now):
+        record_budget_blocked(stores, settings, now=ref_now)
         return {
             "ok": False,
             "error_code": "AI_BUDGET_EXCEEDED",
@@ -417,7 +402,7 @@ def answer_question(
         }
 
     corpus, lookup, _source_ids_by_cite = build_numbered_corpus(articles)
-    eff_llm = llm or DeepSeekLlmClient(settings)
+    eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     user_prompt = (
         f"scope_type={request.scope_type} | scope_id={request.scope_id or ''}\n"
         f"读者提问：{request.question}\n\n"
@@ -425,25 +410,18 @@ def answer_question(
     )
 
     try:
-        raw_resp = eff_llm.complete_json(
-            _QA_SYSTEM_PROMPT,
-            user_prompt,
-            model=settings.stage2_model,
-            temperature=0.1,
-            max_tokens=settings.stage2_max_tokens,
-        )
-        p_tok, c_tok = estimate_usage_tokens(
-            eff_llm, f"{_QA_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
-        )
-        BudgetGuard.record_usage(
+        _raw_resp, parsed = complete_json_and_record_usage(
             stores,
             settings,
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
+            eff_llm,
+            system_prompt=_QA_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            model=settings.stage2_model,
             operation="ai_qa",
+            temperature=0.1,
+            max_tokens=settings.stage2_max_tokens,
             now=ref_now,
         )
-        parsed = parse_json_object(raw_resp)
     except Exception as exc:
         logger.warning("QA LLM completion/parse failed qa_id=%s err=%s", qa_id, exc)
         return {
@@ -513,7 +491,7 @@ def answer_question(
             latency_ms=latency_ms,
             ref_now=ref_now,
         )
-    if has_investment_advice_signal(combined_output):
+    if _safety_mod.has_investment_advice_signal(combined_output):
         latency_ms = int((time.perf_counter() - started) * 1000)
         return _persist_and_build_reply(
             stores,
@@ -533,9 +511,7 @@ def answer_question(
     audited_answer = sanitize_leader_names(audited_answer)
     for kp in audited_kps:
         kp["text"] = sanitize_leader_names(str(kp.get("text") or ""))
-    for cite in citations:
-        cite["title"] = sanitize_leader_names(str(cite.get("title") or ""))
-        cite["verbatim_quote"] = sanitize_leader_names(str(cite.get("verbatim_quote") or ""))
+    sanitize_citations(citations)
 
     insufficient = bool(parsed.get("insufficient_evidence")) or (
         not audited_answer and not citations

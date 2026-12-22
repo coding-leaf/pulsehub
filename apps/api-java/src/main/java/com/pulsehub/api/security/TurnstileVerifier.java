@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import org.slf4j.Logger;
@@ -96,6 +98,13 @@ public class TurnstileVerifier {
                     request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
             );
+            if (response.statusCode() >= 500) {
+                log.warn("Turnstile verification upstream error HTTP {}", response.statusCode());
+                throw new PulseHubException(
+                        ErrorCode.DEPENDENCY_UNAVAILABLE,
+                        "human verification service unavailable"
+                );
+            }
             if (response.statusCode() != 200) {
                 log.warn("Turnstile verification returned HTTP {}", response.statusCode());
                 throw new PulseHubException(ErrorCode.BAD_REQUEST, "human verification failed");
@@ -110,10 +119,16 @@ public class TurnstileVerifier {
             throw ex;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new PulseHubException(ErrorCode.BAD_REQUEST, "human verification interrupted");
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "human verification interrupted", ex);
+        } catch (HttpTimeoutException ex) {
+            log.warn("Turnstile verification timed out: {}", ex.getMessage());
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "human verification service timed out", ex);
+        } catch (IOException ex) {
+            log.warn("Turnstile verification network error: {}", ex.getMessage());
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "human verification service unavailable", ex);
         } catch (Exception ex) {
             log.warn("Turnstile verification error: {}", ex.getMessage());
-            throw new PulseHubException(ErrorCode.BAD_REQUEST, "human verification failed");
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "human verification failed", ex);
         }
     }
 

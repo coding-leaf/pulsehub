@@ -15,12 +15,15 @@ import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.SecretBox;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import com.pulsehub.api.domain.UserDocument;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,12 +35,12 @@ public class NotificationChannelService {
 
     private static final Set<String> CREATABLE_TYPES = Set.of("feishu", "dingtalk", "wecom", "email");
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final NotificationChannelRepository channelRepository;
     private final SecretBox secretBox;
     private final WebhookUrlValidator webhookUrlValidator;
-    private final WebhookClient webhookClient;
-    private final MailSender mailSender;
+    private final ExternalNotificationDispatcher dispatcher;
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
     private final PulseHubProperties properties;
@@ -55,11 +58,41 @@ public class NotificationChannelService {
         this.channelRepository = channelRepository;
         this.secretBox = secretBox;
         this.webhookUrlValidator = webhookUrlValidator;
-        this.webhookClient = webhookClient;
-        this.mailSender = mailSender;
+        this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
+    }
+
+    public static String generateHexToken(int numBytes) {
+        byte[] bytes = new byte[numBytes];
+        SECURE_RANDOM.nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
+    }
+
+    public static void ensureDefaultInAppChannel(
+            NotificationChannelRepository channelRepository,
+            UserDocument user,
+            Instant now
+    ) {
+        if (channelRepository.existsByUserIdAndChannelType(user.userId(), "in_app")) {
+            return;
+        }
+        channelRepository.save(new NotificationChannelDocument(
+                null,
+                "nch_" + generateHexToken(12),
+                user.userId(),
+                user.workspaceId(),
+                "in_app",
+                "站内消息中心",
+                "站内消息中心",
+                null,
+                true,
+                true,
+                now,
+                now,
+                NotificationChannelDocument.CURRENT_SCHEMA_VERSION
+        ));
     }
 
     public List<NotificationChannelResponse> listChannels(String userId) {
@@ -97,7 +130,7 @@ public class NotificationChannelService {
                 false,
                 now,
                 now,
-                "0.3"
+                NotificationChannelDocument.CURRENT_SCHEMA_VERSION
         );
         return toResponse(channelRepository.save(doc));
     }
@@ -142,7 +175,7 @@ public class NotificationChannelService {
                 verified,
                 existing.createdAt(),
                 Instant.now(),
-                "0.3"
+                NotificationChannelDocument.CURRENT_SCHEMA_VERSION
         );
         return toResponse(channelRepository.save(updated));
     }
@@ -169,31 +202,17 @@ public class NotificationChannelService {
         }
 
         quotaService.consume(user.userId(), user.planTier(), QuotaMetric.WEBHOOK_PUSHES);
-        String rawTarget = secretBox.decrypt(channel.targetEncrypted());
-        if (rawTarget == null || rawTarget.isBlank()) {
-            return new ChannelTestResponse(channel.channelConfigId(), channel.channelType(), false, "渠道目标配置缺失");
-        }
-
         String testText = "【PulseHub 脉络智汇】推送渠道已连接成功！后续您关注的主题雷达有新进展时，提醒将发送到此处。\n前往 PulseHub："
                 + properties.webBaseUrl();
-        boolean delivered;
-        String detail;
-
-        if ("email".equals(channel.channelType())) {
-            MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
-                    rawTarget,
-                    "【PulseHub 脉络智汇】推送渠道测试邮件",
-                    testText
-            ));
-            delivered = result.delivered();
-            detail = result.detail();
-        } else {
-            WebhookClient.WebhookSendResult result = webhookClient.sendText(
-                    new WebhookClient.WebhookSendCommand(channel.channelType(), rawTarget, testText)
-            );
-            delivered = result.delivered();
-            detail = result.message();
-        }
+        ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
+                channel,
+                "【PulseHub 脉络智汇】推送渠道测试邮件",
+                testText,
+                "渠道凭据解密失败，请重新保存渠道配置",
+                "渠道目标配置缺失"
+        );
+        boolean delivered = result.delivered();
+        String detail = delivered ? ("email".equals(channel.channelType()) ? "测试邮件已发送" : "推送测试成功") : result.errorMessage();
 
         if (delivered && !channel.verified()) {
             channelRepository.save(new NotificationChannelDocument(
@@ -209,7 +228,7 @@ public class NotificationChannelService {
                     true,
                     channel.createdAt(),
                     Instant.now(),
-                    "0.3"
+                    NotificationChannelDocument.CURRENT_SCHEMA_VERSION
             ));
         }
 

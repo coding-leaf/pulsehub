@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
+import { formatApiErrorMessage } from '@/services/api';
 import {
   createAdminChannel,
   fetchAdminChannels,
-  patchAdminChannel,
+  updateAdminChannel,
 } from '@/services/admin';
 import type { AdminChannelItem } from '@/types/admin';
 import { formatDateTime } from '@/utils/format';
@@ -115,19 +115,18 @@ function closeModal(): void {
 }
 
 function mapChannelError(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) {
-    const lower = err.message.toLowerCase();
-    if (lower.includes('business_industry') || lower.includes('compliance')) {
-      return LOCKED_COMPLIANCE_HINT;
-    }
-    if (lower.includes('already') || lower.includes('exist') || lower.includes('duplicate')) {
-      return '该频道标识 (channel_key) 已存在，请更换后重试';
-    }
-    if (err.isNotFound) {
-      return '未找到目标频道，可能已被修改';
-    }
-  }
-  return formatApiErrorMessage(err, fallback);
+  return formatApiErrorMessage(err, fallback, {
+    notFound: '未找到目标频道，可能已被修改',
+    match(_apiErr, lower) {
+      if (lower.includes('business_industry') || lower.includes('compliance')) {
+        return LOCKED_COMPLIANCE_HINT;
+      }
+      if (lower.includes('already') || lower.includes('exist') || lower.includes('duplicate')) {
+        return '该频道标识 (channel_key) 已存在，请更换后重试';
+      }
+      return null;
+    },
+  });
 }
 
 async function handleToggleEnabled(item: AdminChannelItem): Promise<void> {
@@ -135,7 +134,7 @@ async function handleToggleEnabled(item: AdminChannelItem): Promise<void> {
   togglingKey.value = item.channel_key;
   feedback.value = null;
   try {
-    const updated = await patchAdminChannel(item.channel_key, { enabled: !item.enabled });
+    const updated = await updateAdminChannel(item.channel_key, { enabled: !item.enabled });
     channels.value = channels.value.map((ch) =>
       ch.channel_key === updated.channel_key ? updated : ch,
     );
@@ -207,7 +206,7 @@ async function handleSubmit(): Promise<void> {
         text: `已新建频道「${created.display_name}」(${created.channel_key})`,
       };
     } else {
-      const updated = await patchAdminChannel(form.channel_key, {
+      const updated = await updateAdminChannel(form.channel_key, {
         display_name: displayName,
         description,
         sort_order: sortOrder,

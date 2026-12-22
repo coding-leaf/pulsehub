@@ -5,50 +5,14 @@ from __future__ import annotations
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Protocol, Sequence
+from typing import Any, Sequence
 
 from pydantic import BaseModel
 
+from pulsehub_worker.ai.embedder import Embedder, SiliconFlowEmbedder
 from pulsehub_worker.config import WorkerSettings
-
-
-class Embedder(Protocol):
-    """Protocol for text embedding providers."""
-
-    def embed_texts(self, texts: Sequence[str]) -> list[list[float]]: ...
-
-
-class SiliconFlowEmbedder:
-    """OpenAI-compatible BAAI/bge-m3 batch embedder via SiliconFlow."""
-
-    def __init__(self, settings: WorkerSettings, *, batch_size: int = 16) -> None:
-        self.settings = settings
-        self.batch_size = batch_size
-        self._client: Any | None = None
-
-    def _get_client(self) -> Any:
-        if self._client is None:
-            from openai import OpenAI
-
-            self._client = OpenAI(
-                base_url=self.settings.siliconflow_base_url,
-                api_key=self.settings.siliconflow_api_key or "missing-key",
-            )
-        return self._client
-
-    def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
-        if not texts:
-            return []
-        client = self._get_client()
-        vectors: list[list[float]] = []
-        for idx in range(0, len(texts), self.batch_size):
-            batch = [t[:500] for t in texts[idx : idx + self.batch_size]]
-            response = client.embeddings.create(
-                model=self.settings.embedding_model,
-                input=batch,
-            )
-            vectors.extend([list(item.embedding) for item in response.data])
-        return vectors
+from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
+from pulsehub_worker.utils.time import ensure_utc
 
 
 class ClusterRunStats(BaseModel):
@@ -84,11 +48,7 @@ def _compute_heat_score(distinct_sources: int, article_count: int) -> float:
 
 
 def _ensure_utc(dt: datetime | None, fallback: datetime) -> datetime:
-    if dt is None:
-        return fallback
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    return ensure_utc(dt, fallback) or fallback
 
 
 def _upsert_qdrant_point(
@@ -99,16 +59,7 @@ def _upsert_qdrant_point(
 ) -> None:
     if getattr(stores, "qdrant", None) is None:
         return
-    try:
-        from qdrant_client.models import PointStruct
-
-        point: Any = PointStruct(id=point_id, vector=vector, payload=payload)
-    except Exception:
-        point = {"id": point_id, "vector": vector, "payload": payload}
-    stores.qdrant.upsert(
-        collection_name=stores.qdrant_collection,
-        points=[point],
-    )
+    stores.qdrant_store.upsert_article_vector(point_id, vector, payload)
 
 
 def cluster_new_articles(
@@ -274,7 +225,7 @@ def cluster_new_articles(
                         "safety_reason": "",
                         "summary_status": "pending",
                         "first_seen_at": pub_dt,
-                        "schema_version": "0.2",
+                        "schema_version": CURRENT_MONGO_SCHEMA_VERSION,
                     },
                 },
                 upsert=True,
@@ -315,7 +266,7 @@ def cluster_new_articles(
                 "first_seen_at": pub_dt,
                 "last_active_at": max(pub_dt, ref_now),
                 "updated_at": ref_now,
-                "schema_version": "0.2",
+                "schema_version": CURRENT_MONGO_SCHEMA_VERSION,
             }
             stores.event_clusters.update_one(
                 {"cluster_id": target_cluster_id},

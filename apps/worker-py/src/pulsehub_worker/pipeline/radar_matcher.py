@@ -5,29 +5,25 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from pulsehub_worker.bus.streams import (
+    CURRENT_SCHEMA_VERSION,
     STREAM_RADAR_MATCHES,
+    RadarSyncPayload,
     StreamEnvelope,
+    generate_trace_id,
     publish_event,
 )
 from pulsehub_worker.config import WorkerSettings
+from pulsehub_worker.pipeline import clustering as _clustering_mod
 from pulsehub_worker.pipeline.clustering import (
     Embedder,
-    SiliconFlowEmbedder,
     _cosine_similarity,
     _l2_normalize,
-)
-from pulsehub_worker.storage.stores import (
-    QDRANT_ARTICLES_COLLECTION,
-    QDRANT_RADARS_COLLECTION,
-    MongoStore,
-    QdrantStore,
 )
 
 logger = logging.getLogger(__name__)
@@ -195,16 +191,6 @@ def build_event_text(event: Mapping[str, Any]) -> str:
     return f"{title}\n{lead}".strip()[:500]
 
 
-def _stores_pair(stores: Any) -> tuple[MongoStore, QdrantStore]:
-    mongo_store = getattr(stores, "mongo_store", None) or MongoStore(stores.mongo_db)
-    qdrant_store = getattr(stores, "qdrant_store", None) or QdrantStore(
-        stores.qdrant,
-        articles_collection=getattr(stores, "qdrant_collection", QDRANT_ARTICLES_COLLECTION),
-        radars_collection=getattr(stores, "radars_collection", QDRANT_RADARS_COLLECTION),
-    )
-    return mongo_store, qdrant_store
-
-
 def _embed_single(
     text: str,
     settings: WorkerSettings,
@@ -217,7 +203,7 @@ def _embed_single(
         if not (settings.siliconflow_api_key and settings.siliconflow_api_key.strip()):
             logger.warning("SiliconFlow API key missing; degrading radar matching to lexical-only")
             return None
-        active_embedder = SiliconFlowEmbedder(settings)
+        active_embedder = _clustering_mod.SiliconFlowEmbedder(settings)
 
     try:
         vectors = active_embedder.embed_texts([text])
@@ -315,7 +301,7 @@ def _publish_radar_match(
         payload=payload,
         producer="worker-py",
         trace_id=trace_id,
-        schema_version="0.3",
+        schema_version=CURRENT_SCHEMA_VERSION,
     )
     publish_event(stores.redis, STREAM_RADAR_MATCHES, envelope)
     return payload
@@ -330,10 +316,11 @@ def sync_radar_rule(
     backfill_top_k: int = 5,
 ) -> RadarSyncOutcome:
     """Handle pulse:radar_sync events (radar.upserted / radar.deleted) + 72h safe backfill."""
-    mongo_store, qdrant_store = _stores_pair(stores)
+    mongo_store, qdrant_store = stores.mongo_store, stores.qdrant_store
     settings = getattr(stores, "settings", None) or WorkerSettings()
     payload = envelope.payload_dict()
-    radar_id = str(payload["radar_id"])
+    validated = RadarSyncPayload.model_validate(payload)
+    radar_id = validated.radar_id
     point_id = radar_point_id(radar_id)
 
     if envelope.event_type == "radar.deleted":
@@ -427,9 +414,9 @@ def match_event_against_radars(
     trace_id: str | None = None,
 ) -> RadarMatchReport:
     """Match a passed Stage-2 event against enabled radars via Qdrant + MongoDB lexical fallback."""
-    mongo_store, qdrant_store = _stores_pair(stores)
+    mongo_store, qdrant_store = stores.mongo_store, stores.qdrant_store
     settings = getattr(stores, "settings", None) or WorkerSettings()
-    eff_trace = trace_id or f"tr_{uuid.uuid4().hex[:12]}"
+    eff_trace = trace_id or generate_trace_id()
 
     event = mongo_store.get_event_for_matching(cluster_id)
     if event is None or event.get("safety_status") != "passed":

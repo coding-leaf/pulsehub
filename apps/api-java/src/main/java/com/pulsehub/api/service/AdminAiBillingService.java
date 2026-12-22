@@ -39,7 +39,7 @@ public class AdminAiBillingService {
     public static final String COLLECTION_CONFIG = "ai_budget_config";
     public static final String COLLECTION_DAILY = "ai_budget_daily";
     public static final String GLOBAL_CONFIG_ID = "global";
-    public static final String SCHEMA_VERSION = "0.6";
+    public static final String SCHEMA_VERSION = "1.0";
 
     public static final double DEFAULT_DAILY_BUDGET_USD = 5.0;
     public static final long DEFAULT_DAILY_TOKEN_LIMIT = 2_000_000L;
@@ -60,6 +60,47 @@ public class AdminAiBillingService {
 
     public AdminAiBudgetConfigPayload getConfig() {
         return findStoredConfig().orElseGet(AdminAiBillingService::defaultConfig);
+    }
+
+    public com.pulsehub.api.api.dto.AdminAiBudgetPayload resetAiBudgetCircuit() {
+        String todayUtc = LocalDate.ofInstant(Instant.now(), ZoneOffset.UTC).toString();
+        Document configDoc = mongoTemplate.findOne(
+                Query.query(Criteria.where("_id").is(GLOBAL_CONFIG_ID)),
+                Document.class,
+                COLLECTION_CONFIG
+        );
+        boolean emergencyStop = configDoc != null && Boolean.TRUE.equals(configDoc.get("emergency_stop"));
+        double configuredLimit = configDoc != null
+                ? toDouble(configDoc.get("daily_budget_usd"), 0.0)
+                : 0.0;
+        boolean hasConfiguredLimit = configuredLimit > 0.0;
+        double fallbackLimit = hasConfiguredLimit ? configuredLimit : DEFAULT_DAILY_BUDGET_USD;
+
+        Document updated = mongoTemplate.findAndModify(
+                Query.query(Criteria.where("day").is(todayUtc)),
+                new Update()
+                        .set("circuit_open", false)
+                        .set("updated_at", Instant.now()),
+                FindAndModifyOptions.options().returnNew(true),
+                Document.class,
+                COLLECTION_DAILY
+        );
+        if (updated == null) {
+            return new com.pulsehub.api.api.dto.AdminAiBudgetPayload(
+                    todayUtc, false, 0.0, fallbackLimit, emergencyStop);
+        }
+        double totalCost = toDouble(updated.get("total_cost_usd"), 0.0);
+        double docLimit = toDouble(updated.get("budget_limit_usd"), 0.0);
+        double resolvedLimit = hasConfiguredLimit
+                ? configuredLimit
+                : (docLimit > 0.0 ? docLimit : DEFAULT_DAILY_BUDGET_USD);
+        return new com.pulsehub.api.api.dto.AdminAiBudgetPayload(
+                asString(updated.get("day"), todayUtc),
+                Boolean.TRUE.equals(updated.get("circuit_open")),
+                totalCost,
+                resolvedLimit,
+                emergencyStop
+        );
     }
 
     /**
@@ -561,32 +602,19 @@ public class AdminAiBillingService {
     }
 
     private static String asString(Object value, String fallback) {
-        return value != null ? value.toString() : fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.asString(value, fallback);
     }
 
     private static long toLong(Object value, long fallback) {
-        return value instanceof Number number ? number.longValue() : fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toLong(value, fallback);
     }
 
     private static double toDouble(Object value, double fallback) {
-        return value instanceof Number number ? number.doubleValue() : fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toDouble(value, fallback);
     }
 
     private static Instant toInstant(Object value) {
-        if (value instanceof Instant instant) {
-            return instant;
-        }
-        if (value instanceof Date date) {
-            return date.toInstant();
-        }
-        if (value instanceof String str && !str.isBlank()) {
-            try {
-                return Instant.parse(str);
-            } catch (Exception ignored) {
-                return null;
-            }
-        }
-        return null;
+        return com.pulsehub.api.common.BsonDocumentUtils.toInstant(value);
     }
 
     private static final class OperationAccumulator {

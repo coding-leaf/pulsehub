@@ -20,7 +20,6 @@ import com.pulsehub.api.api.dto.AdminDlqReplayPayload;
 import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminPipelineRunItem;
 import com.pulsehub.api.api.dto.AdminSafetyStatsPayload;
-import com.pulsehub.api.api.dto.AdminSourceItem;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.messaging.OpsCommandPublisher;
@@ -74,95 +73,6 @@ class AdminOpsServiceTest {
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         opsCommandPublisher = new OpsCommandPublisher(redisTemplate, objectMapper);
         service = new AdminOpsService(mongoTemplate, redisTemplate, opsCommandPublisher, rateLimiter, objectMapper);
-    }
-
-    @Test
-    void listSourcesSortsByRegionChannelAndSourceId() {
-        Document s1 = new Document("source_id", "reuters_tech")
-                .append("name", "Reuters Tech")
-                .append("region", "overseas")
-                .append("connector_type", "rss")
-                .append("default_channel_key", "ai_tech")
-                .append("use_proxy", true)
-                .append("max_items_per_run", 20)
-                .append("enabled", true)
-                .append("circuit_state", "open")
-                .append("failure_count", 4);
-        Document s2 = new Document("source_id", "ithome")
-                .append("name", "IT之家")
-                .append("region", "domestic")
-                .append("connector_type", "rss")
-                .append("default_channel_key", "ai_tech")
-                .append("use_proxy", false)
-                .append("max_items_per_run", 30)
-                .append("enabled", true)
-                .append("circuit_state", "closed")
-                .append("failure_count", 0);
-        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("sources")))
-                .thenReturn(List.of(s1, s2));
-
-        List<AdminSourceItem> result = service.listSources();
-
-        assertThat(result).extracting(AdminSourceItem::sourceId).containsExactly("ithome", "reuters_tech");
-        assertThat(result.get(1).useProxy()).isTrue();
-        assertThat(result.get(1).circuitState()).isEqualTo("open");
-    }
-
-    @Test
-    void updateSourceEnabledThrows40401WhenSourceMissing() {
-        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
-                eq(Document.class), eq("sources"))).thenReturn(null);
-
-        assertThatThrownBy(() -> service.updateSourceEnabled("missing_src", false))
-                .isInstanceOf(PulseHubException.class)
-                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void resetSourceCircuitResetsMongoFieldsAndPublishesOpsEnvelope() throws Exception {
-        Document updated = new Document("source_id", "36kr")
-                .append("name", "36氪")
-                .append("region", "domestic")
-                .append("connector_type", "rss")
-                .append("default_channel_key", "ai_tech")
-                .append("enabled", true)
-                .append("circuit_state", "closed")
-                .append("failure_count", 0);
-        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
-                eq(Document.class), eq("sources"))).thenReturn(updated);
-        when(streamOps.add(any(MapRecord.class), any(RedisStreamCommands.XAddOptions.class)))
-                .thenReturn(RecordId.of("1732548600000-0"));
-
-        AdminOpsCommandPayload result = service.resetSourceCircuit("36kr", "usr_admin_01");
-
-        assertThat(result.accepted()).isTrue();
-        assertThat(result.eventType()).isEqualTo("source.reset_circuit");
-        assertThat(result.sourceId()).isEqualTo("36kr");
-        assertThat(result.commandId()).startsWith("cmd_");
-
-        ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
-        verify(mongoTemplate).findAndModify(any(Query.class), updateCaptor.capture(), any(FindAndModifyOptions.class),
-                eq(Document.class), eq("sources"));
-        Document setDoc = updateCaptor.getValue().getUpdateObject().get("$set", Document.class);
-        assertThat(setDoc.getString("circuit_state")).isEqualTo("closed");
-        assertThat(setDoc.getInteger("failure_count")).isEqualTo(0);
-        assertThat(setDoc.containsKey("circuit_open_until")).isTrue();
-        assertThat(setDoc.get("circuit_open_until")).isNull();
-        assertThat(setDoc.containsKey("last_error")).isTrue();
-        assertThat(setDoc.get("last_error")).isNull();
-
-        ArgumentCaptor<MapRecord<String, String, String>> recordCaptor = ArgumentCaptor.forClass(MapRecord.class);
-        verify(streamOps).add(recordCaptor.capture(), any(RedisStreamCommands.XAddOptions.class));
-        MapRecord<String, String, String> published = recordCaptor.getValue();
-        assertThat(published.getStream()).isEqualTo(StreamTopics.OPS_COMMANDS);
-        assertThat(published.getValue().get("event_type")).isEqualTo("source.reset_circuit");
-        assertThat(published.getValue().get("schema_version")).isEqualTo("1.0");
-        assertThat(published.getValue().get("producer")).isEqualTo("api-java");
-        var payloadJson = objectMapper.readTree(published.getValue().get("payload"));
-        assertThat(payloadJson.get("command_id").asText()).isEqualTo(result.commandId());
-        assertThat(payloadJson.get("source_id").asText()).isEqualTo("36kr");
-        assertThat(payloadJson.get("operator_id").asText()).isEqualTo("usr_admin_01");
     }
 
     @Test

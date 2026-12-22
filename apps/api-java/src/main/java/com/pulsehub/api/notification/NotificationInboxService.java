@@ -42,9 +42,7 @@ public class NotificationInboxService {
     private final DeliveryLogRepository deliveryLogRepository;
     private final EventRepository eventRepository;
     private final NotificationChannelRepository channelRepository;
-    private final SecretBox secretBox;
-    private final MailSender mailSender;
-    private final WebhookClient webhookClient;
+    private final ExternalNotificationDispatcher dispatcher;
     private final SlidingWindowRateLimiter rateLimiter;
     private final PulseHubProperties properties;
 
@@ -63,9 +61,7 @@ public class NotificationInboxService {
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
         this.channelRepository = channelRepository;
-        this.secretBox = secretBox;
-        this.mailSender = mailSender;
-        this.webhookClient = webhookClient;
+        this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.rateLimiter = rateLimiter;
         this.properties = properties;
     }
@@ -169,41 +165,23 @@ public class NotificationInboxService {
         }
         NotificationChannelDocument channel = channelOpt.get();
 
-        String rawTarget = secretBox.decrypt(channel.targetEncrypted());
-        if (rawTarget == null || rawTarget.isBlank()) {
-            DeliveryLogDocument failedDoc = updateRetryOutcome(deliveryId, "failed", "通知渠道目标配置无效", null);
-            return toItemResponse(failedDoc != null ? failedDoc : claimed);
-        }
-
         String messageText = buildRetryMessage(claimed, passedEvent);
-        boolean delivered;
-        String errorMessage = null;
-        if ("email".equals(channel.channelType())) {
-            String subject = passedEvent != null
-                    ? "【PulseHub 追踪进展】" + claimed.radarName() + "：" + passedEvent.title()
-                    : "【PulseHub 每日追踪简报】" + claimed.radarName();
-            MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
-                    rawTarget,
-                    subject,
-                    messageText
-            ));
-            delivered = result.delivered();
-            if (!delivered) {
-                errorMessage = (result.detail() != null && !result.detail().isBlank())
-                        ? result.detail()
-                        : "邮件推送失败，请稍后重试";
-            }
-        } else {
-            WebhookClient.WebhookSendResult result = webhookClient.sendText(
-                    new WebhookClient.WebhookSendCommand(channel.channelType(), rawTarget, messageText)
-            );
-            delivered = result.delivered();
-            if (!delivered) {
-                errorMessage = (result.message() != null && !result.message().isBlank())
-                        ? result.message()
-                        : "Webhook 推送失败，请检查配置后重试";
-            }
-        }
+        String subject = passedEvent != null
+                ? "【PulseHub 追踪进展】" + claimed.radarName() + "：" + passedEvent.title()
+                : "【PulseHub 每日追踪简报】" + claimed.radarName();
+        ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
+                channel,
+                subject,
+                messageText,
+                "通知渠道凭据解密失败，请重新配置",
+                "通知渠道目标配置无效"
+        );
+        boolean delivered = result.delivered();
+        String errorMessage = delivered
+                ? null
+                : (result.errorMessage() != null && !result.errorMessage().isBlank())
+                        ? result.errorMessage()
+                        : ("email".equals(channel.channelType()) ? "邮件推送失败，请稍后重试" : "Webhook 推送失败，请检查配置后重试");
 
         DeliveryLogDocument finalDoc = updateRetryOutcome(
                 deliveryId,

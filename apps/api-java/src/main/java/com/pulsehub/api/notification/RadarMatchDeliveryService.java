@@ -51,9 +51,7 @@ public class RadarMatchDeliveryService {
     private final DeliveryLogRepository deliveryLogRepository;
     private final MongoTemplate mongoTemplate;
     private final QuotaService quotaService;
-    private final SecretBox secretBox;
-    private final WebhookClient webhookClient;
-    private final MailSender mailSender;
+    private final ExternalNotificationDispatcher dispatcher;
     private final PulseHubProperties properties;
 
     public RadarMatchDeliveryService(
@@ -78,9 +76,7 @@ public class RadarMatchDeliveryService {
         this.deliveryLogRepository = deliveryLogRepository;
         this.mongoTemplate = mongoTemplate;
         this.quotaService = quotaService;
-        this.secretBox = secretBox;
-        this.webhookClient = webhookClient;
-        this.mailSender = mailSender;
+        this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.properties = properties;
     }
 
@@ -192,7 +188,7 @@ public class RadarMatchDeliveryService {
                 null,
                 isInApp ? now : null,
                 now,
-                "0.8"
+                DeliveryLogDocument.CURRENT_SCHEMA_VERSION
         );
 
         DeliveryLogDocument saved;
@@ -217,42 +213,21 @@ public class RadarMatchDeliveryService {
             throw ex;
         }
 
-        String rawTarget = secretBox.decrypt(channel.targetEncrypted());
-        if (isBlank(rawTarget)) {
-            updateDeliveryStatus(saved.deliveryId(), "failed", 1, "missing encrypted target", null);
-            return;
-        }
-
         String messageText = formatExternalNotification(radar, event, match);
-        boolean delivered;
-        String errorMessage = null;
-
-        if ("email".equals(channel.channelType())) {
-            MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
-                    rawTarget,
-                    "【PulseHub 追踪进展】" + radar.name() + "：" + event.title(),
-                    messageText
-            ));
-            delivered = result.delivered();
-            if (!delivered) {
-                errorMessage = result.detail();
-            }
-        } else {
-            WebhookClient.WebhookSendResult result = webhookClient.sendText(
-                    new WebhookClient.WebhookSendCommand(channel.channelType(), rawTarget, messageText)
-            );
-            delivered = result.delivered();
-            if (!delivered) {
-                errorMessage = result.message();
-            }
-        }
+        ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
+                channel,
+                "【PulseHub 追踪进展】" + radar.name() + "：" + event.title(),
+                messageText,
+                "encrypted target decrypt failed",
+                "missing encrypted target"
+        );
 
         updateDeliveryStatus(
                 saved.deliveryId(),
-                delivered ? "sent" : "failed",
+                result.delivered() ? "sent" : "failed",
                 1,
-                errorMessage,
-                delivered ? Instant.now() : null
+                result.errorMessage(),
+                result.delivered() ? Instant.now() : null
         );
     }
 
@@ -285,7 +260,7 @@ public class RadarMatchDeliveryService {
                     reason,
                     null,
                     Instant.now(),
-                    "0.3"
+                    DeliveryLogDocument.CURRENT_SCHEMA_VERSION
             ));
         } catch (DuplicateKeyException ignored) {
             // Already recorded

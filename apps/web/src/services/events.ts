@@ -1,4 +1,4 @@
-import { ApiError, getAccessToken, requestApi } from '@/services/api';
+import { requestApi, requestText } from '@/services/api';
 import type {
   ChannelItem,
   EventDetail,
@@ -40,32 +40,10 @@ export async function requestEventSummary(clusterId: string): Promise<SummaryReq
 }
 
 export async function downloadEventMarkdown(eventId: string, filename?: string): Promise<void> {
-  const headers: Record<string, string> = { Accept: 'text/markdown' };
-  const token = getAccessToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  const response = await fetch(`/api/v1/events/${encodeURIComponent(eventId)}/export.md`, {
-    headers,
-  });
-  if (!response.ok) {
-    const contentType = response.headers.get('content-type') ?? '';
-    let envelope: { code?: number; message?: string } | null = null;
-    if (contentType.includes('application/json')) {
-      try {
-        envelope = (await response.json()) as { code?: number; message?: string };
-      } catch {
-        envelope = null;
-      }
-    }
-    throw new ApiError(
-      envelope?.message || `HTTP ${response.status}`,
-      response.status,
-      envelope?.code,
-    );
-  }
-
-  const markdown = await response.text();
+  const markdown = await requestText(
+    `/api/v1/events/${encodeURIComponent(eventId)}/export.md`,
+    'text/markdown',
+  );
   const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
   const objectUrl = URL.createObjectURL(blob);
 

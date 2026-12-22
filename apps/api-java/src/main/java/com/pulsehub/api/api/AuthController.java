@@ -18,6 +18,7 @@ import com.pulsehub.api.api.dto.UserProfileResponse;
 import com.pulsehub.api.common.ApiResponse;
 import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -87,9 +88,8 @@ public class AuthController {
     @RequireAuth
     public ApiResponse<AuthTokenResponse> changePassword(
             @Valid @RequestBody ChangePasswordRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(authService.changePassword(user, request));
     }
 
@@ -97,9 +97,8 @@ public class AuthController {
     @RequireAuth
     public ApiResponse<LogoutResponse> logout(
             @RequestBody(required = false) LogoutRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(authService.logout(user, request));
     }
 
@@ -107,23 +106,20 @@ public class AuthController {
     @RequireAuth
     public ApiResponse<UserProfileResponse> updateProfile(
             @Valid @RequestBody UpdateProfileRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(authService.updateProfile(user, request));
     }
 
     @GetMapping("/me")
     @RequireAuth
-    public ApiResponse<AuthMeResponse> me(HttpServletRequest httpRequest) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+    public ApiResponse<AuthMeResponse> me(@CurrentUser AuthenticatedUser user) {
         return ApiResponse.ok(authService.getCurrentUser(user));
     }
 
     @PostMapping("/rss-token/rotate")
     @RequireAuth
-    public ApiResponse<RssTokenResponse> rotateRssToken(HttpServletRequest httpRequest) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+    public ApiResponse<RssTokenResponse> rotateRssToken(@CurrentUser AuthenticatedUser user) {
         return ApiResponse.ok(authService.rotateRssToken(user.userId()));
     }
 }

@@ -407,28 +407,15 @@ public class TrendQueryService {
     }
 
     private static Instant toInstant(Object value) {
-        if (value instanceof Instant instant) {
-            return instant;
-        }
-        if (value instanceof Date date) {
-            return date.toInstant();
-        }
-        if (value instanceof String str && !str.isBlank()) {
-            try {
-                return Instant.parse(str);
-            } catch (Exception ignored) {
-                return null;
-            }
-        }
-        return null;
+        return com.pulsehub.api.common.BsonDocumentUtils.toInstant(value);
     }
 
     private static double toDouble(Object value, double fallback) {
-        return value instanceof Number number ? number.doubleValue() : fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toDouble(value, fallback);
     }
 
     private static int toInt(Object value, int fallback) {
-        return value instanceof Number number ? number.intValue() : fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toInt(value, fallback);
     }
 
     private static double round2(double value) {

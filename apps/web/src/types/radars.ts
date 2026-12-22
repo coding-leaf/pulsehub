@@ -12,8 +12,6 @@ export interface RadarUpsertRequest {
   digest_schedule_time?: string;
 }
 
-export type RadarCreateRequest = RadarUpsertRequest;
-
 export interface RadarPatchRequest {
   name?: string;
   semantic_query?: string;

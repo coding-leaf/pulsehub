@@ -249,16 +249,10 @@ public class AdminOverviewService {
     }
 
     private static double toDouble(Object value, double fallback) {
-        if (value instanceof Number number) {
-            return number.doubleValue();
-        }
-        return fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toDouble(value, fallback);
     }
 
     private static long toLong(Object value, long fallback) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        return fallback;
+        return com.pulsehub.api.common.BsonDocumentUtils.toLong(value, fallback);
     }
 }

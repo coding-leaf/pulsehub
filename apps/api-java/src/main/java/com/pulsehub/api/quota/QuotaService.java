@@ -118,7 +118,7 @@ public class QuotaService {
                 .setOnInsert("used", 0)
                 .setOnInsert("limit", limit)
                 .setOnInsert("updated_at", Instant.now())
-                .setOnInsert("schema_version", "0.3");
+                .setOnInsert("schema_version", QuotaUsageDocument.CURRENT_SCHEMA_VERSION);
         try {
             mongoTemplate.upsert(identityQuery, initUpdate, QuotaUsageDocument.class);
         } catch (DuplicateKeyException ignored) {

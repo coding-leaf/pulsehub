@@ -22,5 +22,6 @@ public record OpsAlertConfigDocument(
 ) {
     public static final String COLLECTION = "ops_alert_config";
     public static final String DEFAULT_ID = "default";
-    public static final String SCHEMA_VERSION = "1.0";
+    public static final String CURRENT_SCHEMA_VERSION = "1.0";
+    public static final String SCHEMA_VERSION = CURRENT_SCHEMA_VERSION;
 }

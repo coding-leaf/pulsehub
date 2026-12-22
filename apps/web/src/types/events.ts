@@ -1,16 +1,12 @@
+import type { BaseChannelItem, PagePayload } from '@/types/common';
+
 export type SummaryStatus = 'pending' | 'generating' | 'ready' | 'failed';
 
 export type TimelineNodeType = '首发' | '权威发布' | '跟进' | '补充细节';
 
 export type EventSortOrder = 'heat' | 'latest';
 
-export interface ChannelItem {
-  channel_key: string;
-  display_name: string;
-  description: string;
-  sort_order: number;
-  enabled: boolean;
-}
+export type ChannelItem = BaseChannelItem;
 
 export interface EventListItem {
   event_id: string;
@@ -28,12 +24,7 @@ export interface EventListItem {
   updated_at: string;
 }
 
-export interface EventPagePayload {
-  page: number;
-  page_size: number;
-  total: number;
-  items: EventListItem[];
-}
+export type EventPagePayload = PagePayload<EventListItem>;
 
 export interface EventListQuery {
   channel_key?: string;

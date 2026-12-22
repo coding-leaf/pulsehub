@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from pulsehub_worker.config import WorkerSettings
+from pulsehub_worker.utils.time import ensure_utc, utc_day_str, utc_now
 
 logger = logging.getLogger(__name__)
 
 PROMPT_USD_PER_1M = 0.27
 COMPLETION_USD_PER_1M = 1.10
 DEFAULT_USD_TO_CNY_RATE = 7.20
-SCHEMA_VERSION = "0.6"
+SCHEMA_VERSION = "1.0"
 
 ALLOWED_OPERATIONS = (
     "stage1_screen",
@@ -23,10 +24,6 @@ ALLOWED_OPERATIONS = (
     "radar_digest",
     "other",
 )
-
-
-class BudgetCircuitOpenError(RuntimeError):
-    """Raised or signaled when ai_budget_daily has tripped its circuit breaker."""
 
 
 @dataclass(frozen=True)
@@ -69,7 +66,19 @@ def get_effective_budget_config(
             if isinstance(found, dict):
                 doc = found
         except Exception as exc:
-            logger.warning("Failed reading ai_budget_config; falling back to defaults: %s", exc)
+            logger.error(
+                "Failed reading ai_budget_config; failing closed (emergency_stop=True): %s",
+                exc,
+            )
+            return EffectiveBudgetConfig(
+                daily_budget_usd=0.0,
+                daily_token_limit=0,
+                prompt_usd_per_1m=PROMPT_USD_PER_1M,
+                completion_usd_per_1m=COMPLETION_USD_PER_1M,
+                usd_to_cny_rate=DEFAULT_USD_TO_CNY_RATE,
+                emergency_stop=True,
+                emergency_stop_reason="ai_budget_config_read_error",
+            )
 
     if doc is None:
         return EffectiveBudgetConfig(
@@ -108,22 +117,6 @@ def get_effective_budget_config(
     )
 
 
-def _utc_day_str(now: datetime | None = None) -> str:
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
-    else:
-        ref_now = ref_now.astimezone(timezone.utc)
-    return ref_now.strftime("%Y-%m-%d")
-
-
-def _ref_utc(now: datetime | None = None) -> datetime:
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        return ref_now.replace(tzinfo=timezone.utc)
-    return ref_now.astimezone(timezone.utc)
-
-
 def estimate_usage_tokens(
     llm: Any,
     prompt_text: str,
@@ -158,8 +151,8 @@ def check_budget_allowed(
     if eff.emergency_stop is True or eff.daily_budget_usd <= 0 or eff.daily_token_limit <= 0:
         return False
 
-    ref_now = _ref_utc(now)
-    day_str = _utc_day_str(ref_now)
+    ref_now = ensure_utc(now) or utc_now()
+    day_str = utc_day_str(ref_now)
     doc = stores.ai_budget_daily.find_one({"day": day_str})
     if doc is None:
         return True
@@ -194,8 +187,8 @@ def record_budget_blocked(
 ) -> dict[str, Any]:
     """Atomically increment blocked_count while keeping circuit_open accurate under emergency_stop."""
     eff = get_effective_budget_config(stores, settings)
-    ref_now = _ref_utc(now)
-    day_str = _utc_day_str(ref_now)
+    ref_now = ensure_utc(now) or utc_now()
+    day_str = utc_day_str(ref_now)
 
     existing = stores.ai_budget_daily.find_one({"day": day_str}) or {}
     used_usd = float(existing.get("total_cost_usd") or 0.0)
@@ -246,8 +239,8 @@ def record_ai_usage(
     """Atomically record token usage, USD cost, and per-operation breakdown, tripping circuit at limit."""
     eff = get_effective_budget_config(stores, settings)
     op = normalize_operation(operation)
-    ref_now = _ref_utc(now)
-    day_str = _utc_day_str(ref_now)
+    ref_now = ensure_utc(now) or utc_now()
+    day_str = utc_day_str(ref_now)
 
     p_tok = max(0, int(prompt_tokens))
     c_tok = max(0, int(completion_tokens))

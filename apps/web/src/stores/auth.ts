@@ -1,13 +1,13 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import { AUTH_TOKEN_STORAGE_KEY, ApiError, configureApiAuth } from '@/services/api';
+import { AUTH_TOKEN_STORAGE_KEY, ApiError, configureApiAuth, formatApiErrorMessage } from '@/services/api';
 import {
   changePasswordAccount,
   fetchAuthMe,
   loginAccount,
   logoutAccount,
   registerAccount,
-  rotateRssTokenApi,
+  rotateRssToken as rotateRssTokenRequest,
   updateUserProfile,
 } from '@/services/auth';
 import type {
@@ -53,6 +53,7 @@ export const useAuthStore = defineStore('auth', () => {
   const radarLimit = ref<number>(10);
   const rssUrl = ref<string>('');
   const hydrated = ref<boolean>(false);
+  const hydrateError = ref<string | null>(null);
   const loading = ref<boolean>(false);
 
   let hydratePromise: Promise<void> | null = null;
@@ -61,6 +62,19 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed<boolean>(() => Boolean(token.value && user.value));
   const isAdmin = computed<boolean>(() => user.value?.role === 'admin');
+  const hasTransientHydrateError = computed<boolean>(() =>
+    Boolean(token.value && !user.value && hydrateError.value),
+  );
+  const userInitial = computed<string>(() => {
+    const name = user.value?.display_name?.trim();
+    if (name) return name.slice(0, 1).toUpperCase();
+    const email = user.value?.email?.trim();
+    if (email) return email.slice(0, 1).toUpperCase();
+    return 'U';
+  });
+  const planTierLabel = computed<string>(() =>
+    user.value?.plan_tier === 'pro' ? '专业版' : '公测免费版',
+  );
 
   function clearSessionState(): void {
     token.value = null;
@@ -70,6 +84,7 @@ export const useAuthStore = defineStore('auth', () => {
     radarCount.value = 0;
     radarLimit.value = 10;
     rssUrl.value = '';
+    hydrateError.value = null;
     writeStoredToken(null);
   }
 
@@ -122,10 +137,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function hydrate(): Promise<void> {
     if (!token.value) {
+      hydrateError.value = null;
       hydrated.value = true;
       return;
     }
     if (hydrated.value && user.value) {
+      hydrateError.value = null;
       return;
     }
     if (hydratePromise) {
@@ -133,14 +150,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     loading.value = true;
+    hydrateError.value = null;
     hydratePromise = (async () => {
       try {
         await refreshMe();
+        hydrateError.value = null;
         hydrated.value = true;
       } catch (err) {
         if (err instanceof ApiError && err.isUnauthorized) {
           clearSessionState();
           hydrated.value = true;
+        } else {
+          // Transient 5xx/network error: keep token so the user isn't falsely bounced to /login.
+          hydrateError.value = formatApiErrorMessage(err, '暂时无法验证登录状态，请稍后重试');
         }
       } finally {
         loading.value = false;
@@ -151,30 +173,27 @@ export const useAuthStore = defineStore('auth', () => {
     return hydratePromise;
   }
 
-  async function login(payload: LoginRequest): Promise<void> {
-    const authPayload = await loginAccount(payload);
+  async function applyAuthTokenPayload(authPayload: AuthTokenPayload): Promise<void> {
     token.value = authPayload.access_token;
     user.value = authPayload.user;
     writeStoredToken(authPayload.access_token);
+    hydrateError.value = null;
     hydrated.value = true;
     try {
       await refreshMe();
     } catch {
-      // Login succeeded; supplemental profile refresh failure does not block navigation.
+      // Token update succeeded; supplemental profile refresh failure does not block navigation.
     }
+  }
+
+  async function login(payload: LoginRequest): Promise<void> {
+    const authPayload = await loginAccount(payload);
+    await applyAuthTokenPayload(authPayload);
   }
 
   async function register(payload: RegisterRequest): Promise<void> {
     const authPayload = await registerAccount(payload);
-    token.value = authPayload.access_token;
-    user.value = authPayload.user;
-    writeStoredToken(authPayload.access_token);
-    hydrated.value = true;
-    try {
-      await refreshMe();
-    } catch {
-      // Registration succeeded; supplemental profile refresh failure does not block navigation.
-    }
+    await applyAuthTokenPayload(authPayload);
   }
 
   async function logout(allDevices = false): Promise<void> {
@@ -201,20 +220,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function changePassword(payload: ChangePasswordRequest): Promise<AuthTokenPayload> {
     const authPayload = await changePasswordAccount(payload);
-    token.value = authPayload.access_token;
-    user.value = authPayload.user;
-    writeStoredToken(authPayload.access_token);
-    hydrated.value = true;
-    try {
-      await refreshMe();
-    } catch {
-      // Password update succeeded; supplemental profile refresh failure does not invalidate new token.
-    }
+    await applyAuthTokenPayload(authPayload);
     return authPayload;
   }
 
   async function rotateRssToken(): Promise<RssTokenPayload> {
-    const payload = await rotateRssTokenApi();
+    const payload = await rotateRssTokenRequest();
     rssUrl.value = payload.rss_url;
     return payload;
   }
@@ -232,9 +243,13 @@ export const useAuthStore = defineStore('auth', () => {
     radarLimit,
     rssUrl,
     hydrated,
+    hydrateError,
+    hasTransientHydrateError,
     loading,
     isAuthenticated,
     isAdmin,
+    userInitial,
+    planTierLabel,
     hydrate,
     login,
     register,

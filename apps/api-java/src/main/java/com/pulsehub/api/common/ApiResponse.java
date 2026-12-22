@@ -2,7 +2,6 @@ package com.pulsehub.api.common;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
-import java.util.UUID;
 
 /**
  * Unified REST response envelope shared across all /api/v1 endpoints.
@@ -20,7 +19,7 @@ public record ApiResponse<T>(
                 ErrorCode.OK.getCode(),
                 ErrorCode.OK.getDefaultMessage(),
                 data,
-                newTraceId(),
+                TraceContext.resolve(null),
                 Instant.now()
         );
     }
@@ -33,12 +32,8 @@ public record ApiResponse<T>(
                 errorCode.getCode(),
                 resolvedMessage,
                 null,
-                newTraceId(),
+                TraceContext.resolve(null),
                 Instant.now()
         );
-    }
-
-    private static String newTraceId() {
-        return "tr_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     }
 }

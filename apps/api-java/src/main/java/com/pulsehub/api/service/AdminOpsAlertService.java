@@ -261,58 +261,31 @@ public class AdminOpsAlertService {
         List<AlertCandidate> candidates = new ArrayList<>();
 
         if (mongoTemplate != null) {
-            try {
-                String todayUtc = LocalDate.ofInstant(now, ZoneOffset.UTC).toString();
-                Document budgetDoc = mongoTemplate.findOne(
-                        Query.query(Criteria.where("day").is(todayUtc)),
-                        Document.class,
-                        AdminAiBillingService.COLLECTION_DAILY
-                );
-                Document configDoc = mongoTemplate.findOne(
-                        Query.query(Criteria.where("_id").is(AdminAiBillingService.GLOBAL_CONFIG_ID)),
-                        Document.class,
-                        AdminAiBillingService.COLLECTION_CONFIG
-                );
-                boolean circuitOpen = budgetDoc != null && Boolean.TRUE.equals(budgetDoc.get("circuit_open"));
-                boolean emergencyStop = configDoc != null && Boolean.TRUE.equals(configDoc.get("emergency_stop"));
-                if (circuitOpen || emergencyStop) {
-                    candidates.add(new AlertCandidate(
-                            "ai_circuit_or_stop",
-                            "【PulseHub 运维告警】AI 熔断或一键急停已触发",
-                            "当前状态：circuit_open=" + circuitOpen + "，emergency_stop=" + emergencyStop
-                    ));
-                }
-
-                Instant since24h = now.minus(Duration.ofHours(24));
-                long failedRuns = mongoTemplate.count(
-                        Query.query(Criteria.where("status").is("failed").and("started_at").gte(since24h)),
-                        "pipeline_runs"
-                );
-                if (failedRuns > 0L) {
-                    candidates.add(new AlertCandidate(
-                            "pipeline_failed_24h",
-                            "【PulseHub 运维告警】采集流水线出现失败任务",
-                            "近 24 小时存在 " + failedRuns + " 次失败的采集/处理流水线运行，请登录管理后台排查。"
-                    ));
-                }
-            } catch (Exception ex) {
-                log.warn("Ops alert Mongo check failed: {}", ex.getMessage());
+            OpsSignalEvaluator.MongoSignals signals = OpsSignalEvaluator.evaluateMongoSignals(mongoTemplate, now);
+            if (signals.aiCircuitOpen() || signals.aiEmergencyStop()) {
+                candidates.add(new AlertCandidate(
+                        "ai_circuit_or_stop",
+                        "【PulseHub 运维告警】AI 熔断或一键急停已触发",
+                        "当前状态：circuit_open=" + signals.aiCircuitOpen() + "，emergency_stop=" + signals.aiEmergencyStop()
+                ));
+            }
+            if (signals.failedPipelineRuns24h() > 0L) {
+                candidates.add(new AlertCandidate(
+                        "pipeline_failed_24h",
+                        "【PulseHub 运维告警】采集流水线出现失败任务",
+                        "近 24 小时存在 " + signals.failedPipelineRuns24h() + " 次失败的采集/处理流水线运行，请登录管理后台排查。"
+                ));
             }
         }
 
         if (redisTemplate != null) {
-            try {
-                Long dlqLen = redisTemplate.opsForStream().size(StreamTopics.DLQ);
-                long dlqSize = dlqLen != null ? Math.max(0L, dlqLen) : 0L;
-                if (dlqSize >= effective.dlqThreshold()) {
-                    candidates.add(new AlertCandidate(
-                            "dlq_backlog",
-                            "【PulseHub 运维告警】DLQ 死信队列积压超阈值",
-                            "当前 pulse:dlq 长度 " + dlqSize + " 已达到阈值 " + effective.dlqThreshold() + "。"
-                    ));
-                }
-            } catch (Exception ex) {
-                log.warn("Ops alert DLQ check failed: {}", ex.getMessage());
+            long dlqSize = OpsSignalEvaluator.readDlqLength(redisTemplate);
+            if (dlqSize >= effective.dlqThreshold()) {
+                candidates.add(new AlertCandidate(
+                        "dlq_backlog",
+                        "【PulseHub 运维告警】DLQ 死信队列积压超阈值",
+                        "当前 pulse:dlq 长度 " + dlqSize + " 已达到阈值 " + effective.dlqThreshold() + "。"
+                ));
             }
         }
 
@@ -584,14 +557,14 @@ public class AdminOpsAlertService {
             attempted++;
             try {
                 String channelType = detectWebhookChannelType(cfg.webhookUrl());
-                WebhookClient.WebhookSendResult res = webhookClient.sendText(
-                        new WebhookClient.WebhookSendCommand(channelType, cfg.webhookUrl(), subject + "\n" + body)
-                );
+                var dispatcher = new com.pulsehub.api.notification.ExternalNotificationDispatcher(
+                        requireSecretBox(), mailSender, webhookClient);
+                var res = dispatcher.dispatchRaw(channelType, cfg.webhookUrl(), subject, subject + "\n" + body);
                 if (res.delivered()) {
                     succeeded++;
                     notes.add("Webhook(" + channelType + "): 成功");
                 } else {
-                    notes.add("Webhook(" + channelType + "): 失败(" + res.message() + ")");
+                    notes.add("Webhook(" + channelType + "): 失败(" + res.errorMessage() + ")");
                 }
             } catch (Exception ex) {
                 notes.add("Webhook: 失败(" + ex.getMessage() + ")");
@@ -601,12 +574,14 @@ public class AdminOpsAlertService {
         if (!cfg.email().isBlank() && mailSender != null) {
             attempted++;
             try {
-                MailSender.MailSendResult res = mailSender.send(new MailSender.MailMessage(cfg.email(), subject, body));
+                var dispatcher = new com.pulsehub.api.notification.ExternalNotificationDispatcher(
+                        requireSecretBox(), mailSender, webhookClient);
+                var res = dispatcher.dispatchRaw("email", cfg.email(), subject, body);
                 if (res.delivered()) {
                     succeeded++;
                     notes.add("Email: 成功");
                 } else {
-                    notes.add("Email: 失败(" + res.detail() + ")");
+                    notes.add("Email: 失败(" + res.errorMessage() + ")");
                 }
             } catch (Exception ex) {
                 notes.add("Email: 失败(" + ex.getMessage() + ")");
@@ -683,28 +658,7 @@ public class AdminOpsAlertService {
     }
 
     private static String detectOfficialWebhookChannelType(String webhookUrl) {
-        if (webhookUrl == null || webhookUrl.isBlank()) {
-            return null;
-        }
-        try {
-            String host = URI.create(webhookUrl.trim()).getHost();
-            if (host == null || host.isBlank()) {
-                return null;
-            }
-            String lower = host.toLowerCase(Locale.ROOT);
-            if ("open.feishu.cn".equals(lower) || "open.larksuite.com".equals(lower)) {
-                return "feishu";
-            }
-            if ("oapi.dingtalk.com".equals(lower)) {
-                return "dingtalk";
-            }
-            if ("qyapi.weixin.qq.com".equals(lower)) {
-                return "wecom";
-            }
-        } catch (Exception ignored) {
-            return null;
-        }
-        return null;
+        return WebhookUrlValidator.detectOfficialChannelType(webhookUrl);
     }
 
     record EffectiveHealthAlertSettings(

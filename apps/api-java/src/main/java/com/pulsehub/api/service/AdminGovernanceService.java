@@ -318,25 +318,8 @@ public class AdminGovernanceService {
                 ? existing.effectiveTokenVersion() + 1L
                 : existing.effectiveTokenVersion();
 
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                existing.passwordHash(),
-                targetRole,
-                targetPlanTier,
-                existing.preferredChannels(),
-                existing.rssToken(),
-                targetStatus,
-                existing.createdAt(),
-                Instant.now(),
-                existing.schemaVersion() != null ? existing.schemaVersion() : "0.7",
-                existing.effectiveEmailVerified(),
-                nextTokenVersion,
-                existing.passwordUpdatedAt()
-        );
+        UserDocument updated = existing.withGovernanceUpdate(
+                targetRole, targetPlanTier, targetStatus, nextTokenVersion, Instant.now());
         UserDocument saved = userRepository.save(updated);
 
         if (shouldBumpTokenVersion && authSessionService != null) {
@@ -384,25 +367,7 @@ public class AdminGovernanceService {
 
         long previousVersion = existing.effectiveTokenVersion();
         long nextVersion = previousVersion + 1L;
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                existing.passwordHash(),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                existing.rssToken(),
-                existing.status(),
-                existing.createdAt(),
-                Instant.now(),
-                existing.schemaVersion() != null ? existing.schemaVersion() : "0.7",
-                existing.effectiveEmailVerified(),
-                nextVersion,
-                existing.passwordUpdatedAt()
-        );
+        UserDocument updated = existing.withTokenVersion(nextVersion, Instant.now());
         UserDocument saved = userRepository.save(updated);
         if (authSessionService != null) {
             authSessionService.cacheTokenVersion(saved.userId(), nextVersion);
@@ -442,23 +407,7 @@ public class AdminGovernanceService {
     }
 
     private void bumpPlazaCacheVersions(String channelKey) {
-        if (redisTemplate == null) {
-            return;
-        }
-        bumpSingleCacheVersion("all");
-        if (channelKey != null && !channelKey.isBlank() && !"all".equals(channelKey.trim())) {
-            bumpSingleCacheVersion(channelKey.trim());
-        }
-    }
-
-    private void bumpSingleCacheVersion(String suffix) {
-        String key = StreamTopics.CACHE_EVENTS_VER_PREFIX + suffix;
-        try {
-            redisTemplate.opsForValue().increment(key);
-            redisTemplate.expire(key, CACHE_VERSION_TTL);
-        } catch (Exception ex) {
-            log.warn("Redis unavailable while bumping event cache version key={}: {}", key, ex.getMessage());
-        }
+        EventCacheVersionService.bumpPlazaSafe(redisTemplate, channelKey);
     }
 
     private static String resolveBlockReason(String rawReason) {
@@ -511,7 +460,7 @@ public class AdminGovernanceService {
     }
 
     private static String asString(Object value) {
-        return value == null ? null : String.valueOf(value);
+        return com.pulsehub.api.common.BsonDocumentUtils.asString(value);
     }
 
     public record AdminActor(

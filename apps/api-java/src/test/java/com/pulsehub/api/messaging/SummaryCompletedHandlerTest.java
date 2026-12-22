@@ -55,4 +55,28 @@ class SummaryCompletedHandlerTest {
 
         verifyNoInteractions(redisTemplate);
     }
+
+    @Test
+    void propagatesRedisCacheInvalidationFailureInsteadOfSwallowing() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.increment("pulse:cache:events:ver:ai_tech"))
+                .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("redis down"));
+
+        SummaryCompletedHandler handler = new SummaryCompletedHandler(redisTemplate, new ObjectMapper());
+        StreamEnvelope envelope = new StreamEnvelope(
+                "evt_msg_err",
+                "summary.completed",
+                "1.0",
+                Instant.now(),
+                "tr_err",
+                "worker-py",
+                "{\"cluster_id\":\"evt_1\",\"channel_key\":\"ai_tech\",\"status\":\"ready\"}"
+        );
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> handler.handleEnvelope(envelope))
+                .isInstanceOf(org.springframework.data.redis.RedisConnectionFailureException.class);
+    }
 }

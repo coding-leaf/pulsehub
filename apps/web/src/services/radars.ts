@@ -42,7 +42,7 @@ export async function trackRadarFromEvent(eventId: string): Promise<RadarTrackFr
   );
 }
 
-export async function getRadarWorkspace(
+export async function fetchRadarWorkspace(
   radarId: string,
   limit?: number,
 ): Promise<RadarWorkspacePayload> {

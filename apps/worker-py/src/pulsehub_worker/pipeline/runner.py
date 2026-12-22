@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from pulsehub_worker.ai.budget import check_budget_allowed
 from pulsehub_worker.ai.safety import LlmClient, screen_clusters
 from pulsehub_worker.ai.summarizer import summarize_cluster
+from pulsehub_worker.bus.streams import generate_trace_id
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult, SourceConfig, fetch_source
 from pulsehub_worker.pipeline.cleaner import (
@@ -26,20 +27,14 @@ from pulsehub_worker.pipeline.cleaner import (
 from pulsehub_worker.pipeline.clustering import Embedder, cluster_new_articles
 from pulsehub_worker.pipeline.radar_matcher import match_event_against_radars
 from pulsehub_worker.pipeline.trends import compute_and_cache_trends, record_heat_snapshots
+from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
+from pulsehub_worker.utils.time import ensure_utc as _ensure_utc_dt
 
 logger = logging.getLogger(__name__)
 
 SOURCE_CIRCUIT_FAILURE_THRESHOLD = 3
 SOURCE_CIRCUIT_COOLDOWN = timedelta(minutes=30)
 MAX_HYDRATIONS_PER_SOURCE = 10
-
-
-def _ensure_utc_dt(value: Any) -> datetime | None:
-    if not isinstance(value, datetime):
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 class SourceRunStat(BaseModel):
@@ -70,7 +65,7 @@ class PipelineRunReport(BaseModel):
     stage1_blocked: int = 0
     stage2_ready: int = 0
     error_summary: str = ""
-    schema_version: str = "0.2"
+    schema_version: str = CURRENT_MONGO_SCHEMA_VERSION
 
 
 def run_once(
@@ -87,7 +82,7 @@ def run_once(
     """Execute one ingestion -> clustering -> Stage-1 -> Top-N Stage-2 pipeline cycle."""
     started_at = datetime.now(timezone.utc)
     run_id = f"run_{uuid.uuid4().hex[:12]}"
-    eff_trace_id = (trace_id or "").strip() or f"tr_{uuid.uuid4().hex[:12]}"
+    eff_trace_id = (trace_id or "").strip() or generate_trace_id()
     target_source_id = (only_source_id or "").strip() or None
 
     source_query: dict[str, Any] = {"enabled": True}

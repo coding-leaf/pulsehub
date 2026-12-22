@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
+import { useCitationHighlight } from '@/composables/useCitationHighlight';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { askInCorpusQa, fetchQaHistory } from '@/services/qa';
 import { useAuthStore } from '@/stores/auth';
@@ -46,10 +47,19 @@ const requestError = ref<{ text: string; needsLogin?: boolean } | null>(null);
 const result = ref<QaAskPayload | null>(null);
 const historyItems = ref<QaAskPayload[]>([]);
 const historyLoading = ref(false);
-const activeCiteId = ref<string | null>(null);
 const citationsOpen = ref(true);
 
-let highlightTimer: number | null = null;
+const {
+  activeCiteId,
+  selectCite: handleSelectCite,
+  clearHighlight: clearCiteHighlight,
+} = useCitationHighlight({
+  idPrefix: citeIdPrefix,
+  onBeforeScroll: () => {
+    citationsOpen.value = true;
+  },
+});
+
 let historyRequestSeq = 0;
 
 const loginRedirectLocation = computed(() => ({
@@ -83,33 +93,6 @@ function resolveKeyPointCite(kpText: string, citeId?: string | null) {
   return entry;
 }
 
-function clearHighlightTimer(): void {
-  if (highlightTimer !== null) {
-    window.clearTimeout(highlightTimer);
-    highlightTimer = null;
-  }
-}
-
-async function handleSelectCite(citeId: string): Promise<void> {
-  activeCiteId.value = citeId;
-  citationsOpen.value = true;
-  await nextTick();
-  const targetEl = document.getElementById(`${citeIdPrefix}-${citeId}`);
-  if (targetEl) {
-    const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    targetEl.scrollIntoView({
-      behavior: prefersReduced ? 'auto' : 'smooth',
-      block: 'nearest',
-    });
-  }
-  clearHighlightTimer();
-  highlightTimer = window.setTimeout(() => {
-    if (activeCiteId.value === citeId) {
-      activeCiteId.value = null;
-    }
-  }, 5500);
-}
-
 async function submitQuestion(rawQuestion?: string): Promise<void> {
   if (loading.value) return;
   const candidate = (rawQuestion ?? questionInput.value).trim();
@@ -138,8 +121,7 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
   }
 
   loading.value = true;
-  activeCiteId.value = null;
-  clearHighlightTimer();
+  clearCiteHighlight();
 
   try {
     const payload = await askInCorpusQa({
@@ -155,42 +137,17 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
     ].slice(0, 10);
     void authStore.refreshMe().catch(() => {});
   } catch (err) {
-    if (err instanceof ApiError) {
-      if (err.isUnauthorized) {
-        requestError.value = {
-          text: '登录状态已失效，请重新登录后继续提问。',
-          needsLogin: true,
-        };
-      } else if (err.isQuotaExceeded) {
-        requestError.value = {
-          text: '今日 AI 问答次数已用完，请明天再试。',
-        };
-      } else if (err.isRateLimited) {
-        requestError.value = {
-          text: '提问过于频繁，请稍后再试。',
-        };
-      } else if (err.isAiBudgetOrUnavailable) {
-        requestError.value = {
-          text: '当前提问人数较多，服务暂时繁忙，请稍后再试。',
-        };
-      } else if (err.isTimeout) {
-        requestError.value = {
-          text: 'AI 分析耗时较长，请尝试精简问题或稍后重试。',
-        };
-      } else if (err.isNotFound) {
-        requestError.value = {
-          text: '该内容暂不可用，请换个话题试试。',
-        };
-      } else {
-        requestError.value = {
-          text: formatApiErrorMessage(err, 'AI 问答请求失败，请稍后重试。'),
-        };
-      }
-    } else {
-      requestError.value = {
-        text: formatApiErrorMessage(err, 'AI 问答请求失败，请稍后重试。'),
-      };
-    }
+    requestError.value = {
+      text: formatApiErrorMessage(err, 'AI 问答请求失败，请稍后重试。', {
+        unauthorized: '登录状态已失效，请重新登录后继续提问。',
+        quotaExceeded: '今日 AI 问答次数已用完，请明天再试。',
+        rateLimited: '提问过于频繁，请稍后再试。',
+        unavailable: '当前提问人数较多，服务暂时繁忙，请稍后再试。',
+        timeout: 'AI 分析耗时较长，请尝试精简问题或稍后重试。',
+        notFound: '该内容暂不可用，请换个话题试试。',
+      }),
+      needsLogin: err instanceof ApiError && err.isUnauthorized,
+    };
   } finally {
     loading.value = false;
   }
@@ -226,7 +183,7 @@ function selectHistoryItem(item: QaAskPayload): void {
   validationError.value = null;
   requestError.value = null;
   activeCiteId.value = null;
-  clearHighlightTimer();
+  clearCiteHighlight();
   result.value = item;
   citationsOpen.value = item.citations.length > 0;
 }
@@ -238,7 +195,7 @@ watch(
     validationError.value = null;
     requestError.value = null;
     activeCiteId.value = null;
-    clearHighlightTimer();
+    clearCiteHighlight();
   },
 );
 
@@ -255,10 +212,6 @@ watch(
   },
   { immediate: true },
 );
-
-onUnmounted(() => {
-  clearHighlightTimer();
-});
 </script>
 
 <template>

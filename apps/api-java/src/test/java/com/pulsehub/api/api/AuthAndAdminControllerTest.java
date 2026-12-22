@@ -98,7 +98,16 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@WebMvcTest(controllers = {AuthController.class, AdminController.class, EventController.class})
+@WebMvcTest(controllers = {
+        AuthController.class,
+        AdminOverviewController.class,
+        AdminSourceChannelController.class,
+        AdminOpsController.class,
+        AdminGovernanceController.class,
+        AdminAiBillingController.class,
+        AdminHealthAlertController.class,
+        EventController.class
+})
 @Import({
         GlobalExceptionHandler.class,
         WebConfig.class,
@@ -401,14 +410,14 @@ class AuthAndAdminControllerTest {
                 "ithome", "IT之家", "domestic", "rss", "ai_tech",
                 false, 30, true, "closed", 0, null, Instant.parse("2026-11-25T15:00:00Z"), null
         );
-        when(adminOpsService.listSources()).thenReturn(List.of(sourceItem));
-        when(adminOpsService.updateSourceEnabled("ithome", false)).thenReturn(
+        when(adminSourceChannelService.listSources()).thenReturn(List.of(sourceItem));
+        when(adminSourceChannelService.updateSource(eq("ithome"), any(), any(), any())).thenReturn(
                 new AdminSourceItem(
                         "ithome", "IT之家", "domestic", "rss", "ai_tech",
                         false, 30, false, "closed", 0, null, null, null
                 )
         );
-        when(adminOpsService.resetSourceCircuit("ithome", "usr_admin")).thenReturn(
+        when(adminSourceChannelService.resetSourceCircuit(eq("ithome"), any(), any())).thenReturn(
                 new AdminOpsCommandPayload("cmd_reset_1", "source.reset_circuit", "ithome", true)
         );
         when(adminOpsService.listPipelineRuns(20)).thenReturn(List.of(
@@ -437,7 +446,7 @@ class AuthAndAdminControllerTest {
         when(adminOpsService.replayDlqEntry("1732548000-0")).thenReturn(
                 new AdminDlqReplayPayload("1732548000-0", "pulse:ops_commands", "1732548100-0", true)
         );
-        when(adminOpsService.resetAiBudgetCircuit()).thenReturn(
+        when(adminAiBillingService.resetAiBudgetCircuit()).thenReturn(
                 new AdminAiBudgetPayload("2026-11-25", false, 3.5, 5.0)
         );
 
@@ -544,19 +553,19 @@ class AuthAndAdminControllerTest {
 
         ArgumentCaptor<AdminAuditLogService.AuditEntryInput> auditCaptor =
                 ArgumentCaptor.forClass(AdminAuditLogService.AuditEntryInput.class);
-        verify(adminAuditLogService, org.mockito.Mockito.atLeast(7)).record(auditCaptor.capture());
+        verify(adminAuditLogService, org.mockito.Mockito.atLeast(5)).record(auditCaptor.capture());
         List<String> recordedActions = auditCaptor.getAllValues().stream()
                 .map(AdminAuditLogService.AuditEntryInput::action)
                 .toList();
         org.assertj.core.api.Assertions.assertThat(recordedActions).contains(
-                "source.toggle",
-                "source.reset_circuit",
                 "ops.crawl",
                 "dlq.replay",
                 "ai_budget.reset_circuit",
                 "ai_budget.config",
                 "ai_budget.emergency_stop"
         );
+        verify(adminSourceChannelService).updateSource(eq("ithome"), any(), any(), any());
+        verify(adminSourceChannelService).resetSourceCircuit(eq("ithome"), any(), any());
     }
 
     @Test

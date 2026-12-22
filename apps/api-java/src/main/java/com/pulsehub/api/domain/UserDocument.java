@@ -32,6 +32,8 @@ public record UserDocument(
         @Field("password_updated_at") Instant passwordUpdatedAt
 ) {
 
+    public static final String CURRENT_SCHEMA_VERSION = "1.0";
+
     @PersistenceCreator
     public UserDocument {
     }
@@ -79,5 +81,57 @@ public record UserDocument(
 
     public long effectiveTokenVersion() {
         return (tokenVersion == null || tokenVersion <= 0L) ? 1L : tokenVersion;
+    }
+
+    public UserDocument withPassword(String newPasswordHash, long nextTokenVersion, boolean verified, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId, email, displayName, newPasswordHash, role, planTier,
+                preferredChannels, rssToken, status, createdAt, now, CURRENT_SCHEMA_VERSION,
+                verified, nextTokenVersion, now
+        );
+    }
+
+    public UserDocument withDisplayName(String newDisplayName, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId, email, newDisplayName, passwordHash, role, planTier,
+                preferredChannels, rssToken, status, createdAt, now, CURRENT_SCHEMA_VERSION,
+                effectiveEmailVerified(), effectiveTokenVersion(), passwordUpdatedAt
+        );
+    }
+
+    public UserDocument withRssToken(String newRssToken, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId, email, displayName, passwordHash, role, planTier,
+                preferredChannels, newRssToken, status, createdAt, now, CURRENT_SCHEMA_VERSION,
+                effectiveEmailVerified(), effectiveTokenVersion(), passwordUpdatedAt
+        );
+    }
+
+    public UserDocument withGovernanceUpdate(String newRole, String newPlanTier, String newStatus, long nextTokenVersion, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId, email, displayName, passwordHash, newRole, newPlanTier,
+                preferredChannels, rssToken, newStatus, createdAt, now,
+                schemaVersion != null ? schemaVersion : CURRENT_SCHEMA_VERSION,
+                effectiveEmailVerified(), nextTokenVersion, passwordUpdatedAt
+        );
+    }
+
+    public UserDocument withTokenVersion(long nextTokenVersion, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId, email, displayName, passwordHash, role, planTier,
+                preferredChannels, rssToken, status, createdAt, now,
+                schemaVersion != null ? schemaVersion : CURRENT_SCHEMA_VERSION,
+                effectiveEmailVerified(), nextTokenVersion, passwordUpdatedAt
+        );
+    }
+
+    public UserDocument withBootstrapAdmin(String ensuredRssToken, Instant now) {
+        return new UserDocument(
+                id, userId, workspaceId != null ? workspaceId : userId, email, displayName, passwordHash,
+                "admin", planTier != null ? planTier : "pro",
+                preferredChannels != null ? preferredChannels : List.of(),
+                ensuredRssToken, "active", createdAt != null ? createdAt : now, now,
+                CURRENT_SCHEMA_VERSION, Boolean.TRUE, effectiveTokenVersion(), passwordUpdatedAt
+        );
     }
 }

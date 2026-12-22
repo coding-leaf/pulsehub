@@ -52,12 +52,6 @@ public class RadarService {
         this.objectMapper = objectMapper;
     }
 
-    public List<RadarResponse> listRadars(String userId) {
-        return radarRuleRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(RadarService::toResponse)
-                .toList();
-    }
-
     public RadarResponse createRadar(AuthenticatedUser user, RadarUpsertRequest request) {
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_CREATE, user.userId());
 
@@ -95,7 +89,7 @@ public class RadarService {
                 null,
                 now,
                 now,
-                "0.8"
+                RadarRuleDocument.CURRENT_SCHEMA_VERSION
         );
         RadarRuleDocument saved = radarRuleRepository.save(doc);
         publishSyncEvent("radar.upserted", saved);
@@ -157,7 +151,7 @@ public class RadarService {
                 existing.lastScheduledDigestDay(),
                 existing.createdAt(),
                 Instant.now(),
-                existing.schemaVersion() != null ? existing.schemaVersion() : "0.8"
+                existing.schemaVersion() != null ? existing.schemaVersion() : RadarRuleDocument.CURRENT_SCHEMA_VERSION
         );
         RadarRuleDocument saved = radarRuleRepository.save(updated);
         publishSyncEvent("radar.upserted", saved);
@@ -172,6 +166,15 @@ public class RadarService {
     }
 
     private void publishSyncEvent(String eventType, RadarRuleDocument radar) {
+        publishSyncEvent(eventType, radar, radarSyncPublisher, objectMapper);
+    }
+
+    static void publishSyncEvent(
+            String eventType,
+            RadarRuleDocument radar,
+            RadarSyncPublisher publisher,
+            ObjectMapper mapper
+    ) {
         RadarSyncPayload payload = new RadarSyncPayload(
                 radar.radarId(),
                 radar.userId(),
@@ -184,10 +187,10 @@ public class RadarService {
                 "radar.deleted".equals(eventType) ? false : radar.enabled()
         );
         try {
-            String payloadJson = objectMapper.writeValueAsString(payload);
-            radarSyncPublisher.publishRadarSync(StreamEnvelope.radarSync(eventType, null, payloadJson));
+            String payloadJson = mapper.writeValueAsString(payload);
+            publisher.publishRadarSync(StreamEnvelope.radarSync(eventType, null, payloadJson));
         } catch (JsonProcessingException ex) {
-            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize radar sync payload");
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize radar sync payload", ex);
         }
     }
 

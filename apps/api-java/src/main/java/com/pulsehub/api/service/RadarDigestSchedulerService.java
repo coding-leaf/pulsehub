@@ -29,13 +29,25 @@ public class RadarDigestSchedulerService {
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
 
     private final MongoTemplate mongoTemplate;
+    private final RadarDigestService radarDigestService;
     private final RadarWorkspaceService radarWorkspaceService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RadarDigestSchedulerService(
+            MongoTemplate mongoTemplate,
+            RadarDigestService radarDigestService
+    ) {
+        this.mongoTemplate = mongoTemplate;
+        this.radarDigestService = radarDigestService;
+        this.radarWorkspaceService = null;
+    }
 
     public RadarDigestSchedulerService(
             MongoTemplate mongoTemplate,
             RadarWorkspaceService radarWorkspaceService
     ) {
         this.mongoTemplate = mongoTemplate;
+        this.radarDigestService = null;
         this.radarWorkspaceService = radarWorkspaceService;
     }
 
@@ -77,7 +89,11 @@ public class RadarDigestSchedulerService {
             }
 
             try {
-                radarWorkspaceService.deliverDigestToChannels(claimed, false);
+                if (radarDigestService != null) {
+                    radarDigestService.deliverDigestToChannels(claimed, false);
+                } else if (radarWorkspaceService != null) {
+                    radarWorkspaceService.deliverDigestToChannels(claimed, false);
+                }
             } catch (Exception ex) {
                 log.warn("Scheduled radar digest delivery failed radar_id={} error={}",
                         claimed.radarId(), ex.getMessage());

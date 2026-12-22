@@ -4,40 +4,37 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Callable
 
 from pydantic import BaseModel
 
-from pulsehub_worker.ai.budget import (
-    check_budget_allowed,
-    estimate_usage_tokens,
-    record_ai_usage,
-    record_budget_blocked,
-)
+from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import (
-    ALLOWED_NODE_TYPES,
-    MAX_SENTENCES_PER_ARTICLE,
-    audit_summary_items as _audit_items_and_build_citations,
-    build_numbered_corpus as _build_numbered_corpus,
-    extract_article_published_at as _extract_article_published_at,
-    split_sentences as _split_sentences,
-    strip_inline_citations as _strip_inline_citations,
+    audit_summary_items,
+    build_numbered_corpus,
+    extract_article_published_at,
+    strip_inline_citations,
 )
-from pulsehub_worker.ai.safety import (
-    LlmClient,
-    apply_blocked_sink,
-    has_investment_advice_signal,
-    parse_json_object,
-)
+from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
+from pulsehub_worker.ai.safety import apply_blocked_sink, has_investment_advice_signal
 from pulsehub_worker.ai.sensitive_guard import (
     find_hard_block_match,
     has_hard_block_signal,
+    sanitize_citations,
     sanitize_leader_names,
 )
-from pulsehub_worker.bus.streams import STREAM_SUMMARY_COMPLETED, StreamEnvelope, publish_event
+from pulsehub_worker.bus.keys import SUMMARY_LOCK_KEY_PREFIX
+from pulsehub_worker.bus.streams import (
+    CURRENT_SCHEMA_VERSION,
+    STREAM_SUMMARY_COMPLETED,
+    StreamEnvelope,
+    generate_trace_id,
+    publish_event,
+)
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.pipeline.cover_image import fetch_og_image_safe, sanitize_image_url
+from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +80,10 @@ class SummaryOutcome(BaseModel):
     citations_stripped: int = 0
 
 
-def _select_diverse_articles(articles: list[dict[str, Any]], limit: int = MAX_ARTICLES_FOR_SUMMARY) -> list[dict[str, Any]]:
+def _select_diverse_articles(
+    articles: list[dict[str, Any]],
+    limit: int = MAX_ARTICLES_FOR_SUMMARY,
+) -> list[dict[str, Any]]:
     """Select up to `limit` non-blocked articles maximizing source diversity first."""
     eligible = [a for a in articles if a.get("safety_status") != "blocked"]
     by_source: dict[str, list[dict[str, Any]]] = {}
@@ -113,8 +113,8 @@ def _release_lock(redis_client: Any, lock_key: str, token: str) -> None:
             current = current.decode("utf-8", errors="ignore")
         if current == token:
             redis_client.delete(lock_key)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed releasing summary lock key=%s: %s", lock_key, exc)
 
 
 def _publish_completion(
@@ -129,10 +129,9 @@ def _publish_completion(
 ) -> None:
     if getattr(stores, "redis", None) is None:
         return
-    event_type = {
-        "ready": "summary.completed",
-        "blocked": "summary.blocked",
-    }.get(status, "summary.failed")
+    event_type = {"ready": "summary.completed", "blocked": "summary.blocked"}.get(
+        status, "summary.failed"
+    )
     envelope = StreamEnvelope.create(
         event_type=event_type,
         payload={
@@ -145,8 +144,179 @@ def _publish_completion(
         },
         producer="worker-py",
         trace_id=trace_id,
+        schema_version=CURRENT_SCHEMA_VERSION,
     )
     publish_event(stores.redis, STREAM_SUMMARY_COMPLETED, envelope)
+
+
+def _block_and_publish(
+    stores: Any,
+    *,
+    cluster_id: str,
+    channel_key: str,
+    article_ids: list[str],
+    reason: str,
+    trace_id: str,
+    ref_now: datetime,
+) -> SummaryOutcome:
+    apply_blocked_sink(stores, cluster_id, reason, article_ids=article_ids, now=ref_now)
+    _publish_completion(
+        stores,
+        cluster_id=cluster_id,
+        channel_key=channel_key,
+        status="blocked",
+        safety_status="blocked",
+        reason=reason,
+        trace_id=trace_id,
+    )
+    return SummaryOutcome(
+        cluster_id=cluster_id,
+        status="blocked",
+        safety_status="blocked",
+        reason=reason,
+    )
+
+
+def _fail_and_publish(
+    stores: Any,
+    *,
+    cluster_id: str,
+    channel_key: str,
+    reason: str,
+    trace_id: str,
+    ref_now: datetime,
+) -> SummaryOutcome:
+    stores.event_clusters.update_one(
+        {"cluster_id": cluster_id, "safety_status": "passed"},
+        {"$set": {"summary_status": "failed", "updated_at": ref_now}},
+    )
+    _publish_completion(
+        stores,
+        cluster_id=cluster_id,
+        channel_key=channel_key,
+        status="failed",
+        safety_status="passed",
+        reason=reason,
+        trace_id=trace_id,
+    )
+    return SummaryOutcome(
+        cluster_id=cluster_id,
+        status="failed",
+        safety_status="passed",
+        reason=reason,
+    )
+
+
+def _resolve_cover_image(
+    cluster: dict[str, Any],
+    selected: list[dict[str, Any]],
+    settings: WorkerSettings,
+    og_fetcher: Callable[[str], str | None] | None,
+) -> str | None:
+    cover = sanitize_image_url(cluster.get("cover_image_url"))
+    if not cover:
+        for art in selected:
+            cover = sanitize_image_url(
+                art.get("cover_image_url"),
+                base_url=str(art.get("canonical_url") or art.get("url") or ""),
+            )
+            if cover:
+                break
+    if not cover and (og_fetcher is not None or settings.og_fallback_enabled):
+        first_url = str(selected[0].get("canonical_url") or selected[0].get("url") or "").strip()
+        if first_url:
+            try:
+                cover = sanitize_image_url(
+                    (og_fetcher or fetch_og_image_safe)(first_url),
+                    base_url=first_url,
+                )
+            except Exception as exc:
+                logger.debug("Stage-2 og:image fallback failed url=%s: %s", first_url, exc)
+                cover = None
+    return cover
+
+
+def _sanitize_summary_payload(
+    title: str,
+    summary_lead: str,
+    metrics: list[dict[str, Any]],
+    mosaic: list[dict[str, Any]],
+    timeline: list[dict[str, Any]],
+    citations: list[dict[str, Any]],
+) -> tuple[str, str]:
+    clean_title = sanitize_leader_names(title)
+    clean_lead = sanitize_leader_names(summary_lead)
+    for m in metrics:
+        m["label"] = sanitize_leader_names(str(m.get("label") or ""))
+        m["value"] = sanitize_leader_names(str(m.get("value") or ""))
+        m["context"] = sanitize_leader_names(str(m.get("context") or ""))
+    for s in mosaic:
+        s["angle"] = sanitize_leader_names(str(s.get("angle") or ""))
+    for t in timeline:
+        t["fact"] = sanitize_leader_names(str(t.get("fact") or ""))
+    sanitize_citations(citations)
+    return clean_title, clean_lead
+
+
+def _persist_ready_event(
+    stores: Any,
+    *,
+    cluster_id: str,
+    cluster: dict[str, Any],
+    articles: list[dict[str, Any]],
+    channel_key: str,
+    title: str,
+    summary_lead: str,
+    cover_image_url: str | None,
+    metrics: list[dict[str, Any]],
+    mosaic: list[dict[str, Any]],
+    timeline: list[dict[str, Any]],
+    citations: list[dict[str, Any]],
+    ref_now: datetime,
+    trace_id: str,
+) -> None:
+    event_doc = {
+        "event_id": cluster_id,
+        "cluster_id": cluster_id,
+        "channel_key": channel_key,
+        "title": title,
+        "summary_lead": summary_lead,
+        "cover_image_url": cover_image_url,
+        "summary_status": "ready",
+        "key_metrics": metrics,
+        "source_mosaic": mosaic,
+        "timeline": timeline,
+        "citations": citations,
+        "source_names": list(cluster.get("source_names") or []),
+        "article_count": int(cluster.get("article_count") or len(articles)),
+        "distinct_sources": int(
+            cluster.get("distinct_sources")
+            or len({a.get("source_id") for a in articles if a.get("source_id")})
+        ),
+        "safety_status": "passed",
+        "no_investment_advice_checked": True,
+        "heat_score": float(cluster.get("heat_score") or 0.0),
+        "published_at": cluster.get("first_seen_at") or ref_now,
+        "updated_at": ref_now,
+        "schema_version": CURRENT_SCHEMA_VERSION,
+    }
+    stores.events.update_one({"event_id": cluster_id}, {"$set": event_doc}, upsert=True)
+    cluster_update: dict[str, Any] = {"summary_status": "ready", "updated_at": ref_now}
+    if cover_image_url:
+        cluster_update["cover_image_url"] = cover_image_url
+    stores.event_clusters.update_one(
+        {"cluster_id": cluster_id, "safety_status": "passed"},
+        {"$set": cluster_update},
+    )
+    _publish_completion(
+        stores,
+        cluster_id=cluster_id,
+        channel_key=channel_key,
+        status="ready",
+        safety_status="passed",
+        reason="",
+        trace_id=trace_id,
+    )
 
 
 def summarize_cluster(
@@ -159,40 +329,26 @@ def summarize_cluster(
     now: datetime | None = None,
 ) -> SummaryOutcome:
     """Acquire distributed lock, run Stage-2 safety + summary + cite_id audit, and persist."""
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
-    else:
-        ref_now = ref_now.astimezone(timezone.utc)
-    eff_trace = trace_id or f"tr_{uuid.uuid4().hex[:12]}"
+    ref_now = ensure_utc(now) or utc_now()
+    eff_trace = trace_id or generate_trace_id()
 
     cluster = stores.event_clusters.find_one({"cluster_id": cluster_id})
     if not cluster:
         return SummaryOutcome(
-            cluster_id=cluster_id,
-            status="failed",
-            safety_status="blocked",
-            reason="cluster_not_found",
+            cluster_id=cluster_id, status="failed", safety_status="blocked", reason="cluster_not_found"
         )
 
     channel_key = str(cluster.get("channel_key") or "general_hot")
     if cluster.get("safety_status") != "passed":
         return SummaryOutcome(
-            cluster_id=cluster_id,
-            status="blocked",
-            safety_status="blocked",
-            reason="cluster_not_passed",
+            cluster_id=cluster_id, status="blocked", safety_status="blocked", reason="cluster_not_passed"
         )
 
-    lock_key = f"pulse:lock:summary:{cluster_id}"
+    lock_key = f"{SUMMARY_LOCK_KEY_PREFIX}{cluster_id}"
     lock_token = uuid.uuid4().hex
-    acquired = stores.redis.set(lock_key, lock_token, nx=True, px=LOCK_TTL_MS)
-    if not acquired:
+    if not stores.redis.set(lock_key, lock_token, nx=True, px=LOCK_TTL_MS):
         return SummaryOutcome(
-            cluster_id=cluster_id,
-            status="skipped_locked",
-            safety_status="passed",
-            reason="lock_held",
+            cluster_id=cluster_id, status="skipped_locked", safety_status="passed", reason="lock_held"
         )
 
     try:
@@ -200,254 +356,106 @@ def summarize_cluster(
             {"cluster_id": cluster_id, "safety_status": "passed"},
             {"$set": {"summary_status": "generating", "updated_at": ref_now}},
         )
-
         article_ids = list(cluster.get("article_ids") or [])
-        articles = list(
-            stores.raw_articles.find({"article_id": {"$in": article_ids}})
-        )
+
+        def _block(reason: str) -> SummaryOutcome:
+            return _block_and_publish(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                article_ids=article_ids,
+                reason=reason,
+                trace_id=eff_trace,
+                ref_now=ref_now,
+            )
+
+        def _fail(reason: str) -> SummaryOutcome:
+            return _fail_and_publish(
+                stores,
+                cluster_id=cluster_id,
+                channel_key=channel_key,
+                reason=reason,
+                trace_id=eff_trace,
+                ref_now=ref_now,
+            )
+
+        articles = list(stores.raw_articles.find({"article_id": {"$in": article_ids}}))
         selected = _select_diverse_articles(articles)
         if not selected:
-            stores.event_clusters.update_one(
-                {"cluster_id": cluster_id},
-                {"$set": {"summary_status": "failed", "updated_at": ref_now}},
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="failed",
-                safety_status="passed",
-                reason="no_eligible_articles",
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="failed",
-                safety_status="passed",
-                reason="no_eligible_articles",
-            )
+            return _fail("no_eligible_articles")
 
-        corpus, lookup, source_ids_by_cite = _build_numbered_corpus(selected)
+        corpus, lookup, source_ids_by_cite = build_numbered_corpus(selected)
         corpus_hard_match = find_hard_block_match(corpus)
         if corpus_hard_match is not None:
-            reason = f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}"
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _block(f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}")
         if has_investment_advice_signal(corpus):
-            reason = "stage2_local_investment_advice_blocked"
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _block("stage2_local_investment_advice_blocked")
 
         settings = getattr(stores, "settings", None) or WorkerSettings()
         if not check_budget_allowed(stores, settings, now=ref_now):
             record_budget_blocked(stores, settings, now=ref_now)
-            logger.warning(
-                "Stage-2 skipped for %s due to ai_budget_circuit_open",
-                cluster_id,
-            )
-            stores.event_clusters.update_one(
-                {"cluster_id": cluster_id, "safety_status": "passed"},
-                {"$set": {"summary_status": "failed", "updated_at": ref_now}},
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="failed",
-                safety_status="passed",
-                reason="ai_budget_circuit_open",
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="failed",
-                safety_status="passed",
-                reason="ai_budget_circuit_open",
-            )
+            logger.warning("Stage-2 skipped for %s due to ai_budget_circuit_open", cluster_id)
+            return _fail("ai_budget_circuit_open")
 
         user_prompt = (
             f"cluster_id={cluster_id} | channel_key={channel_key} | "
             f"representative_title={cluster.get('representative_title', '')}\n\n"
             f"参考报道素材：\n{corpus}"
         )
-
         try:
-            raw_resp = llm.complete_json(
-                _STAGE2_SYSTEM_PROMPT,
-                user_prompt,
-                model=settings.stage2_model,
-                temperature=0.1,
-                max_tokens=settings.stage2_max_tokens,
-            )
-            p_tok, c_tok = estimate_usage_tokens(
-                llm, f"{_STAGE2_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
-            )
-            record_ai_usage(
+            _raw_resp, parsed = complete_json_and_record_usage(
                 stores,
                 settings,
-                prompt_tokens=p_tok,
-                completion_tokens=c_tok,
+                llm,
+                system_prompt=_STAGE2_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                model=settings.stage2_model,
                 operation="stage2_summary",
+                temperature=0.1,
+                max_tokens=settings.stage2_max_tokens,
                 now=ref_now,
             )
-            parsed = parse_json_object(raw_resp)
+        except (ValueError, TypeError) as exc:
+            reason = f"stage2_transient_malformed_response:{type(exc).__name__}"
+            logger.warning(
+                "Stage-2 received non-JSON LLM outage response for cluster=%s; marking failed (not blocked): %s",
+                cluster_id,
+                exc,
+            )
+            return _fail(reason)
         except Exception as exc:
-            reason = f"stage2_fail_closed:{type(exc).__name__}"
-            apply_blocked_sink(
-                stores,
+            reason = f"stage2_transient_error:{type(exc).__name__}"
+            logger.warning(
+                "Stage-2 transient infra error for cluster=%s; marking failed (not blocked): %s",
                 cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
+                exc,
             )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _fail(reason)
 
-        stage2_safety = parsed.get("safety_status")
-        if stage2_safety != "passed" or parsed.get("contains_investment_advice") or parsed.get("contains_stock_recommendation"):
-            reason = str(
-                parsed.get("safety_reason") or "stage2_fail_closed_safety_rejected"
-            )
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+        if (
+            parsed.get("safety_status") != "passed"
+            or parsed.get("contains_investment_advice")
+            or parsed.get("contains_stock_recommendation")
+        ):
+            return _block(str(parsed.get("safety_reason") or "stage2_fail_closed_safety_rejected"))
 
-        raw_title = _strip_inline_citations(
+        raw_title = strip_inline_citations(
             str(parsed.get("title") or cluster.get("representative_title") or "")
         )
-        raw_summary_lead = _strip_inline_citations(str(parsed.get("summary_lead") or ""))
+        raw_summary_lead = strip_inline_citations(str(parsed.get("summary_lead") or ""))
         out_hard_match = find_hard_block_match(f"{raw_title}\n{raw_summary_lead}")
         if out_hard_match is not None:
-            reason = f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}"
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _block(f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}")
         if has_investment_advice_signal(f"{raw_title}\n{raw_summary_lead}"):
-            reason = "stage2_output_investment_advice_blocked"
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _block("stage2_output_investment_advice_blocked")
 
-        article_published_at = _extract_article_published_at(selected)
-        metrics, mosaic, timeline, citations, stripped = _audit_items_and_build_citations(
+        metrics, mosaic, timeline, citations, stripped = audit_summary_items(
             parsed,
             lookup,
             source_ids_by_cite,
             ref_now,
-            article_published_at=article_published_at,
+            article_published_at=extract_article_published_at(selected),
         )
-
-        # Fail-Closed Tier-1 scan over structured items before display sanitization.
         items_text = "\n".join(
             [
                 *(f"{m.get('label', '')} {m.get('value', '')} {m.get('context', '')}" for m in metrics),
@@ -456,110 +464,26 @@ def summarize_cluster(
             ]
         )
         if has_hard_block_signal(items_text):
-            reason = "stage2_items_hard_block_blocked"
-            apply_blocked_sink(
-                stores,
-                cluster_id,
-                reason,
-                article_ids=article_ids,
-                now=ref_now,
-            )
-            _publish_completion(
-                stores,
-                cluster_id=cluster_id,
-                channel_key=channel_key,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-                trace_id=eff_trace,
-            )
-            return SummaryOutcome(
-                cluster_id=cluster_id,
-                status="blocked",
-                safety_status="blocked",
-                reason=reason,
-            )
+            return _block("stage2_items_hard_block_blocked")
 
-        # Tier-2 deterministic post-processing: replace direct state leader names cleanly.
-        title = sanitize_leader_names(raw_title)
-        summary_lead = sanitize_leader_names(raw_summary_lead)
-        for m in metrics:
-            m["label"] = sanitize_leader_names(str(m.get("label") or ""))
-            m["value"] = sanitize_leader_names(str(m.get("value") or ""))
-            m["context"] = sanitize_leader_names(str(m.get("context") or ""))
-        for s in mosaic:
-            s["angle"] = sanitize_leader_names(str(s.get("angle") or ""))
-        for t in timeline:
-            t["fact"] = sanitize_leader_names(str(t.get("fact") or ""))
-        for c in citations:
-            c["title"] = sanitize_leader_names(str(c.get("title") or ""))
-            c["verbatim_quote"] = sanitize_leader_names(str(c.get("verbatim_quote") or ""))
-
-        cover_image_url = sanitize_image_url(cluster.get("cover_image_url"))
-        if not cover_image_url:
-            for art in selected:
-                cover_image_url = sanitize_image_url(
-                    art.get("cover_image_url"),
-                    base_url=str(art.get("canonical_url") or art.get("url") or ""),
-                )
-                if cover_image_url:
-                    break
-        if not cover_image_url and (og_fetcher is not None or settings.og_fallback_enabled):
-            first_url = str(selected[0].get("canonical_url") or selected[0].get("url") or "").strip()
-            if first_url:
-                try:
-                    fetched_og = (og_fetcher or fetch_og_image_safe)(first_url)
-                    cover_image_url = sanitize_image_url(fetched_og, base_url=first_url)
-                except Exception:
-                    cover_image_url = None
-
-        event_doc = {
-            "event_id": cluster_id,
-            "cluster_id": cluster_id,
-            "channel_key": channel_key,
-            "title": title,
-            "summary_lead": summary_lead,
-            "cover_image_url": cover_image_url,
-            "summary_status": "ready",
-            "key_metrics": metrics,
-            "source_mosaic": mosaic,
-            "timeline": timeline,
-            "citations": citations,
-            "source_names": list(cluster.get("source_names") or []),
-            "article_count": int(cluster.get("article_count") or len(articles)),
-            "distinct_sources": int(
-                cluster.get("distinct_sources")
-                or len({a.get("source_id") for a in articles if a.get("source_id")})
-            ),
-            "safety_status": "passed",
-            "no_investment_advice_checked": True,
-            "heat_score": float(cluster.get("heat_score") or 0.0),
-            "published_at": cluster.get("first_seen_at") or ref_now,
-            "updated_at": ref_now,
-            "schema_version": "0.2",
-        }
-        stores.events.update_one(
-            {"event_id": cluster_id},
-            {"$set": event_doc},
-            upsert=True,
+        title, summary_lead = _sanitize_summary_payload(
+            raw_title, raw_summary_lead, metrics, mosaic, timeline, citations
         )
-        cluster_update: dict[str, Any] = {
-            "summary_status": "ready",
-            "updated_at": ref_now,
-        }
-        if cover_image_url:
-            cluster_update["cover_image_url"] = cover_image_url
-        stores.event_clusters.update_one(
-            {"cluster_id": cluster_id, "safety_status": "passed"},
-            {"$set": cluster_update},
-        )
-        _publish_completion(
+        cover_image_url = _resolve_cover_image(cluster, selected, settings, og_fetcher)
+        _persist_ready_event(
             stores,
             cluster_id=cluster_id,
+            cluster=cluster,
+            articles=articles,
             channel_key=channel_key,
-            status="ready",
-            safety_status="passed",
-            reason="",
+            title=title,
+            summary_lead=summary_lead,
+            cover_image_url=cover_image_url,
+            metrics=metrics,
+            mosaic=mosaic,
+            timeline=timeline,
+            citations=citations,
+            ref_now=ref_now,
             trace_id=eff_trace,
         )
         return SummaryOutcome(

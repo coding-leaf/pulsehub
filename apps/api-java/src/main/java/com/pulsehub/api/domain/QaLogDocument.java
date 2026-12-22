@@ -29,6 +29,8 @@ public record QaLogDocument(
         @Field("schema_version") String schemaVersion
 ) {
 
+    public static final String CURRENT_SCHEMA_VERSION = "1.0";
+
     public record QaKeyPoint(
             @Field("text") String text,
             @Field("cite_id") String citeId

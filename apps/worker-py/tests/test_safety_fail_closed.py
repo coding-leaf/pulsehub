@@ -71,17 +71,19 @@ def _seed_pending_cluster(
 
 
 def test_stage1_fail_closed_on_malformed_missing_and_exception() -> None:
-    # 1) Malformed JSON -> blocked + sink to raw_articles & Qdrant
+    # 1) Malformed non-JSON LLM outage -> stays pending (retryable, NOT permanently blocked)
     stores = make_fake_stores()
     stores.ensure_indexes_and_seeds()
     _seed_pending_cluster(stores, cluster_id="evt_bad_json", title="正常科技新闻", article_id="art_1", point_id=101)
     stats = screen_clusters(stores, _StaticLlm(response="{not valid json"))
-    assert stats.blocked == 1
-    assert stores.event_clusters.find_one({"cluster_id": "evt_bad_json"})["safety_status"] == "blocked"
-    assert stores.raw_articles.find_one({"article_id": "art_1"})["safety_status"] == "blocked"
-    assert stores.qdrant.points[stores.qdrant_collection][101]["payload"]["safety_status"] == "blocked"
+    assert stats.blocked == 0
+    assert stats.passed == 0
+    assert stats.deferred == 1
+    assert stores.event_clusters.find_one({"cluster_id": "evt_bad_json"})["safety_status"] == "pending"
+    assert stores.raw_articles.find_one({"article_id": "art_1"})["safety_status"] == "pending"
+    assert stores.qdrant.points[stores.qdrant_collection][101]["payload"]["safety_status"] == "pending"
 
-    # 2) Missing safety_status -> blocked
+    # 2) Parsed JSON missing safety_status -> irreversibly blocked (Fail-Closed compliance gate)
     stores2 = make_fake_stores()
     stores2.ensure_indexes_and_seeds()
     _seed_pending_cluster(stores2, cluster_id="evt_missing", title="正常科技新闻", article_id="art_2", point_id=102)
@@ -91,14 +93,28 @@ def test_stage1_fail_closed_on_malformed_missing_and_exception() -> None:
     )
     assert stats2.blocked == 1
     assert stores2.event_clusters.find_one({"cluster_id": "evt_missing"})["safety_status"] == "blocked"
+    assert stores2.raw_articles.find_one({"article_id": "art_2"})["safety_status"] == "blocked"
+    assert stores2.qdrant.points[stores2.qdrant_collection][102]["payload"]["safety_status"] == "blocked"
 
-    # 3) LLM timeout / exception -> blocked
+    # 3) Parsed JSON with non-list results -> irreversibly blocked
+    stores2b = make_fake_stores()
+    stores2b.ensure_indexes_and_seeds()
+    _seed_pending_cluster(stores2b, cluster_id="evt_bad_results", title="正常科技新闻", article_id="art_2b", point_id=1022)
+    stats2b = screen_clusters(stores2b, _StaticLlm(response=json.dumps({"results": "oops"})))
+    assert stats2b.blocked == 1
+    assert stores2b.event_clusters.find_one({"cluster_id": "evt_bad_results"})["safety_status"] == "blocked"
+
+    # 4) Transient LLM timeout / infra exception -> stays pending (NOT permanently blocked)
     stores3 = make_fake_stores()
     stores3.ensure_indexes_and_seeds()
     _seed_pending_cluster(stores3, cluster_id="evt_timeout", title="正常科技新闻", article_id="art_3", point_id=103)
     stats3 = screen_clusters(stores3, _StaticLlm(exc=TimeoutError("deepseek timeout")))
-    assert stats3.blocked == 1
-    assert stores3.event_clusters.find_one({"cluster_id": "evt_timeout"})["safety_status"] == "blocked"
+    assert stats3.blocked == 0
+    assert stats3.passed == 0
+    assert stats3.deferred == 1
+    assert stores3.event_clusters.find_one({"cluster_id": "evt_timeout"})["safety_status"] == "pending"
+    assert stores3.raw_articles.find_one({"article_id": "art_3"})["safety_status"] == "pending"
+    assert stores3.qdrant.points[stores3.qdrant_collection][103]["payload"]["safety_status"] == "pending"
 
 
 def test_stage1_blocks_business_channel_stock_recommendation_and_propagates_sink() -> None:

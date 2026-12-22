@@ -6,26 +6,30 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.connection.RedisStreamCommands;
-import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.StreamRecords;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 /**
  * Publishes poison-pill messages to {@code pulse:dlq} after exceeding retry attempts.
+ * Serialization and Redis failures propagate so pollers never ACK/drop poison-pill messages.
  */
 @Service
 public class DlqPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(DlqPublisher.class);
 
-    private final StringRedisTemplate redisTemplate;
+    private final RedisStreamPublisher streamPublisher;
     private final ObjectMapper objectMapper;
 
-    public DlqPublisher(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        this.redisTemplate = redisTemplate;
+    @Autowired
+    public DlqPublisher(RedisStreamPublisher streamPublisher, ObjectMapper objectMapper) {
+        this.streamPublisher = streamPublisher;
         this.objectMapper = objectMapper;
+    }
+
+    public DlqPublisher(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+        this(new RedisStreamPublisher(redisTemplate), objectMapper);
     }
 
     public void publishDeadLetter(String originStream, String entryId, String error, int attempts, Map<Object, Object> rawEnvelope) {
@@ -36,33 +40,18 @@ public class DlqPublisher {
         dlqPayload.put("attempts", attempts);
         dlqPayload.put("raw_envelope", rawEnvelope);
 
+        String payloadJson;
         try {
-            String payloadJson = objectMapper.writeValueAsString(dlqPayload);
-            String traceId = rawEnvelope != null && rawEnvelope.get("trace_id") != null
-                    ? rawEnvelope.get("trace_id").toString()
-                    : null;
-            StreamEnvelope envelope = StreamEnvelope.dlqEntry(traceId, payloadJson);
-
-            Map<String, String> fields = new LinkedHashMap<>();
-            fields.put("event_id", envelope.eventId());
-            fields.put("event_type", envelope.eventType());
-            fields.put("schema_version", envelope.schemaVersion());
-            fields.put("occurred_at", envelope.occurredAt().toString());
-            fields.put("trace_id", envelope.traceId());
-            fields.put("producer", envelope.producer());
-            fields.put("payload", envelope.payload());
-
-            MapRecord<String, String, String> record = StreamRecords
-                    .newRecord()
-                    .in(StreamTopics.DLQ)
-                    .ofMap(fields);
-
-            redisTemplate.opsForStream().add(
-                    record,
-                    RedisStreamCommands.XAddOptions.maxlen(StreamTopics.MAX_STREAM_LEN).approximateTrimming(true)
-            );
+            payloadJson = objectMapper.writeValueAsString(dlqPayload);
         } catch (JsonProcessingException ex) {
             log.error("Failed to serialize DLQ payload for stream={} entry={}: {}", originStream, entryId, ex.getMessage());
+            throw new IllegalStateException("Failed to serialize DLQ payload for stream=" + originStream + " entry=" + entryId, ex);
         }
+
+        String traceId = rawEnvelope != null && rawEnvelope.get("trace_id") != null
+                ? rawEnvelope.get("trace_id").toString()
+                : null;
+        StreamEnvelope envelope = StreamEnvelope.dlqEntry(traceId, payloadJson);
+        streamPublisher.publish(StreamTopics.DLQ, envelope);
     }
 }

@@ -1,6 +1,6 @@
 import type { ChannelItem, SummaryStatus } from '@/types/events';
 
-const DEFAULT_CHANNEL_NAMES: Record<string, string> = {
+export const DEFAULT_CHANNEL_NAMES: Record<string, string> = {
   ai_tech: 'AI 与科技',
   business_industry: '商业与产业',
   policy_macro: '政策与宏观',

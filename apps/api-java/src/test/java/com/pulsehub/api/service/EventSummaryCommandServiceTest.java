@@ -73,7 +73,7 @@ class EventSummaryCommandServiceTest {
         assertThat(setDoc.get("updated_at")).isInstanceOf(Instant.class);
 
         StreamEnvelope envelope = captor.getValue();
-        assertThat(envelope.schemaVersion()).isEqualTo("0.2");
+        assertThat(envelope.schemaVersion()).isEqualTo("1.0");
         assertThat(envelope.eventType()).isEqualTo("summary.requested");
         assertThat(envelope.producer()).isEqualTo("api-java");
         assertThat(envelope.traceId()).isEqualTo("tr_abc");

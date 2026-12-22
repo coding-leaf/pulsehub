@@ -39,17 +39,9 @@ const unreadBadgeText = computed(() => {
   return authStore.unreadCount > 99 ? '99+' : String(authStore.unreadCount);
 });
 
-const userInitial = computed(() => {
-  const name = authStore.user?.display_name?.trim();
-  if (name) return name.slice(0, 1).toUpperCase();
-  const email = authStore.user?.email?.trim();
-  if (email) return email.slice(0, 1).toUpperCase();
-  return 'U';
-});
+const userInitial = computed(() => authStore.userInitial);
 
-const userPlanLabel = computed(() => {
-  return authStore.user?.plan_tier === 'pro' ? '专业版' : '公测免费版';
-});
+const userPlanLabel = computed(() => authStore.planTierLabel);
 
 const healthDotClass = computed(() => {
   switch (healthStore.state) {
@@ -491,6 +483,21 @@ onUnmounted(() => {
     <!-- Right Main Content Canvas -->
     <div class="flex min-h-dvh flex-1 flex-col sm:pl-16">
       <main class="mx-auto w-full min-w-0 max-w-[1140px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
+        <div
+          v-if="authStore.hasTransientHydrateError"
+          role="alert"
+          class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-warning)]/40 bg-[var(--ph-warning-soft)] px-4 py-2.5 text-xs text-[var(--ph-warning)]"
+        >
+          <span>{{ authStore.hydrateError }}</span>
+          <button
+            type="button"
+            class="rounded-md border border-[var(--ph-warning)]/40 bg-[var(--ph-surface)] px-3 py-1 font-medium text-[var(--ph-text)] hover:border-[var(--ph-accent)]"
+            :disabled="authStore.loading"
+            @click="authStore.hydrate()"
+          >
+            {{ authStore.loading ? '重试中…' : '重试连接' }}
+          </button>
+        </div>
         <RouterView />
       </main>
 

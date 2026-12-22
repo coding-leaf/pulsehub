@@ -1,10 +1,12 @@
 package com.pulsehub.api.config;
 
 import com.pulsehub.api.security.AuthInterceptor;
+import com.pulsehub.api.security.CurrentUserArgumentResolver;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -30,6 +32,11 @@ public class WebConfig implements WebMvcConfigurer {
         if (authInterceptor != null) {
             registry.addInterceptor(authInterceptor).addPathPatterns("/api/**");
         }
+    }
+
+    @Override
+    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+        resolvers.add(new CurrentUserArgumentResolver());
     }
 
     @Override

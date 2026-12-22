@@ -153,7 +153,7 @@ class AdminGovernanceAndAuditTest {
         assertThat(auditDoc.getString("action")).isEqualTo("event.block");
         assertThat(auditDoc.getString("target_type")).isEqualTo("event");
         assertThat(auditDoc.getString("target_id")).isEqualTo("evt_block_1");
-        assertThat(auditDoc.getString("schema_version")).isEqualTo("0.9");
+        assertThat(auditDoc.getString("schema_version")).isEqualTo("1.0");
         assertThat(auditDoc.get("created_at")).isInstanceOf(Date.class);
         assertThat(auditDoc.toJson()).doesNotContain("TOP_SECRET_BLOCKED_TITLE");
     }

@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import PasswordInput from '@/components/common/PasswordInput.vue';
+import PersonalRssCard from '@/components/notifications/PersonalRssCard.vue';
 import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
-import { fetchNotificationChannels } from '@/services/notifications';
+import { formatApiErrorMessage } from '@/services/api';
 import { useAuthStore } from '@/stores/auth';
+import { useNotificationChannelsStore } from '@/stores/notificationChannels';
 import type { QuotaItem, QuotaMetric } from '@/types/auth';
-import type { NotificationChannelItem } from '@/types/notifications';
+import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from '@/utils/validation';
 
 const router = useRouter();
 const authStore = useAuthStore();
+const notificationChannelsStore = useNotificationChannelsStore();
 
 interface QuotaMeta {
   metric: QuotaMetric;
@@ -28,9 +31,6 @@ const QUOTA_ORDER: QuotaMeta[] = [
 
 const refreshing = ref(false);
 const refreshError = ref<string | null>(null);
-const deliveryChannels = ref<NotificationChannelItem[]>([]);
-const deliveryChannelsLoading = ref(true);
-const deliveryChannelsError = ref<string | null>(null);
 
 // Profile editing state
 const displayNameInput = ref(authStore.user?.display_name ?? '');
@@ -41,9 +41,6 @@ const profileFeedback = ref<{ type: 'success' | 'error'; text: string } | null>(
 const currentPassword = ref('');
 const newPassword = ref('');
 const confirmPassword = ref('');
-const showCurrentPassword = ref(false);
-const showNewPassword = ref(false);
-const showConfirmPassword = ref(false);
 const changingPassword = ref(false);
 const passwordFeedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -52,24 +49,9 @@ const loggingOutSingle = ref(false);
 const loggingOutAll = ref(false);
 const confirmLogoutAll = ref(false);
 
-// RSS state
-const copiedRss = ref(false);
-const confirmRotateRss = ref(false);
-const rotatingRss = ref(false);
-const rssFeedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
-let copyResetTimer: number | null = null;
+const userInitial = computed(() => authStore.userInitial);
 
-const userInitial = computed(() => {
-  const name = authStore.user?.display_name?.trim();
-  if (name) return name.slice(0, 1).toUpperCase();
-  const email = authStore.user?.email?.trim();
-  if (email) return email.slice(0, 1).toUpperCase();
-  return 'U';
-});
-
-const planTierLabel = computed(() =>
-  authStore.user?.plan_tier === 'pro' ? '专业版' : '公测免费版',
-);
+const planTierLabel = computed(() => authStore.planTierLabel);
 
 const roleLabel = computed(() => (authStore.user?.role === 'admin' ? '管理员' : '成员'));
 
@@ -123,16 +105,6 @@ const orderedQuotas = computed(() => {
   });
 });
 
-const resolvedRssUrl = computed(() => {
-  const raw = authStore.rssUrl?.trim();
-  if (!raw) return '';
-  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
-  if (typeof window !== 'undefined' && raw.startsWith('/')) {
-    return `${window.location.origin}${raw}`;
-  }
-  return raw;
-});
-
 function progressBarClass(percent: number): string {
   if (percent >= 100) return 'bg-[var(--ph-danger)]';
   if (percent >= 80) return 'bg-[var(--ph-warning)]';
@@ -143,7 +115,7 @@ async function handleRefreshAccount(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   refreshError.value = null;
-  const channelsPromise = loadDeliveryChannels();
+  const channelsPromise = notificationChannelsStore.refresh();
   try {
     await authStore.refreshMe();
   } catch (err) {
@@ -188,58 +160,44 @@ function resetDisplayNameInput(): void {
   profileFeedback.value = null;
 }
 
-const passwordLetterPattern = /[A-Za-z]/;
-const passwordDigitPattern = /[0-9]/;
-const PASSWORD_POLICY_MESSAGE = '密码需为 8–72 位，且同时包含英文字母和数字';
-
-function isValidNewPassword(value: string): boolean {
-  return (
-    value.length >= 8 &&
-    value.length <= 72 &&
-    passwordLetterPattern.test(value) &&
-    passwordDigitPattern.test(value)
-  );
-}
-
 function mapChangePasswordError(err: unknown): string {
-  if (err instanceof ApiError) {
-    const msg = err.message.toLowerCase();
-    if (err.isRateLimited || err.code === 42901) {
-      return '修改密码过于频繁，请稍后再试';
-    }
-    if (err.code === 40001 || err.status === 400) {
-      if (
-        msg.includes('same') ||
-        msg.includes('identical') ||
-        msg.includes('differ') ||
-        msg.includes('相同')
-      ) {
-        return '新密码不能与当前密码相同';
+  return formatApiErrorMessage(err, '修改密码失败，请稍后重试', {
+    rateLimited: '修改密码过于频繁，请稍后再试',
+    match(apiErr, msg) {
+      if (apiErr.code === 40001 || apiErr.status === 400) {
+        if (
+          msg.includes('same') ||
+          msg.includes('identical') ||
+          msg.includes('differ') ||
+          msg.includes('相同')
+        ) {
+          return '新密码不能与当前密码相同';
+        }
+        if (
+          msg.includes('current') ||
+          msg.includes('incorrect') ||
+          msg.includes('wrong') ||
+          msg.includes('mismatch') ||
+          msg.includes('old') ||
+          msg.includes('当前密码')
+        ) {
+          return '当前密码不正确，请重新输入';
+        }
+        if (
+          msg.includes('length') ||
+          msg.includes('password') ||
+          msg.includes('weak') ||
+          msg.includes('letter') ||
+          msg.includes('digit') ||
+          msg.includes('number')
+        ) {
+          return PASSWORD_POLICY_MESSAGE;
+        }
+        return '密码校验未通过，请检查输入后重试';
       }
-      if (
-        msg.includes('current') ||
-        msg.includes('incorrect') ||
-        msg.includes('wrong') ||
-        msg.includes('mismatch') ||
-        msg.includes('old') ||
-        msg.includes('当前密码')
-      ) {
-        return '当前密码不正确，请重新输入';
-      }
-      if (
-        msg.includes('length') ||
-        msg.includes('password') ||
-        msg.includes('weak') ||
-        msg.includes('letter') ||
-        msg.includes('digit') ||
-        msg.includes('number')
-      ) {
-        return PASSWORD_POLICY_MESSAGE;
-      }
-      return '密码校验未通过，请检查输入后重试';
-    }
-  }
-  return formatApiErrorMessage(err, '修改密码失败，请稍后重试');
+      return null;
+    },
+  });
 }
 
 async function handleChangePassword(): Promise<void> {
@@ -309,46 +267,6 @@ async function handleLogoutAllDevices(): Promise<void> {
   }
 }
 
-async function handleCopyRss(): Promise<void> {
-  const url = resolvedRssUrl.value;
-  if (!url) return;
-  rssFeedback.value = null;
-  try {
-    await navigator.clipboard.writeText(url);
-    copiedRss.value = true;
-    if (copyResetTimer !== null) {
-      window.clearTimeout(copyResetTimer);
-    }
-    copyResetTimer = window.setTimeout(() => {
-      copiedRss.value = false;
-      copyResetTimer = null;
-    }, 2000);
-  } catch {
-    rssFeedback.value = { type: 'error', text: '无法访问剪贴板，请手动选中链接复制' };
-  }
-}
-
-async function handleRotateRss(): Promise<void> {
-  if (rotatingRss.value) return;
-  rotatingRss.value = true;
-  rssFeedback.value = null;
-  try {
-    await authStore.rotateRssToken();
-    confirmRotateRss.value = false;
-    rssFeedback.value = {
-      type: 'success',
-      text: '个人 RSS 订阅链接已重置，旧链接已立即失效',
-    };
-  } catch (err) {
-    rssFeedback.value = {
-      type: 'error',
-      text: formatApiErrorMessage(err, '重置订阅链接失败，请稍后重试'),
-    };
-  } finally {
-    rotatingRss.value = false;
-  }
-}
-
 watch(
   () => authStore.user?.display_name,
   (nextName) => {
@@ -358,27 +276,8 @@ watch(
   },
 );
 
-async function loadDeliveryChannels(): Promise<void> {
-  deliveryChannelsLoading.value = true;
-  deliveryChannelsError.value = null;
-  try {
-    deliveryChannels.value = await fetchNotificationChannels();
-  } catch (err) {
-    deliveryChannelsError.value = formatApiErrorMessage(err, '推送渠道状态加载失败');
-  } finally {
-    deliveryChannelsLoading.value = false;
-  }
-}
-
 onMounted(() => {
   void handleRefreshAccount();
-});
-
-onUnmounted(() => {
-  if (copyResetTimer !== null) {
-    window.clearTimeout(copyResetTimer);
-    copyResetTimer = null;
-  }
 });
 </script>
 
@@ -616,9 +515,6 @@ onUnmounted(() => {
           <PushChannelsSummaryBanner
             class="mt-4"
             variant="inline"
-            :channels="deliveryChannels"
-            :loading="deliveryChannelsLoading"
-            :error="deliveryChannelsError"
           />
         </section>
       </div>
@@ -639,56 +535,32 @@ onUnmounted(() => {
               <label for="account-current-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
                 当前密码
               </label>
-              <div class="relative mt-1.5">
-                <input
-                  id="account-current-password"
-                  v-model="currentPassword"
-                  name="current_password"
-                  :type="showCurrentPassword ? 'text' : 'password'"
-                  autocomplete="current-password"
-                  required
-                  placeholder="请输入当前登录密码"
-                  class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  :aria-pressed="showCurrentPassword"
-                  :aria-label="showCurrentPassword ? '隐藏当前密码' : '显示当前密码'"
-                  class="absolute inset-y-0 right-1.5 my-auto rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] hover:text-[var(--ph-text)]"
-                  @click="showCurrentPassword = !showCurrentPassword"
-                >
-                  {{ showCurrentPassword ? '隐藏' : '显示' }}
-                </button>
-              </div>
+              <PasswordInput
+                id="account-current-password"
+                v-model="currentPassword"
+                name="current_password"
+                autocomplete="current-password"
+                required
+                placeholder="请输入当前登录密码"
+                toggle-label="当前密码"
+              />
             </div>
 
             <div>
               <label for="account-new-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
                 新密码
               </label>
-              <div class="relative mt-1.5">
-                <input
-                  id="account-new-password"
-                  v-model="newPassword"
-                  name="new_password"
-                  :type="showNewPassword ? 'text' : 'password'"
-                  autocomplete="new-password"
-                  minlength="8"
-                  maxlength="72"
-                  required
-                  placeholder="8–72 位，需同时包含英文字母和数字"
-                  class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  :aria-pressed="showNewPassword"
-                  :aria-label="showNewPassword ? '隐藏新密码' : '显示新密码'"
-                  class="absolute inset-y-0 right-1.5 my-auto rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] hover:text-[var(--ph-text)]"
-                  @click="showNewPassword = !showNewPassword"
-                >
-                  {{ showNewPassword ? '隐藏' : '显示' }}
-                </button>
-              </div>
+              <PasswordInput
+                id="account-new-password"
+                v-model="newPassword"
+                name="new_password"
+                autocomplete="new-password"
+                :minlength="8"
+                :maxlength="72"
+                required
+                placeholder="8–72 位，需同时包含英文字母和数字"
+                toggle-label="新密码"
+              />
               <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
                 {{ PASSWORD_POLICY_MESSAGE }}
               </p>
@@ -698,29 +570,17 @@ onUnmounted(() => {
               <label for="account-confirm-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
                 确认新密码
               </label>
-              <div class="relative mt-1.5">
-                <input
-                  id="account-confirm-password"
-                  v-model="confirmPassword"
-                  name="confirm_password"
-                  :type="showConfirmPassword ? 'text' : 'password'"
-                  autocomplete="new-password"
-                  minlength="8"
-                  maxlength="72"
-                  required
-                  placeholder="请再次输入新密码"
-                  class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  :aria-pressed="showConfirmPassword"
-                  :aria-label="showConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
-                  class="absolute inset-y-0 right-1.5 my-auto rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] hover:text-[var(--ph-text)]"
-                  @click="showConfirmPassword = !showConfirmPassword"
-                >
-                  {{ showConfirmPassword ? '隐藏' : '显示' }}
-                </button>
-              </div>
+              <PasswordInput
+                id="account-confirm-password"
+                v-model="confirmPassword"
+                name="confirm_password"
+                autocomplete="new-password"
+                :minlength="8"
+                :maxlength="72"
+                required
+                placeholder="请再次输入新密码"
+                toggle-label="确认密码"
+              />
             </div>
 
             <div
@@ -807,87 +667,7 @@ onUnmounted(() => {
         </section>
 
         <!-- 4. Personal RSS Subscription Card -->
-        <section class="ph-card min-w-0 rounded-2xl p-6">
-          <h2 class="text-base font-semibold text-[var(--ph-text)]">
-            个人 RSS 订阅
-          </h2>
-          <p class="mt-0.5 text-xs leading-relaxed text-[var(--ph-text-muted)]">
-            使用专属私密链接在任意 RSS 阅读器中订阅你的主题雷达命中更新。请勿公开分享该链接。
-          </p>
-
-          <div class="mt-4">
-            <label for="account-rss-url" class="sr-only">个人 RSS 订阅地址</label>
-            <input
-              id="account-rss-url"
-              :value="resolvedRssUrl || '暂未生成个人 RSS 链接'"
-              type="text"
-              readonly
-              class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 font-mono text-xs text-[var(--ph-text-secondary)] focus:border-[var(--ph-accent)] focus:outline-none"
-            />
-          </div>
-
-          <div class="mt-3 flex flex-wrap gap-2.5">
-            <button
-              type="button"
-              :disabled="!resolvedRssUrl"
-              class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ph-text)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              @click="handleCopyRss"
-            >
-              {{ copiedRss ? '已复制链接' : '复制链接' }}
-            </button>
-            <button
-              type="button"
-              :disabled="rotatingRss"
-              class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-warning)] hover:text-[var(--ph-warning)] disabled:cursor-not-allowed disabled:opacity-50"
-              @click="confirmRotateRss = true"
-            >
-              重置订阅链接
-            </button>
-          </div>
-
-          <div
-            v-if="confirmRotateRss"
-            role="region"
-            aria-label="确认重置订阅链接"
-            class="mt-3 rounded-xl border border-[var(--ph-warning)]/35 bg-[var(--ph-warning-soft)] p-3.5"
-          >
-            <p class="text-xs leading-relaxed text-[var(--ph-warning)]">
-              重置后将生成新的专属订阅链接，旧地址会立即失效，需要在阅读器中更新。
-            </p>
-            <div class="mt-3 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                :disabled="rotatingRss"
-                class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]"
-                @click="confirmRotateRss = false"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                :disabled="rotatingRss"
-                class="rounded-lg bg-[var(--ph-warning)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 dark:text-[#1a1508]"
-                @click="handleRotateRss"
-              >
-                {{ rotatingRss ? '重置中...' : '确认重置' }}
-              </button>
-            </div>
-          </div>
-
-          <p
-            v-if="rssFeedback"
-            :role="rssFeedback.type === 'error' ? 'alert' : 'status'"
-            aria-live="polite"
-            :class="[
-              'mt-3 text-xs',
-              rssFeedback.type === 'error'
-                ? 'text-[var(--ph-danger)]'
-                : 'text-[var(--ph-success)]',
-            ]"
-          >
-            {{ rssFeedback.text }}
-          </p>
-        </section>
+        <PersonalRssCard input-id="account-rss-url" layout="stacked" />
       </div>
     </div>
   </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { NotificationChannelItem } from '@/types/notifications';
+import { computed, onMounted } from 'vue';
+import { useNotificationChannelsStore } from '@/stores/notificationChannels';
 import {
   filterEnabledExternalChannels,
   filterExternalChannels,
@@ -9,33 +9,38 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    channels: NotificationChannelItem[];
-    loading?: boolean;
-    error?: string | null;
     variant?: 'card' | 'inline';
     showTriggerHint?: boolean;
     actionLabel?: string;
   }>(),
   {
-    loading: false,
-    error: null,
     variant: 'card',
     showTriggerHint: false,
     actionLabel: undefined,
   },
 );
 
-const externalChannels = computed(() => filterExternalChannels(props.channels));
-const enabledExternalChannels = computed(() => filterEnabledExternalChannels(props.channels));
+const notificationChannelsStore = useNotificationChannelsStore();
+
+onMounted(() => {
+  void notificationChannelsStore.ensureLoaded();
+});
+
+const loading = computed(() => notificationChannelsStore.loading && !notificationChannelsStore.loaded);
+const error = computed(() => notificationChannelsStore.error);
+const externalChannels = computed(() => filterExternalChannels(notificationChannelsStore.channels));
+const enabledExternalChannels = computed(() =>
+  filterEnabledExternalChannels(notificationChannelsStore.channels),
+);
 const hasEnabledExternal = computed(() => enabledExternalChannels.value.length > 0);
 
 const isPrimaryPrompt = computed(
-  () => !props.loading && !props.error && !hasEnabledExternal.value,
+  () => !loading.value && !error.value && !hasEnabledExternal.value,
 );
 
 const resolvedActionLabel = computed(() => {
   if (props.actionLabel) return props.actionLabel;
-  if (props.loading || props.error || hasEnabledExternal.value) {
+  if (loading.value || error.value || hasEnabledExternal.value) {
     return '管理推送渠道';
   }
   return '配置推送渠道（飞书/钉钉/企微/邮件）';

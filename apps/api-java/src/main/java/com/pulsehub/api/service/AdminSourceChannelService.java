@@ -6,14 +6,18 @@ import com.mongodb.client.result.DeleteResult;
 import com.pulsehub.api.api.dto.AdminChannelCreateRequest;
 import com.pulsehub.api.api.dto.AdminChannelItem;
 import com.pulsehub.api.api.dto.AdminChannelPatchRequest;
+import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminSourceCreateRequest;
 import com.pulsehub.api.api.dto.AdminSourceDeletePayload;
 import com.pulsehub.api.api.dto.AdminSourceItem;
 import com.pulsehub.api.api.dto.AdminSourcePatchRequest;
 import com.pulsehub.api.api.dto.AdminSourceTestPayload;
+import com.pulsehub.api.common.BsonDocumentUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.ChannelDocument;
+import com.pulsehub.api.messaging.OpsCommandPublisher;
+import com.pulsehub.api.messaging.OpsCommandPublisher.PublishedOpsCommand;
 import com.pulsehub.api.messaging.StreamTopics;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
@@ -30,6 +34,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,7 +62,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AdminSourceChannelService {
 
-    public static final String SCHEMA_VERSION = "0.9";
+    public static final String SCHEMA_VERSION = "1.0";
     private static final Logger log = LoggerFactory.getLogger(AdminSourceChannelService.class);
     private static final Set<String> VALID_REGIONS = Set.of("domestic", "overseas");
     private static final Set<String> VALID_CONNECTOR_TYPES = Set.of("rss", "eastmoney_json", "qstheory_html");
@@ -75,6 +80,7 @@ public class AdminSourceChannelService {
     private final SlidingWindowRateLimiter rateLimiter;
     private final SourceUrlValidator sourceUrlValidator;
     private final AdminAuditLogService auditLogService;
+    private final OpsCommandPublisher opsCommandPublisher;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
@@ -86,6 +92,7 @@ public class AdminSourceChannelService {
             ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider,
             SourceUrlValidator sourceUrlValidator,
             ObjectProvider<AdminAuditLogService> auditLogServiceProvider,
+            ObjectProvider<OpsCommandPublisher> opsCommandPublisherProvider,
             ObjectMapper objectMapper
     ) {
         this(
@@ -95,6 +102,7 @@ public class AdminSourceChannelService {
                 rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null,
                 sourceUrlValidator,
                 auditLogServiceProvider != null ? auditLogServiceProvider.getIfAvailable() : null,
+                opsCommandPublisherProvider != null ? opsCommandPublisherProvider.getIfAvailable() : null,
                 objectMapper,
                 HttpClient.newBuilder()
                         .connectTimeout(TEST_TIMEOUT)
@@ -110,6 +118,7 @@ public class AdminSourceChannelService {
             SlidingWindowRateLimiter rateLimiter,
             SourceUrlValidator sourceUrlValidator,
             AdminAuditLogService auditLogService,
+            OpsCommandPublisher opsCommandPublisher,
             ObjectMapper objectMapper,
             HttpClient httpClient
     ) {
@@ -119,8 +128,86 @@ public class AdminSourceChannelService {
         this.rateLimiter = rateLimiter;
         this.sourceUrlValidator = sourceUrlValidator;
         this.auditLogService = auditLogService;
+        this.opsCommandPublisher = opsCommandPublisher;
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
+    }
+
+    public List<AdminSourceItem> listSources() {
+        Query query = new Query().with(Sort.by(
+                Sort.Order.asc("region"),
+                Sort.Order.asc("default_channel_key"),
+                Sort.Order.asc("source_id")
+        ));
+        List<Document> docs = mongoTemplate.find(query, Document.class, "sources");
+        if (docs == null || docs.isEmpty()) {
+            return List.of();
+        }
+        return docs.stream()
+                .map(AdminSourceChannelService::toSourceItem)
+                .sorted(Comparator
+                        .comparing(AdminSourceItem::region, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(AdminSourceItem::defaultChannelKey, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(AdminSourceItem::sourceId, Comparator.nullsLast(String::compareTo)))
+                .toList();
+    }
+
+    public AdminSourceItem updateSourceEnabled(String sourceId, boolean enabled) {
+        String normalizedSourceId = requireNonBlank(sourceId, "source_id");
+        Document updated = mongoTemplate.findAndModify(
+                Query.query(Criteria.where("source_id").is(normalizedSourceId)),
+                new Update().set("enabled", enabled),
+                FindAndModifyOptions.options().returnNew(true),
+                Document.class,
+                "sources"
+        );
+        if (updated == null) {
+            throw new PulseHubException(ErrorCode.NOT_FOUND, "source not found: " + normalizedSourceId);
+        }
+        return toSourceItem(updated);
+    }
+
+    public AdminOpsCommandPayload resetSourceCircuit(String sourceId, AuthenticatedUser actor, String actorIp) {
+        String operatorId = (actor != null && actor.userId() != null) ? actor.userId() : "admin";
+        AdminOpsCommandPayload result = resetSourceCircuit(sourceId, operatorId);
+        recordAudit(
+                actor,
+                actorIp,
+                "source.reset_circuit",
+                "source",
+                result.sourceId(),
+                null,
+                Map.of("command_id", result.commandId(), "accepted", result.accepted())
+        );
+        return result;
+    }
+
+    public AdminOpsCommandPayload resetSourceCircuit(String sourceId, String operatorId) {
+        String normalizedSourceId = requireNonBlank(sourceId, "source_id");
+        if (opsCommandPublisher == null) {
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "ops command publisher is not configured");
+        }
+        Document updated = mongoTemplate.findAndModify(
+                Query.query(Criteria.where("source_id").is(normalizedSourceId)),
+                new Update()
+                        .set("circuit_state", "closed")
+                        .set("failure_count", 0)
+                        .set("circuit_open_until", null)
+                        .set("last_error", null),
+                FindAndModifyOptions.options().returnNew(true),
+                Document.class,
+                "sources"
+        );
+        if (updated == null) {
+            throw new PulseHubException(ErrorCode.NOT_FOUND, "source not found: " + normalizedSourceId);
+        }
+        PublishedOpsCommand published = opsCommandPublisher.publishResetCircuit(normalizedSourceId, operatorId, null);
+        return new AdminOpsCommandPayload(
+                published.commandId(),
+                OpsCommandPublisher.EVENT_SOURCE_RESET_CIRCUIT,
+                normalizedSourceId,
+                true
+        );
     }
 
     public AdminSourceItem createSource(AdminSourceCreateRequest request, AuthenticatedUser actor, String actorIp) {
@@ -162,7 +249,7 @@ public class AdminSourceChannelService {
         doc.put("schema_version", SCHEMA_VERSION);
 
         mongoTemplate.insert(doc, "sources");
-        AdminSourceItem created = AdminOpsService.toSourceItem(doc);
+        AdminSourceItem created = toSourceItem(doc);
 
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", name);
@@ -242,7 +329,7 @@ public class AdminSourceChannelService {
 
         String action = request.isToggleOnly() ? "source.toggle" : "source.update";
         recordAudit(actor, actorIp, action, "source", normalizedSourceId, null, after);
-        return AdminOpsService.toSourceItem(updated);
+        return toSourceItem(updated);
     }
 
     public AdminSourceDeletePayload deleteSource(String sourceId, AuthenticatedUser actor, String actorIp) {
@@ -558,23 +645,7 @@ public class AdminSourceChannelService {
     }
 
     private void bumpPlazaCacheVersions(String channelKey) {
-        if (redisTemplate == null) {
-            return;
-        }
-        bumpSingleCacheVersion("all");
-        if (channelKey != null && !channelKey.isBlank() && !"all".equals(channelKey.trim())) {
-            bumpSingleCacheVersion(channelKey.trim());
-        }
-    }
-
-    private void bumpSingleCacheVersion(String suffix) {
-        String key = StreamTopics.CACHE_EVENTS_VER_PREFIX + suffix;
-        try {
-            redisTemplate.opsForValue().increment(key);
-            redisTemplate.expire(key, CACHE_VERSION_TTL);
-        } catch (Exception ex) {
-            log.warn("Redis unavailable while bumping cache version key={}: {}", key, ex.getMessage());
-        }
+        EventCacheVersionService.bumpPlazaSafe(redisTemplate, channelKey);
     }
 
     private void recordAudit(
@@ -599,6 +670,25 @@ public class AdminSourceChannelService {
                 before,
                 after
         ));
+    }
+
+    static AdminSourceItem toSourceItem(Document doc) {
+        return new AdminSourceItem(
+                BsonDocumentUtils.asString(doc.get("source_id"), ""),
+                BsonDocumentUtils.asString(doc.get("name"), ""),
+                BsonDocumentUtils.asString(doc.get("region"), "domestic"),
+                BsonDocumentUtils.asString(doc.get("connector_type"), "rss"),
+                BsonDocumentUtils.asString(doc.get("default_channel_key"), ""),
+                Boolean.TRUE.equals(doc.get("use_proxy")),
+                BsonDocumentUtils.toInt(doc.get("max_items_per_run"), 0),
+                Boolean.TRUE.equals(doc.get("enabled")),
+                BsonDocumentUtils.asString(doc.get("circuit_state"), "closed"),
+                BsonDocumentUtils.toInt(doc.get("failure_count"), 0),
+                BsonDocumentUtils.toInstant(doc.get("circuit_open_until")),
+                BsonDocumentUtils.toInstant(doc.get("last_fetched_at")),
+                BsonDocumentUtils.asString(doc.get("last_error"), null),
+                BsonDocumentUtils.asString(doc.get("base_url"), null)
+        );
     }
 
     private static AdminChannelItem toChannelItem(ChannelDocument doc) {

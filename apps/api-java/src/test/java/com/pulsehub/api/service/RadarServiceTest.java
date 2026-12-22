@@ -53,7 +53,7 @@ class RadarServiceTest {
 
         StreamEnvelope envelope = envCaptor.getValue();
         assertThat(envelope.eventType()).isEqualTo("radar.upserted");
-        assertThat(envelope.schemaVersion()).isEqualTo("0.3");
+        assertThat(envelope.schemaVersion()).isEqualTo("1.0");
         RadarSyncPayload syncPayload = objectMapper.readValue(envelope.payload(), RadarSyncPayload.class);
         assertThat(syncPayload.radarId()).isEqualTo(created.radarId());
         assertThat(syncPayload.userId()).isEqualTo("usr_1");

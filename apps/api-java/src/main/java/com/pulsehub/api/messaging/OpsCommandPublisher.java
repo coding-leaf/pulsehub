@@ -7,10 +7,8 @@ import com.pulsehub.api.common.PulseHubException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.data.redis.connection.RedisStreamCommands;
-import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.stream.RecordId;
-import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -27,12 +25,17 @@ public class OpsCommandPublisher {
     public static final String EVENT_CONTENT_BLOCK_SYNC = "content.block_sync";
     public static final String EVENT_HYDRATE_SHORT_ARTICLES = "content.hydrate_short_articles";
 
-    private final StringRedisTemplate redisTemplate;
+    private final RedisStreamPublisher streamPublisher;
     private final ObjectMapper objectMapper;
 
-    public OpsCommandPublisher(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        this.redisTemplate = redisTemplate;
+    @Autowired
+    public OpsCommandPublisher(RedisStreamPublisher streamPublisher, ObjectMapper objectMapper) {
+        this.streamPublisher = streamPublisher;
         this.objectMapper = objectMapper;
+    }
+
+    public OpsCommandPublisher(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+        this(new RedisStreamPublisher(redisTemplate), objectMapper);
     }
 
     public PublishedOpsCommand publishCrawlTrigger(String sourceId, String operatorId, String traceId) {
@@ -119,28 +122,11 @@ public class OpsCommandPublisher {
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
         } catch (JsonProcessingException ex) {
-            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize ops command payload");
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize ops command payload", ex);
         }
 
         StreamEnvelope envelope = StreamEnvelope.opsCommand(eventType, traceId, payloadJson);
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("event_id", envelope.eventId());
-        fields.put("event_type", envelope.eventType());
-        fields.put("schema_version", envelope.schemaVersion());
-        fields.put("occurred_at", envelope.occurredAt().toString());
-        fields.put("trace_id", envelope.traceId());
-        fields.put("producer", envelope.producer());
-        fields.put("payload", envelope.payload());
-
-        MapRecord<String, String, String> record = StreamRecords
-                .newRecord()
-                .in(StreamTopics.OPS_COMMANDS)
-                .ofMap(fields);
-
-        return redisTemplate.opsForStream().add(
-                record,
-                RedisStreamCommands.XAddOptions.maxlen(StreamTopics.MAX_STREAM_LEN).approximateTrimming(true)
-        );
+        return streamPublisher.publish(StreamTopics.OPS_COMMANDS, envelope);
     }
 
     private static String newCommandId() {

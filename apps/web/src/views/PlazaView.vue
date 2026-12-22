@@ -1,27 +1,25 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QaAskPanel from '@/components/QaAskPanel.vue';
-import SafeCoverImage from '@/components/common/SafeCoverImage.vue';
+import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
+import PaginationBar from '@/components/common/PaginationBar.vue';
+import EventFeedCard from '@/components/plaza/EventFeedCard.vue';
+import PlazaOnboardingCard from '@/components/plaza/PlazaOnboardingCard.vue';
+import PlazaTrendsSidebar from '@/components/plaza/PlazaTrendsSidebar.vue';
 import type { SparklinePoint } from '@/components/trends/TrendSparklineChart.vue';
-
-const TrendSparklineChart = defineAsyncComponent(
-  () => import('@/components/trends/TrendSparklineChart.vue'),
-);
 import { formatApiErrorMessage } from '@/services/api';
-import { fetchChannels, fetchEvents } from '@/services/events';
-import { fetchRadars, trackRadarFromEvent } from '@/services/radars';
+import { fetchEvents } from '@/services/events';
 import { fetchTrendOverview } from '@/services/trends';
 import { useAuthStore } from '@/stores/auth';
+import { useChannelsStore } from '@/stores/channels';
+import { useRadarsStore } from '@/stores/radars';
 import type {
-  ChannelItem,
   EventListItem,
   EventSortOrder,
   HotKeywordItem,
   TrendOverview,
 } from '@/types/events';
-import { stripInlineCiteTags } from '@/utils/citations';
-import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
 const PAGE_SIZE = 12;
 const ONBOARDING_STORAGE_KEY = 'pulsehub-onboarding-dismissed';
@@ -38,9 +36,11 @@ function readOnboardingDismissed(): boolean {
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const channelsStore = useChannelsStore();
+const radarsStore = useRadarsStore();
 
 const heroMode = ref<'search' | 'qa'>('search');
-const channels = ref<ChannelItem[]>([]);
+const channels = computed(() => channelsStore.channels);
 const selectedChannel = ref<string>('');
 const searchInput = ref<string>('');
 const activeQuery = ref<string>('');
@@ -56,7 +56,6 @@ const searchInputEl = ref<HTMLInputElement | null>(null);
 const trendOverview = ref<TrendOverview | null>(null);
 const trendLoading = ref<boolean>(true);
 const failedCovers = ref<Record<string, boolean>>({});
-const trackedRadarByCluster = ref<Record<string, string>>({});
 const trackingEventId = ref<string | null>(null);
 const trackFeedback = ref<{ type: 'success' | 'error'; text: string; radarId?: string } | null>(null);
 const onboardingDismissed = ref<boolean>(readOnboardingDismissed());
@@ -109,7 +108,7 @@ const hotKeywords = computed<HotKeywordItem[]>(() =>
 );
 
 const selectedChannelLabel = computed<string>(() =>
-  selectedChannel.value ? resolveChannelLabel(selectedChannel.value, channels.value) : '全站',
+  selectedChannel.value ? channelsStore.resolveLabel(selectedChannel.value) : '全站',
 );
 
 const trendSparklinePoints = computed<SparklinePoint[]>(() =>
@@ -137,14 +136,6 @@ function hasValidCover(item: EventListItem): boolean {
 
 function markCoverFailed(item: EventListItem): void {
   failedCovers.value[coverKey(item)] = true;
-}
-
-async function loadChannels(): Promise<void> {
-  try {
-    channels.value = await fetchChannels();
-  } catch {
-    // Fallback labels remain active.
-  }
 }
 
 async function loadTrends(): Promise<void> {
@@ -281,38 +272,8 @@ function goToPage(nextPage: number): void {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function visibleSources(sourceNames: string[], maxShown = 3): { shown: string[]; extra: number } {
-  return {
-    shown: sourceNames.slice(0, maxShown),
-    extra: Math.max(0, sourceNames.length - maxShown),
-  };
-}
-
 function resolveTrackedRadarId(item: EventListItem): string | null {
-  return (
-    trackedRadarByCluster.value[item.event_id] ??
-    trackedRadarByCluster.value[item.cluster_id] ??
-    null
-  );
-}
-
-async function syncUserRadars(): Promise<void> {
-  if (!authStore.isAuthenticated) {
-    trackedRadarByCluster.value = {};
-    return;
-  }
-  try {
-    const list = await fetchRadars();
-    const map: Record<string, string> = {};
-    for (const r of list) {
-      if (r.origin_cluster_id) {
-        map[r.origin_cluster_id] = r.radar_id;
-      }
-    }
-    trackedRadarByCluster.value = map;
-  } catch {
-    // Silent fallback; click still triggers idempotent track API.
-  }
+  return radarsStore.resolveTrackedRadarId(item.event_id, item.cluster_id);
 }
 
 async function handleTrackEvent(item: EventListItem): Promise<void> {
@@ -325,12 +286,7 @@ async function handleTrackEvent(item: EventListItem): Promise<void> {
   trackingEventId.value = item.event_id;
   trackFeedback.value = null;
   try {
-    const payload = await trackRadarFromEvent(item.event_id);
-    trackedRadarByCluster.value = {
-      ...trackedRadarByCluster.value,
-      [item.event_id]: payload.radar.radar_id,
-      [item.cluster_id]: payload.radar.radar_id,
-    };
+    const payload = await radarsStore.trackFromEvent(item.event_id, item.cluster_id);
     trackFeedback.value = {
       type: 'success',
       text: payload.already_tracked
@@ -338,7 +294,6 @@ async function handleTrackEvent(item: EventListItem): Promise<void> {
         : `已为「${payload.radar.name}」创建持续追踪雷达`,
       radarId: payload.radar.radar_id,
     };
-    void authStore.refreshMe().catch(() => {});
   } catch (err) {
     trackFeedback.value = {
       type: 'error',
@@ -351,8 +306,10 @@ async function handleTrackEvent(item: EventListItem): Promise<void> {
 
 watch(
   () => authStore.isAuthenticated,
-  () => {
-    void syncUserRadars();
+  (authed) => {
+    if (authed) {
+      void radarsStore.ensureLoaded();
+    }
   },
   { immediate: true },
 );
@@ -374,7 +331,7 @@ function handleGlobalKeydown(ev: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  void loadChannels();
+  void channelsStore.ensureLoaded();
   void loadEvents();
   void loadTrends();
   window.addEventListener('keydown', handleGlobalKeydown);
@@ -391,92 +348,12 @@ onUnmounted(() => {
 
 <template>
   <div class="mx-auto min-w-0 max-w-[1140px] space-y-8">
-    <!-- Dismissible 3-Step Onboarding Card -->
-    <section
-      v-if="!onboardingDismissed"
-      aria-label="快速上手 PulseHub"
-      class="ph-card rounded-2xl p-4 sm:p-5"
-    >
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <span class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]">
-              新手指引
-            </span>
-            <h2 class="text-sm font-semibold text-[var(--ph-text)]">
-              快速上手 PulseHub
-            </h2>
-          </div>
-          <p class="mt-1 text-xs text-[var(--ph-text-muted)]">
-            三步建立你的多源资讯追踪与每日定时简报工作流
-          </p>
-        </div>
+    <PlazaOnboardingCard
+      :dismissed="onboardingDismissed"
+      @update-dismissed="setOnboardingDismissed"
+    />
 
-        <button
-          type="button"
-          class="shrink-0 rounded-lg border border-[var(--ph-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] transition-colors hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]"
-          @click="setOnboardingDismissed(true)"
-        >
-          收起指引
-        </button>
-      </div>
-
-      <div class="mt-3.5 grid gap-3 sm:grid-cols-3">
-        <div class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5">
-          <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)]">
-            <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
-              1
-            </span>
-            <span>浏览热点与 AI 问答</span>
-          </div>
-          <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-secondary)]">
-            在下方广场检索多源聚合事件、查看时间线与原文出处，或切换至「AI 问答」针对感兴趣的话题直接提问。
-          </p>
-        </div>
-
-        <RouterLink
-          to="/radars"
-          class="group rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5 transition-colors hover:border-[var(--ph-accent)]/50"
-        >
-          <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]">
-            <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
-              2
-            </span>
-            <span>创建个人关注雷达 →</span>
-          </div>
-          <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-secondary)]">
-            点击任意事件卡片的「追踪此话题」，或在「我的雷达」中自定义语义方向与关键词，持续追踪后续进展。
-          </p>
-        </RouterLink>
-
-        <RouterLink
-          to="/notifications"
-          class="group rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)]/55 p-3.5 transition-colors hover:border-[var(--ph-accent)]/50"
-        >
-          <div class="flex items-center gap-2 text-xs font-semibold text-[var(--ph-text)] group-hover:text-[var(--ph-accent)]">
-            <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--ph-accent-soft)] text-[11px] font-semibold text-[var(--ph-accent)]">
-              3
-            </span>
-            <span>配置推送与定时简报 →</span>
-          </div>
-          <p class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-secondary)]">
-            在消息中心绑定飞书、钉钉、企微或邮箱，并在雷达工作台开启每日定时简报，重要变化自动送达。
-          </p>
-        </RouterLink>
-      </div>
-    </section>
-
-    <div v-else class="flex justify-end">
-      <button
-        type="button"
-        class="inline-flex items-center gap-1.5 rounded-full border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] transition-colors hover:border-[var(--ph-accent)]/50 hover:text-[var(--ph-accent)]"
-        @click="setOnboardingDismissed(false)"
-      >
-        <span>使用指引</span>
-      </button>
-    </div>
-
-    <!-- Centered Perplexity-Style Hero Search Box (Clean Solid Surfaces, Zero Glow) -->
+    <!-- Centered Perplexity-Style Hero Search Box -->
     <section class="mx-auto max-w-[740px] space-y-5 pt-2 text-center sm:pt-4">
       <div class="space-y-2">
         <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">
@@ -705,21 +582,14 @@ onUnmounted(() => {
 
     <!-- Main Layout: Feed Column + Right Sticky Pulse Sidebar (xl+) -->
     <div class="xl:grid xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start xl:gap-6">
-      <!-- Primary Editorial News Stream -->
       <div class="min-w-0 space-y-7">
-        <!-- Track Feedback Banner -->
-        <div
+        <FeedbackBanner
           v-if="trackFeedback"
-          role="status"
-          :class="[
-            'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs',
-            trackFeedback.type === 'success'
-              ? 'border-[var(--ph-success)]/30 bg-[var(--ph-success-soft)] text-[var(--ph-success)]'
-              : 'border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
-          ]"
+          :type="trackFeedback.type"
+          :text="trackFeedback.text"
+          @dismiss="trackFeedback = null"
         >
-          <span>{{ trackFeedback.text }}</span>
-          <div class="flex items-center gap-3">
+          <template #actions>
             <RouterLink
               v-if="trackFeedback.radarId"
               :to="`/radars/${encodeURIComponent(trackFeedback.radarId)}`"
@@ -727,11 +597,8 @@ onUnmounted(() => {
             >
               进入追踪台 →
             </RouterLink>
-            <button type="button" class="opacity-80 hover:opacity-100" @click="trackFeedback = null">
-              关闭
-            </button>
-          </div>
-        </div>
+          </template>
+        </FeedbackBanner>
 
         <!-- Loading Skeleton -->
         <div v-if="loading" class="space-y-4" aria-busy="true" aria-label="正在加载事件列表">
@@ -756,7 +623,7 @@ onUnmounted(() => {
           class="rounded-2xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] p-6 text-center"
         >
           <p class="text-sm font-medium text-[var(--ph-danger)]">
-            事件列表加载失败：{{ errorMessage }}
+            {{ errorMessage }}
           </p>
           <button
             type="button"
@@ -789,111 +656,19 @@ onUnmounted(() => {
           </div>
         </section>
 
-        <!-- Clean Ready-Only Story Feed -->
+        <!-- Ready-Only Story Feed -->
         <div v-else class="space-y-7">
-          <!-- Featured Lead Story Card -->
-          <article
+          <EventFeedCard
             v-if="featuredItem"
-            class="ph-card-interactive group rounded-2xl p-6 sm:p-7"
-          >
-            <RouterLink
-              :to="`/events/${encodeURIComponent(featuredItem.event_id)}`"
-              class="block"
-            >
-              <div
-                :class="
-                  hasValidCover(featuredItem)
-                    ? 'grid gap-5 md:grid-cols-[minmax(0,1fr)_272px] md:items-center'
-                    : ''
-                "
-              >
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                      <span class="inline-flex items-center rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)]">
-                        头条聚焦
-                      </span>
-                      <span class="text-xs font-medium text-[var(--ph-text-secondary)]">
-                        {{ resolveChannelLabel(featuredItem.channel_key, channels) }}
-                      </span>
-                    </div>
-                    <time :datetime="featuredItem.updated_at" class="ph-tabular font-mono text-xs text-[var(--ph-text-muted)]">
-                      {{ formatDateTime(featuredItem.updated_at) }}
-                    </time>
-                  </div>
+            :item="featuredItem"
+            featured
+            :has-cover="hasValidCover(featuredItem)"
+            :tracked-radar-id="resolveTrackedRadarId(featuredItem)"
+            :tracking="trackingEventId === featuredItem.event_id"
+            @cover-failed="markCoverFailed"
+            @track="handleTrackEvent"
+          />
 
-                  <h2 class="mt-3.5 text-xl font-semibold leading-snug tracking-[-0.015em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)] sm:text-2xl">
-                    {{ featuredItem.title }}
-                  </h2>
-
-                  <p
-                    v-if="featuredItem.summary_lead"
-                    class="mt-3 max-w-[74ch] line-clamp-3 text-[15px] leading-[1.75] text-[var(--ph-text-secondary)]"
-                  >
-                    {{ stripInlineCiteTags(featuredItem.summary_lead) }}
-                  </p>
-                </div>
-
-                <SafeCoverImage
-                  v-if="hasValidCover(featuredItem)"
-                  :src="featuredItem.cover_image_url"
-                  :alt="featuredItem.title"
-                  aspect-class="order-first md:order-last aspect-[16/10] w-full rounded-xl"
-                  img-class="transition-transform duration-300 group-hover:scale-[1.02]"
-                  @failed="markCoverFailed(featuredItem)"
-                />
-              </div>
-            </RouterLink>
-
-            <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-4">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span
-                  v-for="src in visibleSources(featuredItem.source_names, 5).shown"
-                  :key="src"
-                  class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text)]"
-                >
-                  <span class="inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--ph-surface)] font-mono text-[10px] font-bold text-[var(--ph-accent)]" aria-hidden="true">
-                    {{ src.slice(0, 1) }}
-                  </span>
-                  <span>{{ src }}</span>
-                </span>
-                <span
-                  v-if="visibleSources(featuredItem.source_names, 5).extra > 0"
-                  class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
-                >
-                  +{{ visibleSources(featuredItem.source_names, 5).extra }}
-                </span>
-              </div>
-
-              <div class="ph-tabular flex flex-wrap items-center gap-3 text-xs">
-                <span class="text-[var(--ph-text-muted)]">{{ featuredItem.distinct_sources }} 家媒体 · {{ featuredItem.article_count }} 篇报道</span>
-                <RouterLink
-                  v-if="resolveTrackedRadarId(featuredItem)"
-                  :to="`/radars/${encodeURIComponent(resolveTrackedRadarId(featuredItem)!)}`"
-                  class="inline-flex items-center gap-1 rounded-lg bg-[var(--ph-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ph-accent)] hover:underline"
-                >
-                  已追踪 · 追踪台 →
-                </RouterLink>
-                <button
-                  v-else
-                  type="button"
-                  :disabled="trackingEventId === featuredItem.event_id"
-                  class="inline-flex items-center gap-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
-                  @click="handleTrackEvent(featuredItem)"
-                >
-                  {{ trackingEventId === featuredItem.event_id ? '加入中…' : '+ 持续追踪' }}
-                </button>
-                <RouterLink
-                  :to="`/events/${encodeURIComponent(featuredItem.event_id)}`"
-                  class="font-semibold text-[var(--ph-accent)] hover:underline"
-                >
-                  查看详情 →
-                </RouterLink>
-              </div>
-            </div>
-          </article>
-
-          <!-- Clean Editorial News Feed (Left Text + Right Thumbnail when valid cover exists) -->
           <section v-if="secondaryReadyItems.length > 0" aria-labelledby="ready-feed-heading" class="space-y-4">
             <div class="flex items-center justify-between">
               <h2 id="ready-feed-heading" class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
@@ -905,212 +680,40 @@ onUnmounted(() => {
             </div>
 
             <div class="space-y-3.5">
-              <article
+              <EventFeedCard
                 v-for="item in secondaryReadyItems"
                 :key="item.event_id"
-                class="ph-card-interactive group rounded-2xl p-5"
-              >
-                <RouterLink
-                  :to="`/events/${encodeURIComponent(item.event_id)}`"
-                  class="block"
-                >
-                  <div class="flex items-start justify-between gap-4 sm:gap-5">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ph-accent)]">
-                          <span class="h-1.5 w-1.5 rounded-full bg-[var(--ph-success)]" aria-hidden="true" />
-                          <span>{{ resolveChannelLabel(item.channel_key, channels) }}</span>
-                        </span>
-                        <time :datetime="item.updated_at" class="ph-tabular font-mono text-[11px] text-[var(--ph-text-muted)]">
-                          {{ formatDateTime(item.updated_at) }}
-                        </time>
-                      </div>
-
-                      <h3 class="mt-2 text-[16px] font-semibold leading-snug tracking-[-0.01em] text-[var(--ph-text)] transition-colors group-hover:text-[var(--ph-accent)]">
-                        {{ item.title }}
-                      </h3>
-
-                      <p
-                        v-if="item.summary_lead"
-                        class="mt-2 line-clamp-2 text-[13.5px] leading-[1.68] text-[var(--ph-text-secondary)]"
-                      >
-                        {{ stripInlineCiteTags(item.summary_lead) }}
-                      </p>
-                    </div>
-
-                    <SafeCoverImage
-                      v-if="hasValidCover(item)"
-                      :src="item.cover_image_url"
-                      :alt="item.title"
-                      aspect-class="w-28 h-20 sm:w-36 sm:h-24 rounded-lg shrink-0"
-                      img-class="transition-transform duration-300 group-hover:scale-[1.03]"
-                      @failed="markCoverFailed(item)"
-                    />
-                  </div>
-                </RouterLink>
-
-                <div class="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span
-                      v-for="src in visibleSources(item.source_names, 3).shown"
-                      :key="src"
-                      class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
-                    >
-                      {{ src }}
-                    </span>
-                    <span
-                      v-if="visibleSources(item.source_names, 3).extra > 0"
-                      class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
-                    >
-                      +{{ visibleSources(item.source_names, 3).extra }}
-                    </span>
-                  </div>
-
-                  <div class="flex items-center gap-2.5">
-                    <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
-                      {{ item.distinct_sources }} 家媒体 · {{ item.article_count }} 篇
-                    </span>
-                    <RouterLink
-                      v-if="resolveTrackedRadarId(item)"
-                      :to="`/radars/${encodeURIComponent(resolveTrackedRadarId(item)!)}`"
-                      class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)] hover:underline"
-                    >
-                      已追踪 →
-                    </RouterLink>
-                    <button
-                      v-else
-                      type="button"
-                      :disabled="trackingEventId === item.event_id"
-                      class="rounded-md border border-[var(--ph-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
-                      @click="handleTrackEvent(item)"
-                    >
-                      {{ trackingEventId === item.event_id ? '加入中…' : '+ 持续追踪' }}
-                    </button>
-                  </div>
-                </div>
-              </article>
+                :item="item"
+                :has-cover="hasValidCover(item)"
+                :tracked-radar-id="resolveTrackedRadarId(item)"
+                :tracking="trackingEventId === item.event_id"
+                @cover-failed="markCoverFailed"
+                @track="handleTrackEvent"
+              />
             </div>
           </section>
         </div>
 
-        <!-- Clean Pagination -->
-        <nav
+        <PaginationBar
           v-if="!loading && !errorMessage && totalPages > 1"
-          aria-label="列表分页"
-          class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ph-border)] pt-5 text-xs"
-        >
-          <span class="ph-tabular text-[var(--ph-text-muted)]">
-            第 {{ page }} / {{ totalPages }} 页
-          </span>
-
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              :disabled="page <= 1"
-              class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-1.5 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)] disabled:cursor-not-allowed disabled:opacity-40"
-              @click="goToPage(page - 1)"
-            >
-              上一页
-            </button>
-            <button
-              type="button"
-              :disabled="page >= totalPages"
-              class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-1.5 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)] disabled:cursor-not-allowed disabled:opacity-40"
-              @click="goToPage(page + 1)"
-            >
-              下一页
-            </button>
-          </div>
-        </nav>
+          :page="page"
+          :total-pages="totalPages"
+          :show-total="false"
+          bordered
+          @change="goToPage"
+        />
       </div>
 
-      <!-- Right Sticky "热点脉搏" Sidebar (Wide Desktop xl+) -->
-      <aside aria-label="热点脉搏" class="hidden space-y-4 xl:sticky xl:top-6 xl:block">
-        <!-- Block 1: Hot Keywords -->
-        <section class="ph-card rounded-2xl p-4.5">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
-              热门话题
-            </h2>
-            <button
-              v-if="activeQuery"
-              type="button"
-              class="text-[11px] font-medium text-[var(--ph-accent)] hover:underline"
-              @click="clearSearch"
-            >
-              清除筛选
-            </button>
-          </div>
-
-          <div v-if="trendLoading && hotKeywords.length === 0" class="mt-3 flex flex-wrap gap-1.5" aria-busy="true">
-            <span v-for="n in 6" :key="n" class="h-6 w-14 animate-pulse rounded-full bg-[var(--ph-surface-subtle)]" />
-          </div>
-
-          <div v-else-if="hotKeywords.length > 0" class="mt-3 flex flex-wrap gap-1.5">
-            <button
-              v-for="kw in hotKeywords"
-              :key="kw.keyword"
-              type="button"
-              :aria-pressed="activeQuery === kw.keyword"
-              :class="[
-                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
-                activeQuery === kw.keyword
-                  ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
-                  : 'border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
-              ]"
-              @click="toggleHotKeyword(kw.keyword)"
-            >
-              <span
-                v-if="kw.burst_ratio >= 1.5"
-                class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]"
-                aria-hidden="true"
-              />
-              <span>{{ kw.keyword }}</span>
-            </button>
-          </div>
-
-          <p v-else class="mt-3 text-xs text-[var(--ph-text-muted)]">
-            暂无近期突发热词
-          </p>
-        </section>
-
-        <!-- Block 2: 7-Day Heat Trend Sparkline -->
-        <section class="ph-card rounded-2xl p-4.5">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase">
-              近 7 天热度趋势
-            </h2>
-            <span class="text-[11px] font-medium text-[var(--ph-text-secondary)]">
-              {{ selectedChannelLabel }}
-            </span>
-          </div>
-
-          <div class="mt-3">
-            <div
-              v-if="trendLoading && trendSparklinePoints.length === 0"
-              class="h-[156px] animate-pulse rounded-xl bg-[var(--ph-surface-subtle)]"
-              aria-busy="true"
-            />
-            <TrendSparklineChart
-              v-else-if="trendSparklinePoints.length >= 2"
-              :points="trendSparklinePoints"
-              :height="156"
-              value-label="活跃事件"
-              aria-label="近 7 天热度趋势曲线"
-            />
-            <p v-else class="py-10 text-center text-xs text-[var(--ph-text-muted)]">
-              暂无近期趋势曲线
-            </p>
-          </div>
-
-          <p
-            v-if="trendOverview"
-            class="ph-tabular mt-3 border-t border-[var(--ph-border)] pt-3 text-[11px] text-[var(--ph-text-muted)]"
-          >
-            覆盖 {{ trendOverview.active_sources_count }} 家媒体 · 收录 {{ trendOverview.total_passed_events }} 起事件
-          </p>
-        </section>
-      </aside>
+      <PlazaTrendsSidebar
+        :hot-keywords="hotKeywords"
+        :active-query="activeQuery"
+        :selected-channel-label="selectedChannelLabel"
+        :trend-loading="trendLoading"
+        :trend-overview="trendOverview"
+        :trend-sparkline-points="trendSparklinePoints"
+        @toggle-keyword="toggleHotKeyword"
+        @clear-search="clearSearch"
+      />
     </div>
   </div>
 </template>

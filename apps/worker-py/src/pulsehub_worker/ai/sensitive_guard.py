@@ -306,3 +306,10 @@ def sanitize_leader_names(text: str) -> str:
         result = lex.redundant_suffix_re.sub(r"\1", result)
 
     return result
+
+
+def sanitize_citations(citations: list[dict[str, Any]]) -> None:
+    """In-place Tier-2 leader-name sanitization for citation title and verbatim_quote fields."""
+    for cite in citations:
+        cite["title"] = sanitize_leader_names(str(cite.get("title") or ""))
+        cite["verbatim_quote"] = sanitize_leader_names(str(cite.get("verbatim_quote") or ""))

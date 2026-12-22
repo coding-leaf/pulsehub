@@ -9,12 +9,11 @@ import com.pulsehub.api.api.dto.RadarTrackFromEventResponse;
 import com.pulsehub.api.api.dto.RadarUpsertRequest;
 import com.pulsehub.api.api.dto.RadarWorkspaceResponse;
 import com.pulsehub.api.common.ApiResponse;
-import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.RadarService;
 import com.pulsehub.api.service.RadarWorkspaceService;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -46,17 +45,15 @@ public class RadarController {
     }
 
     @GetMapping
-    public ApiResponse<List<RadarResponse>> listRadars(HttpServletRequest httpRequest) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
+    public ApiResponse<List<RadarResponse>> listRadars(@CurrentUser AuthenticatedUser user) {
         return ApiResponse.ok(radarWorkspaceService.listRadars(user.userId()));
     }
 
     @PostMapping("/from-event/{eventId}")
     public ApiResponse<RadarTrackFromEventResponse> trackFromEvent(
             @PathVariable("eventId") String eventId,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(radarWorkspaceService.trackFromEvent(user, eventId));
     }
 
@@ -64,18 +61,16 @@ public class RadarController {
     public ApiResponse<RadarWorkspaceResponse> getWorkspace(
             @PathVariable("radarId") String radarId,
             @RequestParam(name = "limit", defaultValue = "30") int limit,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(radarWorkspaceService.getWorkspace(user, radarId, limit));
     }
 
     @PostMapping("/{radarId}/mark-viewed")
     public ApiResponse<Void> markViewed(
             @PathVariable("radarId") String radarId,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         radarWorkspaceService.markViewed(user, radarId);
         return ApiResponse.ok(null);
     }
@@ -84,9 +79,8 @@ public class RadarController {
     public ApiResponse<RadarDigestResponse> generateDigest(
             @PathVariable("radarId") String radarId,
             @RequestBody(required = false) RadarDigestRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         boolean force = request != null && request.isForce();
         return ApiResponse.ok(radarWorkspaceService.generateDigest(user, radarId, force));
     }
@@ -94,9 +88,8 @@ public class RadarController {
     @PostMapping("/{radarId}/digest/deliver")
     public ApiResponse<RadarDigestDeliverResponse> deliverDigest(
             @PathVariable("radarId") String radarId,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(radarWorkspaceService.deliverDigestForUser(user, radarId));
     }
 
@@ -104,9 +97,8 @@ public class RadarController {
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<RadarResponse> createRadar(
             @Valid @RequestBody RadarUpsertRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(radarService.createRadar(user, request));
     }
 
@@ -114,18 +106,16 @@ public class RadarController {
     public ApiResponse<RadarResponse> updateRadar(
             @PathVariable("radarId") String radarId,
             @Valid @RequestBody RadarPatchRequest request,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         return ApiResponse.ok(radarService.updateRadar(user.userId(), radarId, request));
     }
 
     @DeleteMapping("/{radarId}")
     public ApiResponse<Void> deleteRadar(
             @PathVariable("radarId") String radarId,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         radarService.deleteRadar(user.userId(), radarId);
         return ApiResponse.ok(null);
     }

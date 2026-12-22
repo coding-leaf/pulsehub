@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
+import PasswordInput from '@/components/common/PasswordInput.vue';
+import { formatApiErrorMessage } from '@/services/api';
 import { fetchAuthConfig, resetPasswordAccount, sendEmailCode } from '@/services/auth';
 import { resolveSafeRedirect } from '@/router';
 import { useAuthStore } from '@/stores/auth';
 import { useThemeStore } from '@/stores/theme';
 import type { AuthConfigPayload, EmailCodePurpose } from '@/types/auth';
+import {
+  EMAIL_PATTERN,
+  isValidNewPassword,
+  OTP_PATTERN,
+  PASSWORD_POLICY_MESSAGE,
+} from '@/utils/validation';
 
 type AuthMode = 'login' | 'register' | 'reset';
 
@@ -54,8 +61,6 @@ const displayName = ref('');
 const emailCode = ref('');
 const password = ref('');
 const confirmPassword = ref('');
-const showPassword = ref(false);
-const showConfirmPassword = ref(false);
 
 const submitting = ref(false);
 const sendingCode = ref(false);
@@ -100,21 +105,6 @@ const submitLabel = computed(() => {
   if (isReset.value) return '重置密码';
   return '登录';
 });
-
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const otpPattern = /^\d{6}$/;
-const passwordLetterPattern = /[A-Za-z]/;
-const passwordDigitPattern = /[0-9]/;
-const PASSWORD_POLICY_MESSAGE = '密码需为 8–72 位，且同时包含英文字母和数字';
-
-function isValidNewPassword(value: string): boolean {
-  return (
-    value.length >= 8 &&
-    value.length <= 72 &&
-    passwordLetterPattern.test(value) &&
-    passwordDigitPattern.test(value)
-  );
-}
 
 function clearCooldownTimer(): void {
   if (cooldownTimer !== null) {
@@ -266,94 +256,6 @@ function applyDevPreviewCode(): void {
 }
 
 function mapAuthError(err: unknown, context: 'send_code' | AuthMode): string {
-  if (err instanceof ApiError) {
-    const msg = err.message.toLowerCase();
-
-    if (err.status === 503 || err.code === 50301) {
-      return context === 'send_code'
-        ? '验证邮件发送失败，请稍后重试'
-        : '认证服务暂不可用，请稍后重试';
-    }
-
-    if (
-      (err.status === 429 || err.isRateLimited || err.code === 42901) &&
-      context === 'login' &&
-      msg.includes('locked')
-    ) {
-      return '连续输错密码次数过多，账号已临时锁定 15 分钟，请稍后再试或使用忘记密码';
-    }
-
-    if (err.isRateLimited || err.code === 42901) {
-      if (msg.includes('cooldown') || msg.includes('wait') || msg.includes('冷却')) {
-        return '验证码发送过于频繁，请等待倒计时结束后再试';
-      }
-      return '操作过于频繁，请稍后再试';
-    }
-
-    if (err.code === 40001 || err.status === 400 || err.status === 409) {
-      if (msg.includes('turnstile') || msg.includes('captcha') || msg.includes('human')) {
-        return '人机验证未通过或已过期，请重新完成验证';
-      }
-      if (
-        msg.includes('attempt') ||
-        msg.includes('locked') ||
-        msg.includes('too many') ||
-        msg.includes('max')
-      ) {
-        return '验证码错误次数过多已失效，请重新获取验证码';
-      }
-      if (
-        msg.includes('otp') ||
-        msg.includes('email_code') ||
-        msg.includes('code') ||
-        msg.includes('verification') ||
-        msg.includes('expired') ||
-        msg.includes('验证码')
-      ) {
-        return '邮箱验证码无效或已过期，请检查或重新获取';
-      }
-      if (
-        msg.includes('already') ||
-        msg.includes('exist') ||
-        msg.includes('duplicate') ||
-        msg.includes('注册')
-      ) {
-        return '该邮箱已注册，请直接登录或使用忘记密码找回';
-      }
-      if (
-        msg.includes('not found') ||
-        msg.includes('no account') ||
-        msg.includes('does not exist') ||
-        msg.includes('unknown user') ||
-        msg.includes('不存在')
-      ) {
-        return '未找到该邮箱对应的账号，请检查邮箱地址';
-      }
-      if (msg.includes('password') || msg.includes('密码')) {
-        return PASSWORD_POLICY_MESSAGE;
-      }
-      if (msg.includes('email') || msg.includes('邮箱')) {
-        return '请输入有效的电子邮箱地址';
-      }
-      if (msg.includes('display_name') || msg.includes('昵称')) {
-        return '昵称长度或格式无效，请调整后重试';
-      }
-      return '提交信息校验未通过，请检查后重试';
-    }
-
-    if (
-      err.isUnauthorized ||
-      msg.includes('invalid email') ||
-      msg.includes('invalid credentials')
-    ) {
-      return '邮箱或密码不正确，请检查后重试';
-    }
-
-    if (err.status === 403 && msg.includes('disabled')) {
-      return '当前账号暂不可用，请联系管理员';
-    }
-  }
-
   const fallback =
     context === 'send_code'
       ? '发送验证码失败，请稍后重试'
@@ -362,7 +264,83 @@ function mapAuthError(err: unknown, context: 'send_code' | AuthMode): string {
         : context === 'reset'
           ? '重置密码失败，请稍后重试'
           : '登录失败，请稍后重试';
-  return formatApiErrorMessage(err, fallback);
+
+  return formatApiErrorMessage(err, fallback, {
+    unavailable:
+      context === 'send_code'
+        ? '验证邮件发送失败，请稍后重试'
+        : '认证服务暂不可用，请稍后重试',
+    unauthorized: '邮箱或密码不正确，请检查后重试',
+    match(apiErr, msg) {
+      if (
+        (apiErr.status === 429 || apiErr.isRateLimited) &&
+        context === 'login' &&
+        msg.includes('locked')
+      ) {
+        return '连续输错密码次数过多，账号已临时锁定 15 分钟，请稍后再试或使用忘记密码';
+      }
+      if (apiErr.isRateLimited) {
+        if (msg.includes('cooldown') || msg.includes('wait') || msg.includes('冷却')) {
+          return '验证码发送过于频繁，请等待倒计时结束后再试';
+        }
+        return '操作过于频繁，请稍后再试';
+      }
+      if (apiErr.code === 40001 || apiErr.status === 400 || apiErr.status === 409) {
+        if (msg.includes('turnstile') || msg.includes('captcha') || msg.includes('human')) {
+          return '人机验证未通过或已过期，请重新完成验证';
+        }
+        if (
+          msg.includes('attempt') ||
+          msg.includes('locked') ||
+          msg.includes('too many') ||
+          msg.includes('max')
+        ) {
+          return '验证码错误次数过多已失效，请重新获取验证码';
+        }
+        if (
+          msg.includes('otp') ||
+          msg.includes('email_code') ||
+          msg.includes('code') ||
+          msg.includes('verification') ||
+          msg.includes('expired') ||
+          msg.includes('验证码')
+        ) {
+          return '邮箱验证码无效或已过期，请检查或重新获取';
+        }
+        if (
+          msg.includes('already') ||
+          msg.includes('exist') ||
+          msg.includes('duplicate') ||
+          msg.includes('注册')
+        ) {
+          return '该邮箱已注册，请直接登录或使用忘记密码找回';
+        }
+        if (
+          msg.includes('not found') ||
+          msg.includes('no account') ||
+          msg.includes('does not exist') ||
+          msg.includes('unknown user') ||
+          msg.includes('不存在')
+        ) {
+          return '未找到该邮箱对应的账号，请检查邮箱地址';
+        }
+        if (msg.includes('password') || msg.includes('密码')) {
+          return PASSWORD_POLICY_MESSAGE;
+        }
+        if (msg.includes('email') || msg.includes('邮箱')) {
+          return '请输入有效的电子邮箱地址';
+        }
+        if (msg.includes('display_name') || msg.includes('昵称')) {
+          return '昵称长度或格式无效，请调整后重试';
+        }
+        return '提交信息校验未通过，请检查后重试';
+      }
+      if (apiErr.status === 403 && msg.includes('disabled')) {
+        return '当前账号暂不可用，请联系管理员';
+      }
+      return null;
+    },
+  });
 }
 
 async function handleSendEmailCode(): Promise<void> {
@@ -371,7 +349,7 @@ async function handleSendEmailCode(): Promise<void> {
   statusMessage.value = null;
 
   const normalizedEmail = email.value.trim().toLowerCase();
-  if (!normalizedEmail || !emailPattern.test(normalizedEmail)) {
+  if (!normalizedEmail || !EMAIL_PATTERN.test(normalizedEmail)) {
     errorMessage.value = '请先输入有效的电子邮箱地址';
     return;
   }
@@ -407,13 +385,13 @@ async function handleSendEmailCode(): Promise<void> {
 
 function validateForm(): string | null {
   const normalizedEmail = email.value.trim();
-  if (!normalizedEmail || !emailPattern.test(normalizedEmail)) {
+  if (!normalizedEmail || !EMAIL_PATTERN.test(normalizedEmail)) {
     return '请输入有效的电子邮箱地址';
   }
 
   if (needsEmailCode.value) {
     const code = emailCode.value.trim();
-    if (!otpPattern.test(code)) {
+    if (!OTP_PATTERN.test(code)) {
       return '请输入 6 位数字邮箱验证码';
     }
   }
@@ -753,30 +731,18 @@ onUnmounted(() => {
               忘记密码？
             </button>
           </div>
-          <div class="relative mt-1.5">
-            <input
-              id="auth-password"
-              v-model="password"
-              name="password"
-              :type="showPassword ? 'text' : 'password'"
-              :autocomplete="isLogin ? 'current-password' : 'new-password'"
-              :minlength="isLogin ? undefined : 8"
-              :maxlength="isLogin ? undefined : 72"
-              :enterkeyhint="isLogin ? 'done' : 'next'"
-              required
-              :placeholder="isLogin ? '请输入登录密码' : '8–72 位，需同时包含英文字母和数字'"
-              class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-            />
-            <button
-              type="button"
-              :aria-pressed="showPassword"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-              class="absolute inset-y-0 right-1.5 my-auto rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] transition-colors hover:text-[var(--ph-text)]"
-              @click="showPassword = !showPassword"
-            >
-              {{ showPassword ? '隐藏' : '显示' }}
-            </button>
-          </div>
+          <PasswordInput
+            id="auth-password"
+            v-model="password"
+            name="password"
+            :autocomplete="isLogin ? 'current-password' : 'new-password'"
+            :minlength="isLogin ? undefined : 8"
+            :maxlength="isLogin ? undefined : 72"
+            :enterkeyhint="isLogin ? 'done' : 'next'"
+            required
+            :placeholder="isLogin ? '请输入登录密码' : '8–72 位，需同时包含英文字母和数字'"
+            toggle-label="密码"
+          />
           <p
             v-if="isRegister || isReset"
             class="mt-1.5 text-[11px] leading-relaxed text-[var(--ph-text-muted)]"
@@ -789,30 +755,18 @@ onUnmounted(() => {
           <label for="auth-confirm-password" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
             {{ isReset ? '确认新密码' : '确认密码' }}
           </label>
-          <div class="relative mt-1.5">
-            <input
-              id="auth-confirm-password"
-              v-model="confirmPassword"
-              name="confirm_password"
-              :type="showConfirmPassword ? 'text' : 'password'"
-              autocomplete="new-password"
-              minlength="8"
-              maxlength="72"
-              enterkeyhint="done"
-              required
-              placeholder="请再次输入密码"
-              class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-            />
-            <button
-              type="button"
-              :aria-pressed="showConfirmPassword"
-              :aria-label="showConfirmPassword ? '隐藏确认密码' : '显示确认密码'"
-              class="absolute inset-y-0 right-1.5 my-auto rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--ph-text-muted)] transition-colors hover:text-[var(--ph-text)]"
-              @click="showConfirmPassword = !showConfirmPassword"
-            >
-              {{ showConfirmPassword ? '隐藏' : '显示' }}
-            </button>
-          </div>
+          <PasswordInput
+            id="auth-confirm-password"
+            v-model="confirmPassword"
+            name="confirm_password"
+            autocomplete="new-password"
+            :minlength="8"
+            :maxlength="72"
+            enterkeyhint="done"
+            required
+            placeholder="请再次输入密码"
+            toggle-label="确认密码"
+          />
         </div>
 
         <!-- Optional Cloudflare Turnstile Widget -->

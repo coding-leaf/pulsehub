@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
-import { blockAdminEvent } from '@/services/admin';
+import { computed, onMounted, ref } from 'vue';
+import AdminEventBlockModal from '@/components/admin/AdminEventBlockModal.vue';
+import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
+import PaginationBar from '@/components/common/PaginationBar.vue';
+import { formatApiErrorMessage } from '@/services/api';
 import { fetchEvents } from '@/services/events';
-import {
-  ADMIN_BLOCK_REASON_OPTIONS,
-  type AdminBlockReason,
-} from '@/types/admin';
+import type { AdminEventBlockPayload } from '@/types/admin';
 import type { EventListItem } from '@/types/events';
 import { formatDateTime, resolveChannelLabel } from '@/utils/format';
 
@@ -28,14 +27,9 @@ const loaded = ref(false);
 const loadError = ref<string | null>(null);
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
 
-// Confirmation modal state
 const modalOpen = ref(false);
 const targetEventId = ref('');
 const targetEventTitle = ref<string | null>(null);
-const selectedReason = ref<AdminBlockReason>('manual_block');
-const noteInput = ref('');
-const submitting = ref(false);
-const modalError = ref<string | null>(null);
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
@@ -92,16 +86,7 @@ function openBlockModal(eventId: string, title: string | null = null): void {
   }
   targetEventId.value = normalized;
   targetEventTitle.value = title;
-  selectedReason.value = 'manual_block';
-  noteInput.value = '';
-  modalError.value = null;
   modalOpen.value = true;
-}
-
-function closeBlockModal(): void {
-  if (submitting.value) return;
-  modalOpen.value = false;
-  modalError.value = null;
 }
 
 function handleDirectBlock(): void {
@@ -113,74 +98,26 @@ function handleDirectBlock(): void {
   openBlockModal(id, null);
 }
 
-function mapBlockError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.isNotFound) {
-      return `未找到事件 ${targetEventId.value}，请确认事件 ID 是否正确`;
-    }
-    if (err.status === 400 || err.code === 40001) {
-      const msg = err.message.toLowerCase();
-      if (msg.includes('reason')) {
-        return '下架原因选项无效，请重新选择';
-      }
-      if (msg.includes('note')) {
-        return '备注长度不能超过 200 个字符';
-      }
-    }
+async function handleEventBlocked(res: AdminEventBlockPayload): Promise<void> {
+  modalOpen.value = false;
+  if (directEventId.value.trim() === res.event_id) {
+    directEventId.value = '';
   }
-  return formatApiErrorMessage(err, '执行应急下架失败，请稍后重试');
-}
-
-async function confirmBlockEvent(): Promise<void> {
-  if (submitting.value || !targetEventId.value) return;
-  const trimmedNote = noteInput.value.trim();
-  if (trimmedNote.length > 200) {
-    modalError.value = '备注长度不能超过 200 个字符';
-    return;
-  }
-
-  submitting.value = true;
-  modalError.value = null;
-  try {
-    const res = await blockAdminEvent(targetEventId.value, {
-      reason: selectedReason.value,
-      note: trimmedNote || undefined,
-    });
-    modalOpen.value = false;
-    if (directEventId.value.trim() === res.event_id) {
-      directEventId.value = '';
-    }
-    const syncText = res.qdrant_sync_queued
-      ? `已派发向量清理指令${res.command_id ? `（${res.command_id}）` : ''}`
-      : 'MongoDB 已同步置为 blocked';
-    feedback.value = {
-      type: 'success',
-      text: res.already_blocked
-        ? `事件 ${res.event_id} 已处于不可逆拦截状态（同步关联原文 ${res.articles_blocked} 篇，${syncText}）`
-        : `已不可逆下架事件 ${res.event_id}（原因：${res.safety_reason}，拦截关联原文 ${res.articles_blocked} 篇，${syncText}）`,
-    };
-    emit('updated');
-    await loadEvents(page.value);
-  } catch (err) {
-    modalError.value = mapBlockError(err);
-  } finally {
-    submitting.value = false;
-  }
-}
-
-function handleKeydown(ev: KeyboardEvent): void {
-  if (ev.key === 'Escape' && modalOpen.value && !submitting.value) {
-    closeBlockModal();
-  }
+  const syncText = res.qdrant_sync_queued
+    ? `已派发向量清理指令${res.command_id ? `（${res.command_id}）` : ''}`
+    : 'MongoDB 已同步置为 blocked';
+  feedback.value = {
+    type: 'success',
+    text: res.already_blocked
+      ? `事件 ${res.event_id} 已处于不可逆拦截状态（同步关联原文 ${res.articles_blocked} 篇，${syncText}）`
+      : `已不可逆下架事件 ${res.event_id}（原因：${res.safety_reason}，拦截关联原文 ${res.articles_blocked} 篇，${syncText}）`,
+  };
+  emit('updated');
+  await loadEvents(page.value);
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', handleKeydown);
   void loadEvents(1);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown);
 });
 
 defineExpose({ reload });
@@ -188,43 +125,29 @@ defineExpose({ reload });
 
 <template>
   <div class="space-y-4">
-    <!-- Feedback Banner -->
-    <div
+    <FeedbackBanner
       v-if="feedback"
-      :role="feedback.type === 'error' ? 'alert' : 'status'"
-      aria-live="polite"
-      :class="[
-        'flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs',
-        feedback.type === 'success'
-          ? 'border-[var(--ph-success)]/30 bg-[var(--ph-success-soft)] text-[var(--ph-success)]'
-          : 'border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
-      ]"
-    >
-      <span class="min-w-0 break-words">{{ feedback.text }}</span>
-      <button
-        type="button"
-        class="shrink-0 font-medium opacity-80 hover:opacity-100"
-        @click="feedback = null"
-      >
-        关闭
-      </button>
-    </div>
+      :type="feedback.type"
+      :text="feedback.text"
+      @dismiss="feedback = null"
+    />
 
-    <!-- Non-empty refresh error banner -->
-    <div
+    <FeedbackBanner
       v-if="loadError && loaded"
-      role="alert"
-      class="flex items-center justify-between gap-3 rounded-xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] px-4 py-2.5 text-xs text-[var(--ph-danger)]"
+      type="error"
+      :text="loadError"
+      :dismissible="false"
     >
-      <span class="min-w-0 break-words">{{ loadError }}</span>
-      <button
-        type="button"
-        class="shrink-0 font-medium underline hover:opacity-80"
-        @click="loadEvents(page)"
-      >
-        重试
-      </button>
-    </div>
+      <template #actions>
+        <button
+          type="button"
+          class="shrink-0 font-medium underline hover:opacity-80"
+          @click="loadEvents(page)"
+        >
+          重试
+        </button>
+      </template>
+    </FeedbackBanner>
 
     <!-- Direct Event ID Emergency Block Card -->
     <section class="ph-card rounded-xl p-5">
@@ -373,146 +296,23 @@ defineExpose({ reload });
         </div>
       </div>
 
-      <!-- Pagination -->
-      <div
+      <PaginationBar
         v-if="loaded && total > 0"
-        class="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-[var(--ph-text-muted)]"
-      >
-        <span class="ph-tabular">第 {{ page }} / {{ totalPages }} 页（共 {{ total }} 条）</span>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            :disabled="loading || page <= 1"
-            class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3 py-1 text-xs text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)] disabled:opacity-45"
-            @click="goToPage(page - 1)"
-          >
-            上一页
-          </button>
-          <button
-            type="button"
-            :disabled="loading || page >= totalPages"
-            class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3 py-1 text-xs text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)] disabled:opacity-45"
-            @click="goToPage(page + 1)"
-          >
-            下一页
-          </button>
-        </div>
-      </div>
+        :page="page"
+        :total-pages="totalPages"
+        :total="total"
+        :loading="loading"
+        @change="goToPage"
+      />
     </section>
 
-    <!-- Irreversible Block Confirmation Modal -->
-    <div
-      v-if="modalOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-block-modal-title"
-      @click.self="closeBlockModal"
-    >
-      <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h3 id="admin-block-modal-title" class="text-base font-semibold text-[var(--ph-text)]">
-              确认执行应急下架
-            </h3>
-            <p class="mt-0.5 font-mono text-xs text-[var(--ph-text-muted)]">
-              目标事件：{{ targetEventId }}
-            </p>
-          </div>
-          <button
-            type="button"
-            :disabled="submitting"
-            class="rounded-lg px-2 py-1 text-xs text-[var(--ph-text-muted)] hover:text-[var(--ph-text)] disabled:opacity-50"
-            @click="closeBlockModal"
-          >
-            关闭
-          </button>
-        </div>
-
-        <p
-          v-if="targetEventTitle"
-          class="mt-3 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
-        >
-          {{ targetEventTitle }}
-        </p>
-
-        <div
-          role="alert"
-          class="mt-3 rounded-xl border border-[var(--ph-danger)]/35 bg-[var(--ph-danger-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--ph-danger)]"
-        >
-          <strong>高风险不可逆操作：</strong>执行后该事件、关联原文及向量检索索引将永久标记为
-          <code class="font-mono font-semibold">blocked</code>
-          并立即从公开广场下线，系统不提供撤销或恢复入口。
-        </div>
-
-        <form class="mt-4 space-y-3.5" @submit.prevent="confirmBlockEvent">
-          <div>
-            <label for="admin-block-reason" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-              下架原因 <span class="text-[var(--ph-danger)]">*</span>
-            </label>
-            <select
-              id="admin-block-reason"
-              v-model="selectedReason"
-              :disabled="submitting"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
-            >
-              <option
-                v-for="opt in ADMIN_BLOCK_REASON_OPTIONS"
-                :key="opt.value"
-                :value="opt.value"
-              >
-                {{ opt.label }}
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <label for="admin-block-note" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-                补充备注 <span class="font-normal text-[var(--ph-text-muted)]">（选填，勿填写原文标题）</span>
-              </label>
-              <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
-                {{ noteInput.length }} / 200
-              </span>
-            </div>
-            <textarea
-              id="admin-block-note"
-              v-model="noteInput"
-              rows="2"
-              maxlength="200"
-              :disabled="submitting"
-              placeholder="例如：合规巡检人工下架（最多 200 字）"
-              class="mt-1.5 w-full resize-none rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-            />
-          </div>
-
-          <p
-            v-if="modalError"
-            role="alert"
-            class="rounded-xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] px-3 py-2 text-xs text-[var(--ph-danger)]"
-          >
-            {{ modalError }}
-          </p>
-
-          <div class="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              :disabled="submitting"
-              class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)] disabled:opacity-50"
-              @click="closeBlockModal"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              :disabled="submitting"
-              class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55"
-            >
-              {{ submitting ? '正在执行下架...' : '确认不可逆下架' }}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <AdminEventBlockModal
+      :open="modalOpen"
+      :event-id="targetEventId"
+      :event-title="targetEventTitle"
+      id-prefix="admin-block"
+      @close="modalOpen = false"
+      @blocked="handleEventBlocked"
+    />
   </div>
 </template>

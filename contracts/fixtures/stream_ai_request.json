@@ -1,17 +1,9 @@
 {
   "event_id": "evt_msg_ai_req_01",
   "event_type": "qa.ask",
-  "schema_version": "0.5",
+  "schema_version": "1.0",
   "occurred_at": "2026-11-26T00:30:00Z",
   "trace_id": "tr_slice5_qa_01",
   "producer": "api-java",
-  "payload": {
-    "request_id": "air_01j9xqa01",
-    "reply_key": "pulse:rpc:reply:air_01j9xqa01",
-    "user_id": "usr_demo_01",
-    "scope_type": "event",
-    "scope_id": "evt_sample_01",
-    "question": "该事件的核心时间节点与关键数据有哪些？",
-    "radar_event_ids": []
-  }
+  "payload": "{\"request_id\":\"air_01j9xqa01\",\"reply_key\":\"pulse:rpc:reply:air_01j9xqa01\",\"user_id\":\"usr_demo_01\",\"scope_type\":\"event\",\"scope_id\":\"evt_sample_01\",\"question\":\"该事件的核心时间节点与关键数据有哪些？\",\"radar_event_ids\":[]}"
 }

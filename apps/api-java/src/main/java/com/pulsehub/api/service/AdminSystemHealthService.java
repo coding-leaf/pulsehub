@@ -41,6 +41,7 @@ public class AdminSystemHealthService {
     private static final List<String> WORKER_ROLES = List.of("consumer", "scheduler");
     private static final List<StreamSpec> MONITORED_STREAMS = List.of(
             new StreamSpec(StreamTopics.SUMMARY_REQUESTS, StreamTopics.CG_WORKER_SYNTHESIS),
+            new StreamSpec(StreamTopics.SUMMARY_COMPLETED, StreamTopics.CG_API_EVENTS),
             new StreamSpec(StreamTopics.RADAR_SYNC, StreamTopics.CG_WORKER_RADARS),
             new StreamSpec(StreamTopics.OPS_COMMANDS, StreamTopics.CG_WORKER_OPS),
             new StreamSpec(StreamTopics.AI_REQUESTS, StreamTopics.CG_WORKER_AI),
@@ -86,8 +87,8 @@ public class AdminSystemHealthService {
         AdminOpsAlertService.EffectiveHealthAlertSettings effectiveAlerts =
                 AdminOpsAlertService.resolveHealthAlertSettings(mongoTemplate, alertProps);
 
-        DependencyStatus mongoStatus = probeMongo();
-        DependencyStatus redisStatus = probeRedis();
+        DependencyStatus mongoStatus = OpsSignalEvaluator.probeMongo(mongoTemplate);
+        DependencyStatus redisStatus = OpsSignalEvaluator.probeRedis(redisTemplate);
         Map<String, DependencyStatus> dependencies = new LinkedHashMap<>();
         dependencies.put("mongo", mongoStatus);
         dependencies.put("redis", redisStatus);
@@ -140,60 +141,7 @@ public class AdminSystemHealthService {
     }
 
     public WorkerHeartbeatStatus readWorkerHeartbeat(String role, Instant now, int maxAgeSeconds) {
-        if (redisTemplate == null) {
-            return new WorkerHeartbeatStatus(role, false, null, null, null);
-        }
-        String key = StreamTopics.WORKER_HEARTBEAT_PREFIX + role;
-        try {
-            String raw = redisTemplate.opsForValue().get(key);
-            if (raw == null || raw.isBlank()) {
-                return new WorkerHeartbeatStatus(role, false, null, null, null);
-            }
-            JsonNode node = objectMapper.readTree(raw);
-            String consumer = node.hasNonNull("consumer") ? node.get("consumer").asText() : null;
-            Instant updatedAt = parseInstant(node.hasNonNull("updated_at") ? node.get("updated_at").asText() : null);
-            Long ageSeconds = updatedAt != null
-                    ? Math.max(0L, Duration.between(updatedAt, now).getSeconds())
-                    : null;
-            boolean online = ageSeconds != null && ageSeconds <= maxAgeSeconds;
-            return new WorkerHeartbeatStatus(role, online, consumer, updatedAt, ageSeconds);
-        } catch (Exception ex) {
-            log.debug("Failed to read worker heartbeat key={}: {}", key, ex.getMessage());
-            return new WorkerHeartbeatStatus(role, false, null, null, null);
-        }
-    }
-
-    private DependencyStatus probeMongo() {
-        if (mongoTemplate == null) {
-            return new DependencyStatus(HealthService.STATUS_UNKNOWN, null, "MongoTemplate unavailable");
-        }
-        long startNs = System.nanoTime();
-        try {
-            mongoTemplate.getDb().runCommand(new Document("ping", 1));
-            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-            return new DependencyStatus(HealthService.STATUS_UP, latencyMs, null);
-        } catch (Exception ex) {
-            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-            return new DependencyStatus(HealthService.STATUS_DOWN, latencyMs, ex.getMessage());
-        }
-    }
-
-    private DependencyStatus probeRedis() {
-        if (redisTemplate == null) {
-            return new DependencyStatus(HealthService.STATUS_UNKNOWN, null, "StringRedisTemplate unavailable");
-        }
-        long startNs = System.nanoTime();
-        try {
-            String pong = redisTemplate.execute((RedisCallback<String>) connection -> connection.ping());
-            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-            if (pong != null && !pong.isBlank()) {
-                return new DependencyStatus(HealthService.STATUS_UP, latencyMs, null);
-            }
-            return new DependencyStatus(HealthService.STATUS_DOWN, latencyMs, "empty ping response");
-        } catch (Exception ex) {
-            long latencyMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-            return new DependencyStatus(HealthService.STATUS_DOWN, latencyMs, ex.getMessage());
-        }
+        return OpsSignalEvaluator.readWorkerHeartbeat(redisTemplate, objectMapper, role, now, maxAgeSeconds);
     }
 
     private StreamBacklogStatus inspectStream(StreamSpec spec) {
@@ -249,48 +197,18 @@ public class AdminSystemHealthService {
             }
         }
         if (mongoTemplate != null && HealthService.STATUS_UP.equals(mongoStatus.status())) {
-            try {
-                String todayUtc = LocalDate.ofInstant(now, ZoneOffset.UTC).toString();
-                Document budgetDoc = mongoTemplate.findOne(
-                        Query.query(Criteria.where("day").is(todayUtc)),
-                        Document.class,
-                        AdminAiBillingService.COLLECTION_DAILY
-                );
-                if (budgetDoc != null && Boolean.TRUE.equals(budgetDoc.get("circuit_open"))) {
-                    warnings.add("今日 AI 日预算已触发自动熔断");
-                }
-                Document configDoc = mongoTemplate.findOne(
-                        Query.query(Criteria.where("_id").is(AdminAiBillingService.GLOBAL_CONFIG_ID)),
-                        Document.class,
-                        AdminAiBillingService.COLLECTION_CONFIG
-                );
-                if (configDoc != null && Boolean.TRUE.equals(configDoc.get("emergency_stop"))) {
-                    warnings.add("AI 一键急停开关当前处于开启状态");
-                }
-                Instant since24h = now.minus(Duration.ofHours(24));
-                long failedRuns = mongoTemplate.count(
-                        Query.query(Criteria.where("status").is("failed").and("started_at").gte(since24h)),
-                        "pipeline_runs"
-                );
-                if (failedRuns > 0L) {
-                    warnings.add("近 24 小时存在 " + failedRuns + " 次失败的采集流水线任务");
-                }
-            } catch (Exception ex) {
-                log.debug("Failed to inspect Mongo operational warning signals: {}", ex.getMessage());
+            OpsSignalEvaluator.MongoSignals signals = OpsSignalEvaluator.evaluateMongoSignals(mongoTemplate, now);
+            if (signals.aiCircuitOpen()) {
+                warnings.add("今日 AI 日预算已触发自动熔断");
+            }
+            if (signals.aiEmergencyStop()) {
+                warnings.add("AI 一键急停开关当前处于开启状态");
+            }
+            if (signals.failedPipelineRuns24h() > 0L) {
+                warnings.add("近 24 小时存在 " + signals.failedPipelineRuns24h() + " 次失败的采集流水线任务");
             }
         }
         return warnings;
-    }
-
-    private static Instant parseInstant(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            return Instant.parse(raw.trim());
-        } catch (Exception ignored) {
-            return null;
-        }
     }
 
     private record StreamSpec(String stream, String group) {

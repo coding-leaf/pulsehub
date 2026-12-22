@@ -86,9 +86,14 @@ def test_effective_budget_config_defaults_fallback_and_mongo_override() -> None:
         emergency_stop_reason=None,
     )
 
-    # 2) Missing/erroring ai_budget_config -> falls back gracefully
+    # 2) Missing collection -> falls back to WorkerSettings defaults
     assert get_effective_budget_config(object(), custom_settings) == eff_default
-    assert get_effective_budget_config(_LegacyFakeStores(custom_settings), custom_settings) == eff_default
+    # 3) Mongo read error on ai_budget_config -> Fail-Closed (emergency_stop=True, limits=0)
+    eff_error = get_effective_budget_config(_LegacyFakeStores(custom_settings), custom_settings)
+    assert eff_error.emergency_stop is True
+    assert eff_error.daily_budget_usd == 0.0
+    assert eff_error.daily_token_limit == 0
+    assert eff_error.emergency_stop_reason == "ai_budget_config_read_error"
 
     # 3) Global config document present -> takes precedence over WorkerSettings
     stores.ai_budget_config.insert_one(
@@ -151,7 +156,7 @@ def test_dynamic_caps_and_custom_pricing_in_record_ai_usage() -> None:
     assert doc["total_tokens"] == 1500
     assert doc["budget_limit_usd"] == 10.0
     assert doc["token_limit"] == 50_000
-    assert doc["schema_version"] == "0.6"
+    assert doc["schema_version"] == "1.0"
     assert doc["circuit_open"] is False
 
     # Lower cap dynamically -> check_budget_allowed trips circuit_open=True

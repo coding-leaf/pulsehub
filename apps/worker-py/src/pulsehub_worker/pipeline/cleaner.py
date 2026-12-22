@@ -3,26 +3,35 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from bs4 import BeautifulSoup
 import httpx
 from pydantic import BaseModel
 
+from pulsehub_worker.bus.keys import DEDUP_FP_KEY_PREFIX
 from pulsehub_worker.connectors.fetcher import RawCandidate
 from pulsehub_worker.pipeline.cover_image import (
-    _FETCH_HEADERS,
     _parse_og_image_from_html,
     _validate_public_fetch_url,
     extract_rss_cover_image,
     sanitize_image_url,
 )
+from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
+from pulsehub_worker.utils.http_safe import (
+    FETCH_HEADERS,
+    QSTHEORY_TAIL_RE as _QSTHEORY_TAIL_RE,
+    extract_html_text as _extract_html_text,
+    read_html_from_stream as _read_html_from_stream,
+)
+from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 CST = timezone(timedelta(hours=8))
+logger = logging.getLogger(__name__)
 
 _TRACKING_PARAM_EXACT = {
     "fbclid",
@@ -60,7 +69,6 @@ _THEPAPER_TITLE_RE = re.compile(r"^(?:推荐\s*\d+\s*|置顶\s+)")
 _THEPAPER_HEAD_RE = re.compile(r"^(?:-\s*\+1\s*\n+|\+1\s*\n+)")
 _NETEASE_TAIL_RE = re.compile(r"\n?(?:本文来源[:：].*|责任编辑[:：].*)$", re.DOTALL)
 _YICAI_HEAD_RE = re.compile(r"^\{\{aisd\}\}\s*(?:AI生成\s*免责声明\s*)?")
-_QSTHEORY_TAIL_RE = re.compile(r"\s*网站编辑\s*[-–—].*$", re.DOTALL)
 _GENERIC_TAIL_RE = re.compile(
     r"\n?(?:责任编辑[:：].*|原文链接[:：].*|文章来源[:：].*|IT之家.*报道\s*$|量子位\s*公众号.*$)$",
     re.DOTALL,
@@ -90,7 +98,7 @@ class CleanArticle(BaseModel):
     cluster_id: str | None = None
     qdrant_point_id: int
     qdrant_indexed: bool = False
-    schema_version: str = "0.2"
+    schema_version: str = CURRENT_MONGO_SCHEMA_VERSION
 
 
 class UpsertOutcome(BaseModel):
@@ -209,51 +217,7 @@ def _safe_local_dt(
 
 
 def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _extract_html_text(html_or_text: str) -> str:
-    """Extract clean article text via trafilatura (if installed) with BeautifulSoup fallback."""
-    raw = (html_or_text or "").strip()
-    if not raw:
-        return ""
-
-    if "<" not in raw and ">" not in raw:
-        return raw
-
-    try:
-        import trafilatura  # type: ignore[import-not-found]
-
-        extracted = trafilatura.extract(
-            raw,
-            include_comments=False,
-            include_tables=False,
-            favor_precision=True,
-        )
-        if extracted and len(extracted.strip()) >= 80:
-            return extracted.strip()
-    except Exception:
-        pass
-
-    parser = "lxml"
-    try:
-        soup = BeautifulSoup(raw, parser)
-    except Exception:
-        soup = BeautifulSoup(raw, "html.parser")
-
-    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript"]):
-        tag.decompose()
-
-    paragraphs = [
-        p.get_text(" ", strip=True)
-        for p in soup.find_all("p")
-        if len(p.get_text(" ", strip=True)) >= 12
-    ]
-    if paragraphs:
-        return "\n".join(paragraphs)
-    return soup.get_text("\n", strip=True)
+    return ensure_utc(dt) or utc_now()
 
 
 def _denoise_text(title: str, body: str, source_id: str) -> tuple[str, str]:
@@ -294,40 +258,6 @@ def needs_full_article_hydration(clean_text: str) -> bool:
     return compact_len < 100
 
 
-def _decode_article_html(raw_bytes: bytes, declared_encoding: str | None) -> str:
-    if declared_encoding:
-        try:
-            return raw_bytes.decode(declared_encoding)
-        except (LookupError, UnicodeDecodeError):
-            pass
-    try:
-        return raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        return raw_bytes.decode("gb18030", errors="replace")
-
-
-def _read_html_from_stream(resp: httpx.Response, max_bytes: int) -> str | None:
-    if resp.status_code < 200 or resp.status_code >= 300:
-        return None
-    content_type = (resp.headers.get("content-type") or "").lower()
-    if content_type and "html" not in content_type:
-        return None
-
-    raw_chunks: list[bytes] = []
-    total_bytes = 0
-    for chunk in resp.iter_bytes():
-        remaining = max_bytes - total_bytes
-        if remaining <= 0:
-            break
-        raw_chunks.append(chunk[:remaining])
-        total_bytes += min(len(chunk), remaining)
-        if total_bytes >= max_bytes:
-            break
-    if not raw_chunks:
-        return None
-    return _decode_article_html(b"".join(raw_chunks), resp.encoding)
-
-
 def fetch_article_html_safe(
     url: str,
     *,
@@ -347,7 +277,7 @@ def fetch_article_html_safe(
             with client.stream(
                 "GET",
                 url,
-                headers=_FETCH_HEADERS,
+                headers=FETCH_HEADERS,
                 timeout=timeout_seconds,
                 follow_redirects=False,
             ) as resp:
@@ -359,7 +289,7 @@ def fetch_article_html_safe(
                 trust_env=False,
                 timeout=timeout_seconds,
             ) as owned_client:
-                with owned_client.stream("GET", url, headers=_FETCH_HEADERS) as resp:
+                with owned_client.stream("GET", url, headers=FETCH_HEADERS) as resp:
                     html_text = _read_html_from_stream(resp, max_bytes)
 
         if not html_text:
@@ -369,7 +299,8 @@ def fetch_article_html_safe(
         _, clean_body = _denoise_text("", extracted, "")
         og_image = _parse_og_image_from_html(html_text, url)
         return clean_body, og_image
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed hydrating article HTML url=%s: %s", url, exc)
         return "", None
 
 
@@ -426,7 +357,7 @@ def upsert_article_mongo_first(
     )
 
     ref_dt = _ensure_utc(now) if now is not None else article.fetched_at
-    dedup_key = f"pulse:dedup:fp:{ref_dt.strftime('%Y%m%d')}"
+    dedup_key = f"{DEDUP_FP_KEY_PREFIX}{ref_dt.strftime('%Y%m%d')}"
     stores.redis.sadd(dedup_key, article.fingerprint)
     stores.redis.expire(dedup_key, 14 * 86400)
 

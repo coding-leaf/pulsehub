@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { ApiError, formatApiErrorMessage } from '@/services/api';
+import { formatApiErrorMessage } from '@/services/api';
 import {
   fetchAdminUsers,
   revokeAdminUserSessions,
@@ -182,22 +182,21 @@ function closeModal(): void {
 }
 
 function mapAdminUserError(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) {
-    const lower = err.message.toLowerCase();
-    if (lower.includes('last') && lower.includes('admin')) {
-      return '系统至少需保留一名处于启用状态的管理员，无法禁用或降级最后一名管理员';
-    }
-    if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && lower.includes('disable')) {
-      return '不允许禁用当前登录的管理员账号';
-    }
-    if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && (lower.includes('demote') || lower.includes('role'))) {
-      return '不允许将当前登录的管理员降级为普通成员';
-    }
-    if (err.isNotFound) {
-      return '未找到目标用户，可能已被移除';
-    }
-  }
-  return formatApiErrorMessage(err, fallback);
+  return formatApiErrorMessage(err, fallback, {
+    notFound: '未找到目标用户，可能已被移除',
+    match(_apiErr, lower) {
+      if (lower.includes('last') && lower.includes('admin')) {
+        return '系统至少需保留一名处于启用状态的管理员，无法禁用或降级最后一名管理员';
+      }
+      if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && lower.includes('disable')) {
+        return '不允许禁用当前登录的管理员账号';
+      }
+      if ((lower.includes('own') || lower.includes('self') || lower.includes('yourself')) && (lower.includes('demote') || lower.includes('role'))) {
+        return '不允许将当前登录的管理员降级为普通成员';
+      }
+      return null;
+    },
+  });
 }
 
 async function confirmPendingAction(): Promise<void> {

@@ -194,7 +194,7 @@ public class AuthService {
                 "active",
                 now,
                 now,
-                "0.7",
+                UserDocument.CURRENT_SCHEMA_VERSION,
                 Boolean.TRUE,
                 1L,
                 now
@@ -247,25 +247,7 @@ public class AuthService {
 
         Instant now = Instant.now();
         long nextVersion = existing.effectiveTokenVersion() + 1L;
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                passwordHasher.hash(request.newPassword()),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                existing.rssToken(),
-                existing.status(),
-                existing.createdAt(),
-                now,
-                "0.7",
-                Boolean.TRUE,
-                nextVersion,
-                now
-        );
+        UserDocument updated = existing.withPassword(passwordHasher.hash(request.newPassword()), nextVersion, true, now);
         userRepository.save(updated);
         authSessionService.cacheTokenVersion(existing.userId(), nextVersion);
         loginLockoutService.clearFailures(email);
@@ -290,25 +272,8 @@ public class AuthService {
 
         Instant now = Instant.now();
         long nextVersion = existing.effectiveTokenVersion() + 1L;
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                passwordHasher.hash(request.newPassword()),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                existing.rssToken(),
-                existing.status(),
-                existing.createdAt(),
-                now,
-                "0.7",
-                existing.effectiveEmailVerified(),
-                nextVersion,
-                now
-        );
+        UserDocument updated = existing.withPassword(
+                passwordHasher.hash(request.newPassword()), nextVersion, existing.effectiveEmailVerified(), now);
         UserDocument saved = userRepository.save(updated);
         authSessionService.cacheTokenVersion(saved.userId(), nextVersion);
         loginLockoutService.clearFailures(existing.email());
@@ -337,25 +302,7 @@ public class AuthService {
                 .filter(u -> "active".equals(u.status()))
                 .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
 
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                trimmed,
-                existing.passwordHash(),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                existing.rssToken(),
-                existing.status(),
-                existing.createdAt(),
-                Instant.now(),
-                "0.7",
-                existing.effectiveEmailVerified(),
-                existing.effectiveTokenVersion(),
-                existing.passwordUpdatedAt()
-        );
+        UserDocument updated = existing.withDisplayName(trimmed, Instant.now());
         UserDocument saved = userRepository.save(updated);
         return toProfile(saved);
     }
@@ -382,25 +329,7 @@ public class AuthService {
                 .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
 
         String newToken = generateHexToken(32);
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                existing.passwordHash(),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                newToken,
-                existing.status(),
-                existing.createdAt(),
-                Instant.now(),
-                "0.7",
-                existing.effectiveEmailVerified(),
-                existing.effectiveTokenVersion(),
-                existing.passwordUpdatedAt()
-        );
+        UserDocument updated = existing.withRssToken(newToken, Instant.now());
         userRepository.save(updated);
         return new RssTokenResponse(newToken, buildRssUrl(newToken));
     }
@@ -431,24 +360,8 @@ public class AuthService {
     }
 
     private void ensureDefaultInAppChannel(UserDocument user, Instant now) {
-        if (notificationChannelRepository.existsByUserIdAndChannelType(user.userId(), "in_app")) {
-            return;
-        }
-        notificationChannelRepository.save(new NotificationChannelDocument(
-                null,
-                "nch_" + generateHexToken(12),
-                user.userId(),
-                user.workspaceId(),
-                "in_app",
-                "站内消息中心",
-                "站内消息中心",
-                null,
-                true,
-                true,
-                now,
-                now,
-                "0.3"
-        ));
+        com.pulsehub.api.notification.NotificationChannelService.ensureDefaultInAppChannel(
+                notificationChannelRepository, user, now);
     }
 
     private String buildRssUrl(String rssToken) {
@@ -456,9 +369,7 @@ public class AuthService {
     }
 
     private String generateHexToken(int numBytes) {
-        byte[] bytes = new byte[numBytes];
-        secureRandom.nextBytes(bytes);
-        return HexFormat.of().formatHex(bytes);
+        return com.pulsehub.api.notification.NotificationChannelService.generateHexToken(numBytes);
     }
 
     private static void validatePasswordComplexity(String password) {

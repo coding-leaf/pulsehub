@@ -24,6 +24,7 @@ import type {
   AdminOpsAlertConfigPayload,
   AdminOpsAlertConfigUpdateRequest,
   AdminOpsCommandPayload,
+  AdminOverviewPayload,
   AdminPipelineRunItem,
   AdminRefreshTrendsRequest,
   AdminRevokeSessionsPayload,
@@ -40,7 +41,6 @@ import type {
   AdminUserPagePayload,
   AdminUserUpdateRequest,
 } from '@/types/admin';
-import type { AdminOverviewPayload } from '@/types/auth';
 
 export async function fetchAdminOverview(): Promise<AdminOverviewPayload> {
   return requestApi<AdminOverviewPayload>('/api/v1/admin/overview');
@@ -59,7 +59,7 @@ export async function createAdminSource(
   });
 }
 
-export async function patchAdminSource(
+export async function updateAdminSource(
   sourceId: string,
   payload: AdminSourcePatchRequest,
 ): Promise<AdminSourceItem> {
@@ -96,7 +96,7 @@ export async function createAdminChannel(
   });
 }
 
-export async function patchAdminChannel(
+export async function updateAdminChannel(
   channelKey: string,
   payload: AdminChannelPatchRequest,
 ): Promise<AdminChannelItem> {

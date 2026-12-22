@@ -8,14 +8,6 @@ export interface ApiResponse<T> {
   timestamp: string;
 }
 
-export interface HealthPayload {
-  service: string;
-  status: string;
-  version: string;
-  env: string;
-  nosql_mode: string;
-}
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: number;
@@ -32,11 +24,15 @@ export class ApiError extends Error {
   }
 
   get isForbidden(): boolean {
-    return this.status === 403 || this.code === 40301;
+    return (this.status === 403 && this.code !== 40302 && this.code !== 40303) || this.code === 40301;
   }
 
   get isQuotaExceeded(): boolean {
-    return this.code === 40302 || this.code === 42902;
+    return this.code === 40302;
+  }
+
+  get isSafetyBlocked(): boolean {
+    return this.code === 40303;
   }
 
   get isNotFound(): boolean {
@@ -44,7 +40,7 @@ export class ApiError extends Error {
   }
 
   get isRateLimited(): boolean {
-    return (this.status === 429 && this.code !== 42902) || this.code === 42901;
+    return this.status === 429 || this.code === 42901;
   }
 
   get isAiBudgetOrUnavailable(): boolean {
@@ -85,11 +81,22 @@ export function getAccessToken(): string | null {
   }
 }
 
-async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Promise<ApiResponse<T>> {
-  const headers = new Headers(init.headers);
-  if (!headers.has('Accept')) {
-    headers.set('Accept', 'application/json');
+async function parseErrorEnvelope(
+  response: Response,
+): Promise<{ code?: number; message?: string } | null> {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    return null;
   }
+  try {
+    return (await response.json()) as { code?: number; message?: string };
+  } catch {
+    return null;
+  }
+}
+
+export async function sendAuthorizedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -101,23 +108,35 @@ async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Prom
   }
 
   const response = await fetch(url, { ...init, headers });
-  const contentType = response.headers.get('content-type') ?? '';
-  let envelope: ApiResponse<T> | null = null;
 
-  if (contentType.includes('application/json')) {
-    try {
-      envelope = (await response.json()) as ApiResponse<T>;
-    } catch {
-      envelope = null;
-    }
-  }
-
-  if (response.status === 401 || envelope?.code === 40101) {
+  if (response.status === 401) {
+    const envelope = await parseErrorEnvelope(response);
     if (sentBearer) {
       unauthorizedHandler?.();
     }
     const message = envelope?.message || '登录状态已失效，请重新登录';
     throw new ApiError(message, response.status, envelope?.code ?? 40101);
+  }
+
+  return response;
+}
+
+async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Promise<ApiResponse<T>> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+
+  const sentBearer = Boolean(getAccessToken()) && !headers.has('Authorization');
+  const response = await sendAuthorizedFetch(url, { ...init, headers });
+  const envelope = (await parseErrorEnvelope(response)) as ApiResponse<T> | null;
+
+  if (envelope?.code === 40101) {
+    if (sentBearer) {
+      unauthorizedHandler?.();
+    }
+    const message = envelope.message || '登录状态已失效，请重新登录';
+    throw new ApiError(message, response.status, envelope.code);
   }
 
   if (!response.ok) {
@@ -134,6 +153,25 @@ async function sendEnvelopeRequest<T>(url: string, init: RequestInit = {}): Prom
   }
 
   return envelope;
+}
+
+export async function requestText(url: string, accept = 'text/plain', init: RequestInit = {}): Promise<string> {
+  const headers = new Headers(init.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', accept);
+  }
+
+  const response = await sendAuthorizedFetch(url, { ...init, headers });
+  if (!response.ok) {
+    const envelope = await parseErrorEnvelope(response);
+    throw new ApiError(
+      envelope?.message || `HTTP ${response.status}`,
+      response.status,
+      envelope?.code,
+    );
+  }
+
+  return response.text();
 }
 
 export async function requestApi<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -178,7 +216,7 @@ function translateKnownEnglishError(raw: string): string | null {
     return '昵称长度需在 1–40 个字符之间';
   }
   if (
-    lower.includes('emailcode') ||
+    lower.includes('email_code') ||
     lower.includes('6-digit') ||
     lower.includes('verification code') ||
     lower.includes('otp')
@@ -240,42 +278,87 @@ function translateKnownEnglishError(raw: string): string | null {
   return null;
 }
 
-export function formatApiErrorMessage(err: unknown, fallback: string): string {
+const UNSAFE_BACKEND_DETAIL_RE = /Exception|Sender|HTTP \d{3}/;
+
+function isSafeChineseMessage(raw: string): boolean {
+  return CJK_CHAR_RE.test(raw) && !UNSAFE_BACKEND_DETAIL_RE.test(raw);
+}
+
+export interface FormatApiErrorOptions {
+  unauthorized?: string;
+  forbidden?: string;
+  quotaExceeded?: string;
+  safetyBlocked?: string;
+  rateLimited?: string;
+  timeout?: string;
+  unavailable?: string;
+  notFound?: string;
+  match?: (err: ApiError, lowerMessage: string) => string | null | undefined;
+}
+
+export function formatApiErrorMessage(
+  err: unknown,
+  fallback: string,
+  options?: FormatApiErrorOptions,
+): string {
   if (!(err instanceof ApiError)) {
     if (err instanceof Error && err.message) {
       const raw = err.message.trim();
       const translated = translateKnownEnglishError(raw);
       if (translated) return translated;
-      if (CJK_CHAR_RE.test(raw) && !raw.includes('HTTP ')) {
+      if (isSafeChineseMessage(raw)) {
         return raw;
       }
     }
     return fallback;
   }
 
+  const raw = err.message.trim();
+  const lower = raw.toLowerCase();
+
+  const customMatch = options?.match?.(err, lower);
+  if (customMatch) {
+    return customMatch;
+  }
+
   if (err.isRateLimited) {
-    if (err.message.toLowerCase().includes('locked')) {
+    if (lower.includes('locked')) {
       return '连续输错密码次数过多，账号已临时锁定 15 分钟，请稍后再试或使用忘记密码';
     }
-    return '操作过于频繁，请稍后再试';
+    return options?.rateLimited ?? '操作过于频繁，请稍后再试';
   }
   if (err.isQuotaExceeded) {
-    return '今日次数已达上限，请明天再试或调整规则';
+    return options?.quotaExceeded ?? '今日次数已达上限，请明天再试或调整规则';
+  }
+  if (err.isSafetyBlocked) {
+    return options?.safetyBlocked ?? '当前问题超出资讯客观整理范围，暂不支持回答';
   }
   if (err.isTimeout) {
-    return '请求处理耗时较长，请稍后重试';
+    return options?.timeout ?? '请求处理耗时较长，请稍后重试';
   }
   if (err.isAiBudgetOrUnavailable) {
-    return '服务当前繁忙，请稍后再试';
+    return options?.unavailable ?? '服务当前繁忙，请稍后再试';
   }
   if (err.isUnauthorized) {
+    const authTranslated = raw ? translateKnownEnglishError(raw) : null;
+    if (authTranslated) {
+      return authTranslated;
+    }
+    if (options?.unauthorized) {
+      return options.unauthorized;
+    }
+    if (isSafeChineseMessage(raw)) {
+      return raw;
+    }
     return '登录状态已失效，请重新登录';
   }
   if (err.isForbidden) {
-    return '当前账号暂无权限执行此操作';
+    return options?.forbidden ?? '当前账号暂无权限执行此操作';
+  }
+  if (err.isNotFound && options?.notFound) {
+    return options.notFound;
   }
 
-  const raw = err.message.trim();
   if (!raw || raw.startsWith('HTTP ') || raw.startsWith('API code ')) {
     return fallback;
   }
@@ -285,13 +368,9 @@ export function formatApiErrorMessage(err: unknown, fallback: string): string {
     return translated;
   }
 
-  if (CJK_CHAR_RE.test(raw) && !/Exception|Sender|HTTP \d{3}/.test(raw)) {
+  if (isSafeChineseMessage(raw)) {
     return raw;
   }
 
   return fallback;
-}
-
-export async function fetchHealth(): Promise<HealthPayload> {
-  return requestApi<HealthPayload>('/api/v1/health');
 }

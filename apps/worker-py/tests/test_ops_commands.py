@@ -71,7 +71,7 @@ def test_ops_command_fixture_roundtrip_contract() -> None:
     assert payload["operator_id"] == "usr_admin_01"
 
     redis_fields = env.to_redis_fields()
-    assert StreamEnvelope.from_redis_fields(redis_fields).payload_dict() == raw["payload"]
+    assert StreamEnvelope.from_redis_fields(redis_fields).payload_dict() == json.loads(raw["payload"])
 
 
 def test_runner_only_source_id_fetches_single_source_and_writes_audit() -> None:

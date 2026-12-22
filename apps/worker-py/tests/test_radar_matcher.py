@@ -116,7 +116,7 @@ def _seed_safe_event(
 def test_slice2_stream_fixtures_and_schema_versions() -> None:
     sync_raw = json.loads((FIXTURES_DIR / "stream_radar_sync.json").read_text(encoding="utf-8"))
     sync_env = StreamEnvelope.from_redis_fields(sync_raw)
-    assert sync_env.schema_version == "0.3"
+    assert sync_env.schema_version == "1.0"
     assert sync_env.event_type == "radar.upserted"
     sync_payload = sync_env.payload_dict()
     assert sync_payload["radar_id"] == "rad_01j9xradar01"
@@ -124,7 +124,7 @@ def test_slice2_stream_fixtures_and_schema_versions() -> None:
 
     match_raw = json.loads((FIXTURES_DIR / "stream_radar_match.json").read_text(encoding="utf-8"))
     match_env = StreamEnvelope.from_redis_fields(match_raw)
-    assert match_env.schema_version == "0.3"
+    assert match_env.schema_version == "1.0"
     assert match_env.event_type == "radar.matched"
     match_payload = match_env.payload_dict()
     assert (
@@ -133,7 +133,7 @@ def test_slice2_stream_fixtures_and_schema_versions() -> None:
     )
 
     default_env = StreamEnvelope.create("radar.matched", {"ok": True})
-    assert default_env.schema_version == "0.3"
+    assert default_env.schema_version == "1.0"
     v02_env = StreamEnvelope.create("summary.requested", {"cluster_id": "evt_1"}, schema_version="0.2")
     assert v02_env.schema_version == "0.2"
 
@@ -251,7 +251,7 @@ def test_sync_radar_rule_upsert_backfill_top5_disable_and_delete() -> None:
     )
 
     sync_raw = json.loads((FIXTURES_DIR / "stream_radar_sync.json").read_text(encoding="utf-8"))
-    radar_payload = dict(sync_raw["payload"])
+    radar_payload = dict(json.loads(sync_raw["payload"]))
     stores.radar_rules.update_one(
         {"radar_id": radar_payload["radar_id"]},
         {"$set": radar_payload},
@@ -281,7 +281,7 @@ def test_sync_radar_rule_upsert_backfill_top5_disable_and_delete() -> None:
     for _eid, fields in published:
         env = StreamEnvelope.from_redis_fields(fields)
         assert env.event_type == "radar.matched"
-        assert env.schema_version == "0.3"
+        assert env.schema_version == "1.0"
         p = env.payload_dict()
         matched_event_ids.add(p["event_id"])
         assert p["idempotency_key"] == f"rm:{p['user_id']}:{p['radar_id']}:{p['event_id']}"

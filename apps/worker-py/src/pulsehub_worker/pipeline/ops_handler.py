@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from pulsehub_worker.ai.embedder import Embedder, build_embedder
 from pulsehub_worker.ai.safety import DeepSeekLlmClient, LlmClient, apply_blocked_sink
-from pulsehub_worker.bus.streams import StreamEnvelope
+from pulsehub_worker.bus.streams import OpsCommandPayload, StreamEnvelope
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult
-from pulsehub_worker.pipeline.clustering import Embedder, SiliconFlowEmbedder
 from pulsehub_worker.pipeline.runner import run_pipeline_once
 from pulsehub_worker.pipeline.trends import compute_and_cache_trends
 
@@ -31,9 +31,7 @@ def _handle_crawl_trigger(
     if source_id == "":
         source_id = None
 
-    eff_embedder = embedder if embedder is not None else (
-        SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-    )
+    eff_embedder = embedder if embedder is not None else build_embedder(settings)
     eff_llm = llm if llm is not None else (
         DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
     )
@@ -197,6 +195,7 @@ def handle_ops_command(
         }
 
     payload = envelope.payload_dict()
+    OpsCommandPayload.model_validate(payload)
     if event_type == "crawl.trigger":
         return _handle_crawl_trigger(
             stores,

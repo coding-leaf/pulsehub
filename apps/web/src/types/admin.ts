@@ -1,3 +1,24 @@
+import type { PlanTier, UserRole } from '@/types/auth';
+import type { BaseChannelItem, PagePayload } from '@/types/common';
+
+export interface AdminOverviewPayload {
+  users_total: number;
+  active_radars_total: number;
+  deliveries_24h: number;
+  passed_events_total: number;
+  blocked_clusters_total: number;
+  ai_budget_used_usd?: number;
+  ai_budget_limit_usd?: number;
+  ai_circuit_open?: boolean;
+  ai_tokens_used_today?: number;
+  ai_token_limit_today?: number;
+  ai_emergency_stop?: boolean;
+  sources_enabled_total?: number;
+  sources_open_circuit_total?: number;
+  dlq_count?: number;
+  recent_runs_failed_24h?: number;
+}
+
 export type SourceRegion = 'domestic' | 'overseas';
 
 export type SourceCircuitState = 'closed' | 'open';
@@ -8,7 +29,7 @@ export interface AdminSourceItem {
   source_id: string;
   name: string;
   region: SourceRegion;
-  connector_type: string;
+  connector_type: SourceConnectorType;
   base_url?: string | null;
   default_channel_key: string;
   use_proxy: boolean;
@@ -65,12 +86,7 @@ export interface AdminChannelCompliancePolicy {
   forbid_stock_recommendation: boolean;
 }
 
-export interface AdminChannelItem {
-  channel_key: string;
-  display_name: string;
-  description: string;
-  sort_order: number;
-  enabled: boolean;
+export interface AdminChannelItem extends BaseChannelItem {
   compliance_policy: AdminChannelCompliancePolicy;
   updated_at?: string | null;
 }
@@ -290,11 +306,11 @@ export interface AdminEventBlockPayload {
   already_blocked: boolean;
 }
 
-export type AdminUserRole = 'user' | 'admin';
+export type AdminUserRole = UserRole;
 
 export type AdminUserStatus = 'active' | 'disabled';
 
-export type AdminUserPlanTier = 'beta_free' | 'pro';
+export type AdminUserPlanTier = PlanTier;
 
 export interface AdminUserItem {
   user_id: string;
@@ -319,12 +335,7 @@ export interface AdminUserListQuery {
   page_size?: number;
 }
 
-export interface AdminUserPagePayload {
-  page: number;
-  page_size: number;
-  total: number;
-  items: AdminUserItem[];
-}
+export type AdminUserPagePayload = PagePayload<AdminUserItem>;
 
 export interface AdminUserUpdateRequest {
   status?: AdminUserStatus;
@@ -365,12 +376,7 @@ export interface AdminAuditLogItem {
   created_at: string;
 }
 
-export interface AdminAuditLogPagePayload {
-  page: number;
-  page_size: number;
-  total: number;
-  items: AdminAuditLogItem[];
-}
+export type AdminAuditLogPagePayload = PagePayload<AdminAuditLogItem>;
 
 export type DependencyHealthStatus = 'UP' | 'DOWN' | 'UNKNOWN';
 

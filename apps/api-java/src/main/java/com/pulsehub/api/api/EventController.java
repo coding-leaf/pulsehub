@@ -11,6 +11,7 @@ import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
+import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
@@ -91,9 +92,8 @@ public class EventController {
     public ApiResponse<SummaryRequestResponse> requestSummary(
             @PathVariable("clusterId") String clusterId,
             @RequestHeader(name = "X-Trace-Id", required = false) String traceId,
-            HttpServletRequest httpRequest
+            @CurrentUser AuthenticatedUser user
     ) {
-        AuthenticatedUser user = AuthContext.requireUser(httpRequest);
         if (rateLimiter != null) {
             rateLimiter.checkAllowed(RateLimitPolicies.EVENT_SUMMARIZE, user.userId());
         }

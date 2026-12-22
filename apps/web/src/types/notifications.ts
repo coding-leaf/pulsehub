@@ -1,3 +1,5 @@
+import type { PagePayload } from '@/types/common';
+
 export type NotificationChannelType = 'in_app' | 'feishu' | 'dingtalk' | 'wecom' | 'email' | 'rss';
 
 export type CreatableNotificationChannelType = 'feishu' | 'dingtalk' | 'wecom' | 'email';
@@ -44,7 +46,7 @@ export interface NotificationItem {
   event_title: string;
   event_summary_lead?: string | null;
   channel_key: string;
-  channel_type?: NotificationChannelType | string;
+  channel_type?: NotificationChannelType;
   attempt_count?: number;
   error_message?: string | null;
   match_score: number;
@@ -55,12 +57,8 @@ export interface NotificationItem {
   created_at: string;
 }
 
-export interface NotificationPagePayload {
-  page: number;
-  page_size: number;
-  total: number;
+export interface NotificationPagePayload extends PagePayload<NotificationItem> {
   unread_count: number;
-  items: NotificationItem[];
 }
 
 export interface NotificationListQuery {

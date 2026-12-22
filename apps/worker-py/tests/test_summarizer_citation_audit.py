@@ -148,10 +148,12 @@ def test_summarizer_strips_hallucinated_citations_and_matches_fixture_contract()
     for citation_key in fixture["citations"][0].keys():
         assert citation_key in event_doc["citations"][0]
 
-    # Verify completion stream message emitted
+    # Verify completion stream message emitted with unified schema_version "1.0"
     completed_msgs = stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
     assert len(completed_msgs) == 1
     assert completed_msgs[0][1]["event_type"] == "summary.completed"
+    assert completed_msgs[0][1]["schema_version"] == "1.0"
+    assert event_doc["schema_version"] == "1.0"
 
 
 def test_summarizer_redis_lock_prevents_duplicate_llm_calls() -> None:
@@ -165,18 +167,56 @@ def test_summarizer_redis_lock_prevents_duplicate_llm_calls() -> None:
     assert llm.calls == 0
 
 
-def test_summarizer_stage2_fail_closed_blocks_cluster_and_sink() -> None:
+def test_summarizer_stage2_transient_errors_mark_failed_without_blocked_sink() -> None:
+    # 1) Non-JSON LLM outage -> failed + summary.failed (NOT permanently blocked)
     stores = make_fake_stores()
     _seed_passed_cluster(stores)
+    outcome = summarize_cluster(stores, _SpyLlm(response="{bad json"), "evt_01j9xsample01")
+    assert outcome.status == "failed"
+    assert outcome.safety_status == "passed"
+    assert stores.events.find_one({"event_id": "evt_01j9xsample01"}) is None
+    assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"] == "failed"
+    assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "passed"
+    assert stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "passed"
+    assert stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "passed"
+    msgs = stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
+    assert len(msgs) == 1
+    assert msgs[0][1]["event_type"] == "summary.failed"
+    assert msgs[0][1]["schema_version"] == "1.0"
 
-    llm = _SpyLlm(response="{bad json")
-    outcome = summarize_cluster(stores, llm, "evt_01j9xsample01")
+    # 2) Network/LLM TimeoutError -> failed + summary.failed (NOT permanently blocked)
+    stores2 = make_fake_stores()
+    _seed_passed_cluster(stores2)
+    outcome2 = summarize_cluster(stores2, _SpyLlm(exc=TimeoutError("llm timeout")), "evt_01j9xsample01")
+    assert outcome2.status == "failed"
+    assert outcome2.safety_status == "passed"
+    assert stores2.events.find_one({"event_id": "evt_01j9xsample01"}) is None
+    assert stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["summary_status"] == "failed"
+    assert stores2.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "passed"
+    msgs2 = stores2.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
+    assert len(msgs2) == 1
+    assert msgs2[0][1]["event_type"] == "summary.failed"
+    assert msgs2[0][1]["schema_version"] == "1.0"
+
+
+def test_summarizer_stage2_compliance_violation_still_blocks_irreversibly() -> None:
+    stores = make_fake_stores()
+    _seed_passed_cluster(stores)
+    outcome = summarize_cluster(
+        stores,
+        _SpyLlm(response=json.dumps({"title": "缺失 safety_status 字段"})),
+        "evt_01j9xsample01",
+    )
     assert outcome.status == "blocked"
     assert outcome.safety_status == "blocked"
     assert stores.events.find_one({"event_id": "evt_01j9xsample01"}) is None
     assert stores.event_clusters.find_one({"cluster_id": "evt_01j9xsample01"})["safety_status"] == "blocked"
     assert stores.raw_articles.find_one({"article_id": "art_ithome_001"})["safety_status"] == "blocked"
     assert stores.qdrant.points[stores.qdrant_collection][111]["payload"]["safety_status"] == "blocked"
+    msgs = stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])
+    assert len(msgs) == 1
+    assert msgs[0][1]["event_type"] == "summary.blocked"
+    assert msgs[0][1]["schema_version"] == "1.0"
 
 
 def test_summarizer_source_mosaic_falls_back_to_cited_article_source_id() -> None:

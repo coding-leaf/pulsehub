@@ -10,8 +10,8 @@ import {
   type TooltipComponentOption,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { useThemeStore } from '@/stores/theme';
+import { ref } from 'vue';
+import { escapeChartHtml, useEChart, type ChartPalette } from '@/composables/useEChart';
 import type { AdminAiDailyBillingItem } from '@/types/admin';
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
@@ -31,33 +31,7 @@ const props = withDefaults(defineProps<Props>(), {
   height: 260,
 });
 
-const themeStore = useThemeStore();
 const containerEl = ref<HTMLElement | null>(null);
-
-let chart: echarts.ECharts | null = null;
-let resizeObserver: ResizeObserver | null = null;
-
-function isDarkMode(): boolean {
-  if (themeStore.isDark) return true;
-  if (typeof document !== 'undefined') {
-    return document.documentElement.classList.contains('dark');
-  }
-  return false;
-}
-
-function readPalette() {
-  const dark = isDarkMode();
-  return {
-    tokenBar: dark ? '#4DB6AC' : '#1F7A8C',
-    costLine: dark ? '#F59E0B' : '#D97706',
-    gridLine: dark ? '#363B42' : '#E5E7EB',
-    textMuted: dark ? '#868E96' : '#6B7280',
-    textSecondary: dark ? '#B4BAC2' : '#4B5563',
-    surface: dark ? '#26292D' : '#FFFFFF',
-    border: dark ? '#4A515A' : '#D1D5DB',
-    text: dark ? '#F1F3F4' : '#111827',
-  };
-}
 
 function formatCompactTokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0';
@@ -87,26 +61,7 @@ function formatCostTooltip(value: number, currency: 'usd' | 'cny'): string {
   return `${symbol}${value.toFixed(2)}`;
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function renderChart(): void {
-  if (!containerEl.value) return;
-  if (props.daily.length === 0) {
-    chart?.clear();
-    return;
-  }
-
-  if (!chart) {
-    chart = echarts.init(containerEl.value);
-  }
-
-  const palette = readPalette();
+function buildOption(palette: ChartPalette): ChartOption {
   const isCny = props.currency === 'cny';
   const costSeriesName = isCny ? '每日费用 (CNY)' : '每日费用 (USD)';
 
@@ -118,7 +73,7 @@ function renderChart(): void {
     isCny ? item.total_cost_cny : item.total_cost_usd,
   );
 
-  const option: ChartOption = {
+  return {
     animationDuration: 260,
     grid: {
       top: 42,
@@ -168,10 +123,10 @@ function renderChart(): void {
           : formatCostTooltip(item.total_cost_cny, 'cny');
 
         return [
-          `<div style="font-weight:600;margin-bottom:4px;">${escapeHtml(item.day)}</div>`,
+          `<div style="font-weight:600;margin-bottom:4px;">${escapeChartHtml(item.day)}</div>`,
           `<div style="line-height:1.55;">`,
           `<div>总 Token：<strong>${item.total_tokens.toLocaleString('zh-CN')}</strong> <span style="opacity:0.72;">(输入 ${item.prompt_tokens.toLocaleString('zh-CN')} / 输出 ${item.completion_tokens.toLocaleString('zh-CN')})</span></div>`,
-          `<div>费用：<strong>${escapeHtml(primaryCost)}</strong> <span style="opacity:0.72;">(≈ ${escapeHtml(secondaryCost)})</span></div>`,
+          `<div>费用：<strong>${escapeChartHtml(primaryCost)}</strong> <span style="opacity:0.72;">(≈ ${escapeChartHtml(secondaryCost)})</span></div>`,
           `<div style="opacity:0.82;">调用 ${item.call_count.toLocaleString('zh-CN')} 次 · 拦截 ${item.blocked_count.toLocaleString('zh-CN')} 次</div>`,
           `</div>`,
         ].join('');
@@ -243,7 +198,7 @@ function renderChart(): void {
         yAxisIndex: 0,
         barMaxWidth: 22,
         itemStyle: {
-          color: palette.tokenBar,
+          color: palette.accent,
           borderRadius: [4, 4, 0, 0],
         },
         data: tokenValues,
@@ -267,47 +222,13 @@ function renderChart(): void {
       },
     ],
   };
-
-  chart.setOption(option, true);
 }
 
-onMounted(() => {
-  renderChart();
-  if (containerEl.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      if (!chart || !containerEl.value) return;
-      if (containerEl.value.clientWidth > 0 && containerEl.value.clientHeight > 0) {
-        chart.resize();
-      }
-    });
-    resizeObserver.observe(containerEl.value);
-  }
-});
-
-watch(
-  () => [props.daily, props.currency],
-  () => {
-    renderChart();
-  },
-  { deep: true },
-);
-
-watch(
-  () => themeStore.isDark,
-  () => {
-    renderChart();
-  },
-);
-
-onUnmounted(() => {
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
-  }
-  if (chart) {
-    chart.dispose();
-    chart = null;
-  }
+useEChart<ChartOption>({
+  containerEl,
+  hasData: () => props.daily.length > 0,
+  buildOption,
+  watchSources: [() => props.daily, () => props.currency],
 });
 </script>
 

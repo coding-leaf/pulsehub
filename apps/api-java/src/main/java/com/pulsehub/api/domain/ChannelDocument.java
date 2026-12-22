@@ -24,6 +24,8 @@ public record ChannelDocument(
         @Field("updated_at") Instant updatedAt
 ) {
 
+    public static final String CURRENT_SCHEMA_VERSION = "1.0";
+
     public record CompliancePolicy(
             @Field("forbid_investment_advice") boolean forbidInvestmentAdvice,
             @Field("forbid_stock_recommendation") boolean forbidStockRecommendation

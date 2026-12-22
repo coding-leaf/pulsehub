@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { fetchHealth, type HealthPayload } from '@/services/api';
+import { fetchHealth, type HealthPayload } from '@/services/health';
 
 export type ProbeState = 'idle' | 'checking' | 'online' | 'offline';
 

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fakes import make_fake_stores
 from pulsehub_worker.ai.digest_engine import (
     NO_PASSED_EVENTS_MESSAGE,
@@ -26,6 +27,7 @@ from pulsehub_worker.bus.streams import (
     STREAM_DLQ,
     StreamEnvelope,
     consume_ai_requests_once,
+    handle_ai_request,
     publish_event,
 )
 from pulsehub_worker.cli import main as cli_main
@@ -753,3 +755,45 @@ def test_consume_ai_requests_forever_retries_transient_group_init_failure(monkey
     popped = stores.redis.blpop(reply_key, timeout=1)
     assert popped is not None
     assert json.loads(popped[1])["ok"] is True
+
+
+def test_handle_ai_request_guards_malformed_json_and_invalid_reply_key() -> None:
+    stores = make_fake_stores()
+
+    # 1) Unparseable non-JSON payload has no reply_key -> raises so consumer routes poison pill to DLQ
+    bad_json_env = StreamEnvelope.create("qa.ask", "{not-json", producer="api-java")
+    with pytest.raises(ValueError):
+        handle_ai_request(stores, bad_json_env)
+
+    # 2) Valid JSON with valid reply_key that fails schema validation -> replies immediately (no 40s BLPOP hang)
+    err_reply_key = "pulse:rpc:reply:air_bad_schema"
+    bad_schema_env = StreamEnvelope.create(
+        "qa.ask",
+        {"reply_key": err_reply_key, "scope_type": "invalid_scope"},
+        producer="api-java",
+    )
+    res_bad_schema = handle_ai_request(stores, bad_schema_env)
+    assert res_bad_schema["ok"] is False
+    assert res_bad_schema["error_code"] == "INTERNAL_ERROR"
+    popped = stores.redis.blpop(err_reply_key, timeout=1)
+    assert popped is not None
+    assert json.loads(popped[1])["error_code"] == "INTERNAL_ERROR"
+
+    # 3) Valid JSON with disallowed reply_key prefix must NOT write to Redis
+    bad_key = "pulse:auth:revoked_jti:hijack"
+    bad_key_env = StreamEnvelope.create(
+        "qa.ask",
+        {
+            "request_id": "air_bad_key",
+            "reply_key": bad_key,
+            "user_id": "usr_1",
+            "scope_type": "event",
+            "scope_id": "evt_1",
+            "question": "测试",
+        },
+        producer="api-java",
+    )
+    res_bad_key = handle_ai_request(stores, bad_key_env)
+    assert res_bad_key["ok"] is False
+    assert res_bad_key["error_code"] == "INVALID_REPLY_KEY"
+    assert bad_key not in stores.redis.lists

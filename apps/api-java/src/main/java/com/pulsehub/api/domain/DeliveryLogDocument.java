@@ -36,6 +36,8 @@ public record DeliveryLogDocument(
         @Field("schema_version") String schemaVersion
 ) {
 
+    public static final String CURRENT_SCHEMA_VERSION = "1.0";
+
     @PersistenceCreator
     public DeliveryLogDocument {
     }

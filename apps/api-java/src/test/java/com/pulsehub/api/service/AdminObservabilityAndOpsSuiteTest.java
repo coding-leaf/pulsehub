@@ -139,7 +139,9 @@ class AdminObservabilityAndOpsSuiteTest {
         assertThat(healthy.dependencies().get("redis").status()).isEqualTo("UP");
         assertThat(healthy.workers()).hasSize(2);
         assertThat(healthy.workers()).allMatch(AdminSystemHealthPayload.WorkerHeartbeatStatus::online);
-        assertThat(healthy.streams()).hasSize(6);
+        assertThat(healthy.streams()).hasSize(7);
+        assertThat(healthy.streams()).extracting(AdminSystemHealthPayload.StreamBacklogStatus::stream)
+                .contains(StreamTopics.SUMMARY_COMPLETED);
         assertThat(healthy.streams().get(0).length()).isEqualTo(2L);
         assertThat(healthy.streams().get(0).pending()).isEqualTo(1L);
         assertThat(healthy.alerts().webhookConfigured()).isTrue();

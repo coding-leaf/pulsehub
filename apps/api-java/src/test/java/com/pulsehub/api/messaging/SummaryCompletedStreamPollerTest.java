@@ -32,6 +32,11 @@ class SummaryCompletedStreamPollerTest {
                 .thenReturn("OK")
                 .thenThrow(new RuntimeException("BUSYGROUP Consumer Group name already exists"));
 
+        when(streamOps.pending(eq(StreamTopics.SUMMARY_COMPLETED), eq(StreamTopics.CG_API_EVENTS),
+                any(org.springframework.data.domain.Range.class), eq(20L)))
+                .thenReturn(new org.springframework.data.redis.connection.stream.PendingMessages(
+                        StreamTopics.CG_API_EVENTS, List.of()));
+
         when(streamOps.read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset.class)))
                 .thenThrow(new RuntimeException("NOGROUP No such key"))
                 .thenReturn(List.of());

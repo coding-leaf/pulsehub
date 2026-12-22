@@ -74,6 +74,9 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    if (authStore.hasTransientHydrateError) {
+      return to.meta.requiresAdmin ? { path: '/' } : true;
+    }
     return {
       path: '/login',
       query: { redirect: to.fullPath },

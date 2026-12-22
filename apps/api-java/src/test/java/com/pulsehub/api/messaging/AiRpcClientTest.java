@@ -82,7 +82,7 @@ class AiRpcClientTest {
         verify(streamOps).add(recordCaptor.capture(), any(RedisStreamCommands.XAddOptions.class));
         MapRecord<String, String, String> sent = recordCaptor.getValue();
         assertThat(sent.getStream()).isEqualTo(StreamTopics.AI_REQUESTS);
-        assertThat(sent.getValue().get("schema_version")).isEqualTo("0.5");
+        assertThat(sent.getValue().get("schema_version")).isEqualTo("1.0");
         assertThat(sent.getValue().get("producer")).isEqualTo("api-java");
         assertThat(sent.getValue().get("event_type")).isEqualTo("qa.ask");
 
@@ -144,7 +144,20 @@ class AiRpcClientTest {
                     assertThat(pex.getErrorCode().getCode()).isEqualTo(40005);
                 });
 
-        // 4. Generic error -> 502 / 50201
+        // 4. SAFETY_REFUSED -> 403 / 40303
+        when(listOps.leftPop(anyString(), eq(Duration.ofSeconds(40))))
+                .thenReturn("""
+                        {"ok":false,"error_code":"SAFETY_REFUSED","message":"内容涉及受限信息"}
+                        """);
+        assertThatThrownBy(() -> client.requestRadarDigest(digestReq))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> {
+                    PulseHubException pex = (PulseHubException) ex;
+                    assertThat(pex.getErrorCode()).isEqualTo(ErrorCode.SAFETY_BLOCKED);
+                    assertThat(pex.getErrorCode().getCode()).isEqualTo(40303);
+                });
+
+        // 5. Generic error -> 502 / 50201
         when(listOps.leftPop(anyString(), eq(Duration.ofSeconds(40))))
                 .thenReturn("""
                         {"ok":false,"error_code":"INTERNAL_ERROR","message":"upstream error"}

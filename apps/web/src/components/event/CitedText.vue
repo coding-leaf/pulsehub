@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-import CiteChip from '@/components/event/CiteChip.vue';
+import CitedTextTokens from '@/components/event/CitedTextTokens.vue';
 import type { CitationItem } from '@/types/events';
 import {
   buildCitationIndex,
@@ -47,90 +47,39 @@ const blocks = computed<CitedBlock[]>(() => {
 
 <template>
   <span v-if="inline" class="inline">
-    <template v-for="(token, idx) in inlineTokens" :key="idx">
-      <template v-if="token.type === 'text'">{{ token.text }}</template>
-      <strong v-else-if="token.type === 'strong'" class="font-semibold text-[var(--ph-text)]">
-        {{ token.text }}
-      </strong>
-      <CiteChip
-        v-else
-        :cite-id="token.citeId"
-        :display-number="token.index"
-        :source-name="token.item.source_name"
-        :source-title="token.item.title"
-        :active="activeCiteId === token.citeId"
-        compact
-        class="mx-0.5 align-baseline"
-        @select="emit('selectCite', $event)"
-      />
-    </template>
+    <CitedTextTokens
+      :tokens="inlineTokens"
+      :active-cite-id="activeCiteId"
+      @select-cite="emit('selectCite', $event)"
+    />
   </span>
 
   <div v-else class="space-y-2.5">
     <template v-for="(block, bIdx) in blocks" :key="bIdx">
       <p v-if="block.type === 'paragraph'" class="leading-[1.78]">
-        <template v-for="(token, tIdx) in block.tokens" :key="tIdx">
-          <template v-if="token.type === 'text'">{{ token.text }}</template>
-          <strong v-else-if="token.type === 'strong'" class="font-semibold text-[var(--ph-text)]">
-            {{ token.text }}
-          </strong>
-          <CiteChip
-            v-else
-            :cite-id="token.citeId"
-            :display-number="token.index"
-            :source-name="token.item.source_name"
-            :source-title="token.item.title"
-            :active="activeCiteId === token.citeId"
-            compact
-            class="mx-0.5 align-baseline"
-            @select="emit('selectCite', $event)"
-          />
-        </template>
+        <CitedTextTokens
+          :tokens="block.tokens"
+          :active-cite-id="activeCiteId"
+          @select-cite="emit('selectCite', $event)"
+        />
       </p>
 
-      <ul v-else-if="block.type === 'ul'" class="list-disc space-y-1.5 pl-5 leading-[1.72]">
+      <component
+        :is="block.type === 'ul' ? 'ul' : 'ol'"
+        v-else
+        :class="[
+          'space-y-1.5 pl-5 leading-[1.72]',
+          block.type === 'ul' ? 'list-disc' : 'list-decimal',
+        ]"
+      >
         <li v-for="(itemTokens, iIdx) in block.items" :key="iIdx">
-          <template v-for="(token, tIdx) in itemTokens" :key="tIdx">
-            <template v-if="token.type === 'text'">{{ token.text }}</template>
-            <strong v-else-if="token.type === 'strong'" class="font-semibold text-[var(--ph-text)]">
-              {{ token.text }}
-            </strong>
-            <CiteChip
-              v-else
-              :cite-id="token.citeId"
-              :display-number="token.index"
-              :source-name="token.item.source_name"
-              :source-title="token.item.title"
-              :active="activeCiteId === token.citeId"
-              compact
-              class="mx-0.5 align-baseline"
-              @select="emit('selectCite', $event)"
-            />
-          </template>
+          <CitedTextTokens
+            :tokens="itemTokens"
+            :active-cite-id="activeCiteId"
+            @select-cite="emit('selectCite', $event)"
+          />
         </li>
-      </ul>
-
-      <ol v-else class="list-decimal space-y-1.5 pl-5 leading-[1.72]">
-        <li v-for="(itemTokens, iIdx) in block.items" :key="iIdx">
-          <template v-for="(token, tIdx) in itemTokens" :key="tIdx">
-            <template v-if="token.type === 'text'">{{ token.text }}</template>
-            <strong v-else-if="token.type === 'strong'" class="font-semibold text-[var(--ph-text)]">
-              {{ token.text }}
-            </strong>
-            <CiteChip
-              v-else
-              :cite-id="token.citeId"
-              :display-number="token.index"
-              :source-name="token.item.source_name"
-              :source-title="token.item.title"
-              :active="activeCiteId === token.citeId"
-              compact
-              class="mx-0.5 align-baseline"
-              @select="emit('selectCite', $event)"
-            />
-          </template>
-        </li>
-      </ol>
+      </component>
     </template>
   </div>
 </template>

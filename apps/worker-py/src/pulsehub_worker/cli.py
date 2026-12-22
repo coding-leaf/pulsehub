@@ -9,12 +9,14 @@ import signal
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Sequence
 
 from pulsehub_worker import __version__
 from pulsehub_worker.bus.streams import write_worker_heartbeat
 from pulsehub_worker.config import WorkerSettings
+from pulsehub_worker.pipeline.hydration import hydrate_short_articles
+from pulsehub_worker.pipeline.pruning import prune_stale_data
 
 logger = logging.getLogger(__name__)
 
@@ -249,19 +251,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(summary, ensure_ascii=False))
         return 0
 
-    from pulsehub_worker.ai.safety import DeepSeekLlmClient
+    from pulsehub_worker.ai import safety as safety_mod
     from pulsehub_worker.bus.streams import (
         consume_ai_requests_forever,
         consume_ai_requests_once,
         consume_worker_streams,
     )
-    from pulsehub_worker.pipeline.clustering import SiliconFlowEmbedder
+    from pulsehub_worker.pipeline import clustering as clustering_mod
     from pulsehub_worker.pipeline.ops_handler import handle_ops_command
     from pulsehub_worker.pipeline.runner import run_pipeline_once
 
     if args.command == "run-once":
-        embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-        llm = DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
+        embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        llm = safety_mod.DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
         report = run_pipeline_once(
             stores,
             settings,
@@ -273,15 +275,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "consume":
-        embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-        llm = DeepSeekLlmClient(settings)
+        embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        llm = safety_mod.DeepSeekLlmClient(settings)
         ops_llm = llm if settings.deepseek_api_key else None
         max_iter = 1 if args.once else args.max_iterations
         block_ms = 0 if args.once else 500
 
         ai_stores = StorageContext.from_settings(settings)
-        ai_llm = DeepSeekLlmClient(settings)
-        ai_embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+        ai_llm = safety_mod.DeepSeekLlmClient(settings)
+        ai_embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
 
         if args.once:
             consume_ai_requests_once(
@@ -367,8 +369,8 @@ def _run_scheduler_loop(
     max_runs: int | None = None,
 ) -> int:
     """Initialize indexes/seeds once, then run scheduled pipeline cycles until stopped."""
-    from pulsehub_worker.ai.safety import DeepSeekLlmClient
-    from pulsehub_worker.pipeline.clustering import SiliconFlowEmbedder
+    from pulsehub_worker.ai import safety as safety_mod
+    from pulsehub_worker.pipeline import clustering as clustering_mod
     from pulsehub_worker.pipeline.runner import run_pipeline_once
 
     stores.ensure_indexes_and_seeds()
@@ -377,8 +379,8 @@ def _run_scheduler_loop(
         if interval_seconds is not None
         else max(0.0, float(settings.worker_poll_interval_seconds))
     )
-    embedder = SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
-    llm = DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
+    embedder = clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
+    llm = safety_mod.DeepSeekLlmClient(settings) if settings.deepseek_api_key else None
 
     stop_event = threading.Event()
     previous_handlers: dict[int, Any] = {}
@@ -447,194 +449,6 @@ def _run_scheduler_loop(
         )
     )
     return 0
-
-
-def _sort_key_published_at(doc: dict[str, Any]) -> float:
-    from datetime import datetime, timezone
-
-    dt = doc.get("published_at") or doc.get("fetched_at")
-    if isinstance(dt, datetime):
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.timestamp()
-    return 0.0
-
-
-def hydrate_short_articles(
-    stores: Any,
-    settings: WorkerSettings,
-    *,
-    limit: int = 50,
-    source_id: str | None = None,
-    dry_run: bool = False,
-    fetcher: Any | None = None,
-) -> dict[str, Any]:
-    """Scan short-body raw_articles and backfill longer text via fetch_article_html_safe."""
-    from pulsehub_worker.pipeline.cleaner import (
-        _denoise_text,
-        fetch_article_html_safe,
-        needs_full_article_hydration,
-    )
-
-    fetch_fn = fetcher or fetch_article_html_safe
-    source_proxy_map: dict[str, str | None] = {}
-    for src in stores.sources.find({}):
-        src_id = src.get("source_id")
-        if src_id:
-            use_proxy = bool(src.get("use_proxy", False))
-            source_proxy_map[src_id] = settings.resolved_proxy_for_source(use_proxy)
-
-    query: dict[str, Any] = {}
-    eff_source_id = (source_id or "").strip() or None
-    if eff_source_id is not None:
-        query["source_id"] = eff_source_id
-
-    all_docs = list(stores.raw_articles.find(query))
-    candidates: list[dict[str, Any]] = []
-    for doc in all_docs:
-        content_clean = doc.get("content_clean") or ""
-        content_len = int(doc.get("content_len") or 0)
-        if (
-            content_len < 100
-            or "点击查看原文" in content_clean
-            or "阅读原文" in content_clean
-            or needs_full_article_hydration(content_clean)
-        ):
-            candidates.append(doc)
-
-    candidates.sort(key=_sort_key_published_at, reverse=True)
-    eff_limit = max(0, int(limit))
-    selected = candidates[:eff_limit]
-
-    updated = 0
-    skipped = 0
-    failed = 0
-    for doc in selected:
-        url = (doc.get("url") or "").strip()
-        src_id = doc.get("source_id") or ""
-        proxy_url = source_proxy_map.get(src_id)
-        if not url:
-            failed += 1
-            continue
-
-        hydrated_text, og_image = fetch_fn(url, proxy_url=proxy_url)
-        if not hydrated_text:
-            failed += 1
-            continue
-
-        old_clean = doc.get("content_clean") or ""
-        _, denoised = _denoise_text(doc.get("title") or "", hydrated_text, src_id)
-        if len(denoised) <= len(old_clean):
-            skipped += 1
-            continue
-
-        set_fields: dict[str, Any] = {
-            "content_clean": denoised,
-            "content_len": len(denoised),
-        }
-        old_summary = doc.get("summary") or ""
-        if not old_summary or needs_full_article_hydration(old_summary):
-            set_fields["summary"] = denoised[:240]
-        if not doc.get("cover_image_url") and og_image:
-            set_fields["cover_image_url"] = og_image
-
-        if not dry_run:
-            stores.raw_articles.update_one(
-                {"article_id": doc["article_id"]},
-                {"$set": set_fields},
-            )
-        updated += 1
-
-    return {
-        "command": "hydrate-short-articles",
-        "scanned": len(selected),
-        "updated": updated,
-        "skipped": skipped,
-        "failed": failed,
-        "dry_run": bool(dry_run),
-    }
-
-
-def _chunked(items: list[str], size: int = 500) -> list[list[str]]:
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
-def prune_stale_data(
-    stores: Any,
-    *,
-    days: int = 90,
-    dry_run: bool = False,
-    now: datetime | None = None,
-) -> dict[str, Any]:
-    """Prune stale clusters, events, raw articles, and Qdrant vectors while protecting active radars."""
-    eff_days = int(days)
-    if eff_days < 7:
-        raise ValueError("prune-stale requires days >= 7")
-
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
-    cutoff = ref_now - timedelta(days=eff_days)
-
-    protected_clusters: set[str] = set()
-    for rule in stores.radar_rules.find({"enabled": True}, {"origin_cluster_id": 1}):
-        origin = str(rule.get("origin_cluster_id") or "").strip()
-        if origin:
-            protected_clusters.add(origin)
-
-    stale_cluster_ids = [
-        str(doc["cluster_id"])
-        for doc in stores.event_clusters.find({"last_active_at": {"$lt": cutoff}})
-        if doc.get("cluster_id") and str(doc["cluster_id"]) not in protected_clusters
-    ]
-    stale_event_ids = [
-        str(doc["event_id"])
-        for doc in stores.events.find({"updated_at": {"$lt": cutoff}})
-        if doc.get("event_id")
-        and str(doc["event_id"]) not in protected_clusters
-        and str(doc.get("cluster_id") or "") not in protected_clusters
-    ]
-    stale_articles = [
-        doc
-        for doc in stores.raw_articles.find({"fetched_at": {"$lt": cutoff}})
-        if str(doc.get("cluster_id") or "") not in protected_clusters
-    ]
-    stale_article_ids = [
-        str(doc["article_id"]) for doc in stale_articles if doc.get("article_id")
-    ]
-    qdrant_point_ids = sorted(
-        {
-            int(doc["qdrant_point_id"])
-            for doc in stale_articles
-            if doc.get("qdrant_point_id") is not None
-        }
-    )
-
-    qdrant_points_pruned = len(qdrant_point_ids)
-    if not dry_run:
-        for batch in _chunked(stale_cluster_ids):
-            stores.event_clusters.delete_many({"cluster_id": {"$in": batch}})
-        for batch in _chunked(stale_event_ids):
-            stores.events.delete_many({"event_id": {"$in": batch}})
-        for batch in _chunked(stale_article_ids):
-            stores.raw_articles.delete_many({"article_id": {"$in": batch}})
-        qdrant_points_pruned = 0
-        if qdrant_point_ids and getattr(stores, "qdrant", None) is not None:
-            try:
-                qdrant_points_pruned = stores.qdrant_store.delete_article_vectors(qdrant_point_ids)
-            except Exception as exc:
-                logger.warning("Failed pruning Qdrant article vectors: %s", exc)
-
-    return {
-        "command": "prune-stale",
-        "days": eff_days,
-        "dry_run": bool(dry_run),
-        "protected_clusters": len(protected_clusters),
-        "clusters_pruned": len(stale_cluster_ids),
-        "events_pruned": len(stale_event_ids),
-        "articles_pruned": len(stale_article_ids),
-        "qdrant_points_pruned": qdrant_points_pruned,
-    }
 
 
 if __name__ == "__main__":

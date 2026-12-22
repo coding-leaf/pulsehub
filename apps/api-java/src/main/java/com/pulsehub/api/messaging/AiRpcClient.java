@@ -15,9 +15,6 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.QueryTimeoutException;
-import org.springframework.data.redis.connection.RedisStreamCommands;
-import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -33,16 +30,35 @@ public class AiRpcClient {
     private static final Duration DEFAULT_REPLY_TIMEOUT = Duration.ofSeconds(40);
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisStreamPublisher streamPublisher;
     private final ObjectMapper objectMapper;
     private final Duration replyTimeout;
 
     @Autowired
+    public AiRpcClient(
+            StringRedisTemplate redisTemplate,
+            ObjectMapper objectMapper,
+            RedisStreamPublisher streamPublisher
+    ) {
+        this(redisTemplate, objectMapper, streamPublisher, DEFAULT_REPLY_TIMEOUT);
+    }
+
     public AiRpcClient(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        this(redisTemplate, objectMapper, DEFAULT_REPLY_TIMEOUT);
+        this(redisTemplate, objectMapper, new RedisStreamPublisher(redisTemplate), DEFAULT_REPLY_TIMEOUT);
     }
 
     public AiRpcClient(StringRedisTemplate redisTemplate, ObjectMapper objectMapper, Duration replyTimeout) {
+        this(redisTemplate, objectMapper, new RedisStreamPublisher(redisTemplate), replyTimeout);
+    }
+
+    public AiRpcClient(
+            StringRedisTemplate redisTemplate,
+            ObjectMapper objectMapper,
+            RedisStreamPublisher streamPublisher,
+            Duration replyTimeout
+    ) {
         this.redisTemplate = redisTemplate;
+        this.streamPublisher = streamPublisher;
         this.objectMapper = objectMapper;
         this.replyTimeout = replyTimeout != null ? replyTimeout : DEFAULT_REPLY_TIMEOUT;
     }
@@ -92,35 +108,18 @@ public class AiRpcClient {
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
         } catch (JsonProcessingException ex) {
-            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize ai request payload");
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize ai request payload", ex);
         }
 
         StreamEnvelope envelope = StreamEnvelope.aiRequest(eventType, traceId, payloadJson);
-        Map<String, String> fields = new LinkedHashMap<>();
-        fields.put("event_id", envelope.eventId());
-        fields.put("event_type", envelope.eventType());
-        fields.put("schema_version", envelope.schemaVersion());
-        fields.put("occurred_at", envelope.occurredAt().toString());
-        fields.put("trace_id", envelope.traceId());
-        fields.put("producer", envelope.producer());
-        fields.put("payload", envelope.payload());
-
-        MapRecord<String, String, String> record = StreamRecords
-                .newRecord()
-                .in(StreamTopics.AI_REQUESTS)
-                .ofMap(fields);
-
         String rawReply;
         try {
-            redisTemplate.opsForStream().add(
-                    record,
-                    RedisStreamCommands.XAddOptions.maxlen(StreamTopics.MAX_STREAM_LEN).approximateTrimming(true)
-            );
+            streamPublisher.publish(StreamTopics.AI_REQUESTS, envelope);
             rawReply = redisTemplate.opsForList().leftPop(replyKey, replyTimeout);
         } catch (QueryTimeoutException ex) {
-            throw new PulseHubException(ErrorCode.AI_TIMEOUT, ErrorCode.AI_TIMEOUT.getDefaultMessage());
+            throw new PulseHubException(ErrorCode.AI_TIMEOUT, ErrorCode.AI_TIMEOUT.getDefaultMessage(), ex);
         } catch (DataAccessException ex) {
-            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "AI 消息总线暂时不可用，请稍后重试");
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "AI 消息总线暂时不可用，请稍后重试", ex);
         }
 
         if (rawReply == null || rawReply.isBlank()) {
@@ -135,12 +134,18 @@ public class AiRpcClient {
         try {
             root = objectMapper.readTree(rawReply);
         } catch (JsonProcessingException ex) {
-            throw new PulseHubException(ErrorCode.AI_RPC_ERROR, "AI 服务返回格式异常");
+            throw new PulseHubException(ErrorCode.AI_RPC_ERROR, "AI 服务返回格式异常", ex);
         }
 
         if (!root.path("ok").asBoolean(false)) {
             String errorCode = root.path("error_code").asText("");
             String message = root.path("message").asText("");
+            if ("SAFETY_REFUSED".equals(errorCode)) {
+                throw new PulseHubException(
+                        ErrorCode.SAFETY_BLOCKED,
+                        nonBlankOrDefault(message, "内容涉及受限信息，已拒绝处理")
+                );
+            }
             if ("AI_BUDGET_EXCEEDED".equals(errorCode)) {
                 throw new PulseHubException(
                         ErrorCode.AI_BUDGET_EXCEEDED,
@@ -166,7 +171,7 @@ public class AiRpcClient {
         try {
             return objectMapper.treeToValue(dataNode, responseType);
         } catch (JsonProcessingException ex) {
-            throw new PulseHubException(ErrorCode.AI_RPC_ERROR, "AI 响应数据结构解析失败");
+            throw new PulseHubException(ErrorCode.AI_RPC_ERROR, "AI 响应数据结构解析失败", ex);
         }
     }
 

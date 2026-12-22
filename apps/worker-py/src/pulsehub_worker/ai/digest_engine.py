@@ -10,23 +10,22 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from pulsehub_worker.ai.budget import BudgetGuard, estimate_usage_tokens
+from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import (
     audit_cited_text_and_items,
     build_numbered_corpus,
     sync_used_citations,
 )
-from pulsehub_worker.ai.safety import (
-    DeepSeekLlmClient,
-    LlmClient,
-    has_investment_advice_signal,
-    parse_json_object,
-)
+from pulsehub_worker.ai import safety as _safety_mod
+from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
+    sanitize_citations,
     sanitize_leader_names,
 )
+from pulsehub_worker.bus.streams import CURRENT_SCHEMA_VERSION
 from pulsehub_worker.config import WorkerSettings
+from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +71,6 @@ class RadarDigestRequest(BaseModel):
     force: bool = False
 
 
-def _ensure_utc_dt(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-    return datetime.min.replace(tzinfo=timezone.utc)
-
-
 def _select_passed_events_and_articles(
     stores: Any,
     event_ids: list[str],
@@ -112,11 +105,12 @@ def _select_passed_events_and_articles(
             continue
         if ev is not None and ev.get("safety_status") != "passed":
             continue
-        ref_dt = _ensure_utc_dt(
+        ref_dt = ensure_utc(
             (ev or {}).get("published_at")
             or (ev or {}).get("updated_at")
             or (cluster or {}).get("last_active_at")
-            or (cluster or {}).get("updated_at")
+            or (cluster or {}).get("updated_at"),
+            datetime.min.replace(tzinfo=timezone.utc),
         )
         eligible.append((ref_dt, eid))
 
@@ -145,7 +139,7 @@ def _select_passed_events_and_articles(
     for bucket in by_cluster.values():
         bucket.sort(
             key=lambda a: (
-                _ensure_utc_dt(a.get("published_at") or a.get("fetched_at")),
+                ensure_utc(a.get("published_at") or a.get("fetched_at"), datetime.min.replace(tzinfo=timezone.utc)),
                 int(a.get("content_len") or 0),
             ),
             reverse=True,
@@ -173,11 +167,7 @@ def generate_radar_digest(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Synthesize a cited multi-event stage digest for a radar, updating radar_rules.latest_digest."""
-    ref_now = now or datetime.now(timezone.utc)
-    if ref_now.tzinfo is None:
-        ref_now = ref_now.replace(tzinfo=timezone.utc)
-    else:
-        ref_now = ref_now.astimezone(timezone.utc)
+    ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
     selected_event_ids, selected_articles = _select_passed_events_and_articles(
@@ -190,8 +180,8 @@ def generate_radar_digest(
             "message": NO_PASSED_EVENTS_MESSAGE,
         }
 
-    if not BudgetGuard.check_and_allow(stores, settings, now=ref_now):
-        BudgetGuard.record_usage(stores, settings, blocked=True, now=ref_now)
+    if not check_budget_allowed(stores, settings, now=ref_now):
+        record_budget_blocked(stores, settings, now=ref_now)
         return {
             "ok": False,
             "error_code": "AI_BUDGET_EXCEEDED",
@@ -206,7 +196,7 @@ def generate_radar_digest(
         for art in selected_articles
         if art.get("article_id")
     }
-    eff_llm = llm or DeepSeekLlmClient(settings)
+    eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     user_prompt = (
         f"radar_id={request.radar_id} | radar_name={request.radar_name} "
         f"| semantic_query={request.semantic_query}\n"
@@ -215,25 +205,18 @@ def generate_radar_digest(
     )
 
     try:
-        raw_resp = eff_llm.complete_json(
-            _DIGEST_SYSTEM_PROMPT,
-            user_prompt,
-            model=settings.stage2_model,
-            temperature=0.1,
-            max_tokens=settings.stage2_max_tokens,
-        )
-        p_tok, c_tok = estimate_usage_tokens(
-            eff_llm, f"{_DIGEST_SYSTEM_PROMPT}\n{user_prompt}", raw_resp
-        )
-        BudgetGuard.record_usage(
+        _raw_resp, parsed = complete_json_and_record_usage(
             stores,
             settings,
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
+            eff_llm,
+            system_prompt=_DIGEST_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            model=settings.stage2_model,
             operation="radar_digest",
+            temperature=0.1,
+            max_tokens=settings.stage2_max_tokens,
             now=ref_now,
         )
-        parsed = parse_json_object(raw_resp)
     except Exception as exc:
         logger.warning("Radar digest LLM failed radar_id=%s err=%s", request.radar_id, exc)
         return {
@@ -280,7 +263,7 @@ def generate_radar_digest(
     combined_text = f"{audited_summary}\n" + "\n".join(kc["fact"] for kc in audited_changes)
     if (
         has_hard_block_signal(combined_text)
-        or has_investment_advice_signal(combined_text)
+        or _safety_mod.has_investment_advice_signal(combined_text)
         or not audited_summary
     ):
         return {
@@ -293,9 +276,7 @@ def generate_radar_digest(
     audited_summary = sanitize_leader_names(audited_summary)
     for kc in audited_changes:
         kc["fact"] = sanitize_leader_names(str(kc.get("fact") or ""))
-    for cite in citations:
-        cite["title"] = sanitize_leader_names(str(cite.get("title") or ""))
-        cite["verbatim_quote"] = sanitize_leader_names(str(cite.get("verbatim_quote") or ""))
+    sanitize_citations(citations)
 
     digest_id = f"dg_{uuid.uuid4().hex[:12]}"
     covered_event_count = len(selected_event_ids)
@@ -313,7 +294,7 @@ def generate_radar_digest(
             "source_event_ids": selected_event_ids,
             "model": settings.stage2_model,
             "created_at": ref_now,
-            "schema_version": "0.5",
+            "schema_version": CURRENT_SCHEMA_VERSION,
         }
     )
     stores.mongo_store.update_radar_latest_digest(

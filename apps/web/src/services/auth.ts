@@ -1,6 +1,5 @@
 import { requestApi } from '@/services/api';
 import type {
-  AdminOverviewPayload,
   AuthConfigPayload,
   AuthMePayload,
   AuthTokenPayload,
@@ -79,12 +78,8 @@ export async function fetchAuthMe(): Promise<AuthMePayload> {
   return requestApi<AuthMePayload>('/api/v1/auth/me');
 }
 
-export async function rotateRssTokenApi(): Promise<RssTokenPayload> {
+export async function rotateRssToken(): Promise<RssTokenPayload> {
   return requestApi<RssTokenPayload>('/api/v1/auth/rss-token/rotate', {
     method: 'POST',
   });
-}
-
-export async function fetchAdminOverview(): Promise<AdminOverviewPayload> {
-  return requestApi<AdminOverviewPayload>('/api/v1/admin/overview');
 }

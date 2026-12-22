@@ -15,6 +15,7 @@ import com.mongodb.client.result.DeleteResult;
 import com.pulsehub.api.api.dto.AdminChannelCreateRequest;
 import com.pulsehub.api.api.dto.AdminChannelItem;
 import com.pulsehub.api.api.dto.AdminChannelPatchRequest;
+import com.pulsehub.api.api.dto.AdminOpsCommandPayload;
 import com.pulsehub.api.api.dto.AdminSourceCreateRequest;
 import com.pulsehub.api.api.dto.AdminSourceDeletePayload;
 import com.pulsehub.api.api.dto.AdminSourceItem;
@@ -23,6 +24,7 @@ import com.pulsehub.api.api.dto.AdminSourceTestPayload;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.ChannelDocument;
+import com.pulsehub.api.messaging.OpsCommandPublisher;
 import com.pulsehub.api.messaging.StreamTopics;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
@@ -50,6 +52,10 @@ import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.data.redis.connection.RedisStreamCommands;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.RecordId;
+import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
@@ -63,9 +69,11 @@ class AdminSourceChannelServiceTest {
     private MongoTemplate mongoTemplate;
     private ChannelRepository channelRepository;
     private StringRedisTemplate redisTemplate;
+    private StreamOperations<String, Object, Object> streamOps;
     private ValueOperations<String, String> valueOps;
     private SlidingWindowRateLimiter rateLimiter;
     private AdminAuditLogService auditLogService;
+    private OpsCommandPublisher opsCommandPublisher;
     private HttpClient httpClient;
     private AdminSourceChannelService service;
 
@@ -75,11 +83,14 @@ class AdminSourceChannelServiceTest {
         mongoTemplate = mock(MongoTemplate.class);
         channelRepository = mock(ChannelRepository.class);
         redisTemplate = mock(StringRedisTemplate.class);
+        streamOps = mock(StreamOperations.class);
         valueOps = mock(ValueOperations.class);
         rateLimiter = mock(SlidingWindowRateLimiter.class);
         auditLogService = mock(AdminAuditLogService.class);
+        opsCommandPublisher = new OpsCommandPublisher(redisTemplate, objectMapper);
         httpClient = mock(HttpClient.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(redisTemplate.opsForStream()).thenReturn(streamOps);
 
         service = new AdminSourceChannelService(
                 mongoTemplate,
@@ -88,9 +99,105 @@ class AdminSourceChannelServiceTest {
                 rateLimiter,
                 sourceUrlValidator,
                 auditLogService,
+                opsCommandPublisher,
                 objectMapper,
                 httpClient
         );
+    }
+
+    @Test
+    void listSourcesSortsByRegionChannelAndSourceId() {
+        Document s1 = new Document("source_id", "reuters_tech")
+                .append("name", "Reuters Tech")
+                .append("region", "overseas")
+                .append("connector_type", "rss")
+                .append("default_channel_key", "ai_tech")
+                .append("use_proxy", true)
+                .append("max_items_per_run", 20)
+                .append("enabled", true)
+                .append("circuit_state", "open")
+                .append("failure_count", 4);
+        Document s2 = new Document("source_id", "ithome")
+                .append("name", "IT之家")
+                .append("region", "domestic")
+                .append("connector_type", "rss")
+                .append("default_channel_key", "ai_tech")
+                .append("use_proxy", false)
+                .append("max_items_per_run", 30)
+                .append("enabled", true)
+                .append("circuit_state", "closed")
+                .append("failure_count", 0);
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("sources")))
+                .thenReturn(List.of(s1, s2));
+
+        List<AdminSourceItem> result = service.listSources();
+
+        assertThat(result).extracting(AdminSourceItem::sourceId).containsExactly("ithome", "reuters_tech");
+        assertThat(result.get(1).useProxy()).isTrue();
+        assertThat(result.get(1).circuitState()).isEqualTo("open");
+    }
+
+    @Test
+    void updateSourceEnabledThrows40401WhenSourceMissing() {
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(Document.class), eq("sources"))).thenReturn(null);
+
+        assertThatThrownBy(() -> service.updateSourceEnabled("missing_src", false))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void resetSourceCircuitResetsMongoFieldsPublishesOpsEnvelopeAndAudits() throws Exception {
+        Document updated = new Document("source_id", "36kr")
+                .append("name", "36氪")
+                .append("region", "domestic")
+                .append("connector_type", "rss")
+                .append("default_channel_key", "ai_tech")
+                .append("enabled", true)
+                .append("circuit_state", "closed")
+                .append("failure_count", 0);
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(Document.class), eq("sources"))).thenReturn(updated);
+        when(streamOps.add(any(MapRecord.class), any(RedisStreamCommands.XAddOptions.class)))
+                .thenReturn(RecordId.of("1732548600000-0"));
+
+        AdminOpsCommandPayload result = service.resetSourceCircuit("36kr", admin, "127.0.0.1");
+
+        assertThat(result.accepted()).isTrue();
+        assertThat(result.eventType()).isEqualTo("source.reset_circuit");
+        assertThat(result.sourceId()).isEqualTo("36kr");
+        assertThat(result.commandId()).startsWith("cmd_");
+
+        ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).findAndModify(any(Query.class), updateCaptor.capture(), any(FindAndModifyOptions.class),
+                eq(Document.class), eq("sources"));
+        Document setDoc = updateCaptor.getValue().getUpdateObject().get("$set", Document.class);
+        assertThat(setDoc.getString("circuit_state")).isEqualTo("closed");
+        assertThat(setDoc.getInteger("failure_count")).isEqualTo(0);
+        assertThat(setDoc.containsKey("circuit_open_until")).isTrue();
+        assertThat(setDoc.get("circuit_open_until")).isNull();
+        assertThat(setDoc.containsKey("last_error")).isTrue();
+        assertThat(setDoc.get("last_error")).isNull();
+
+        ArgumentCaptor<MapRecord<String, String, String>> recordCaptor = ArgumentCaptor.forClass(MapRecord.class);
+        verify(streamOps).add(recordCaptor.capture(), any(RedisStreamCommands.XAddOptions.class));
+        MapRecord<String, String, String> published = recordCaptor.getValue();
+        assertThat(published.getStream()).isEqualTo(StreamTopics.OPS_COMMANDS);
+        assertThat(published.getValue().get("event_type")).isEqualTo("source.reset_circuit");
+        assertThat(published.getValue().get("schema_version")).isEqualTo("1.0");
+        assertThat(published.getValue().get("producer")).isEqualTo("api-java");
+        var payloadJson = objectMapper.readTree(published.getValue().get("payload"));
+        assertThat(payloadJson.get("command_id").asText()).isEqualTo(result.commandId());
+        assertThat(payloadJson.get("source_id").asText()).isEqualTo("36kr");
+        assertThat(payloadJson.get("operator_id").asText()).isEqualTo("usr_admin");
+
+        ArgumentCaptor<AdminAuditLogService.AuditEntryInput> auditCaptor =
+                ArgumentCaptor.forClass(AdminAuditLogService.AuditEntryInput.class);
+        verify(auditLogService).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().action()).isEqualTo("source.reset_circuit");
+        assertThat(auditCaptor.getValue().targetId()).isEqualTo("36kr");
     }
 
     @Test
@@ -207,6 +314,13 @@ class AdminSourceChannelServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
 
+        // Toggle-only update emits source.toggle audit
+        service.updateSource(
+                "custom_rss",
+                new AdminSourcePatchRequest(false, null, null, null, null, null, null, null),
+                admin, "127.0.0.1"
+        );
+
         // Delete source
         when(mongoTemplate.remove(any(Query.class), eq("sources")))
                 .thenReturn(DeleteResult.acknowledged(1L));
@@ -222,9 +336,9 @@ class AdminSourceChannelServiceTest {
 
         ArgumentCaptor<AdminAuditLogService.AuditEntryInput> captor =
                 ArgumentCaptor.forClass(AdminAuditLogService.AuditEntryInput.class);
-        verify(auditLogService, org.mockito.Mockito.times(3)).record(captor.capture());
+        verify(auditLogService, org.mockito.Mockito.times(4)).record(captor.capture());
         assertThat(captor.getAllValues().stream().map(AdminAuditLogService.AuditEntryInput::action).toList())
-                .containsExactly("source.create", "source.update", "source.delete");
+                .containsExactly("source.create", "source.update", "source.toggle", "source.delete");
     }
 
     @Test

@@ -5,10 +5,5 @@
   "occurred_at": "2026-11-25T15:30:00Z",
   "trace_id": "tr_ops_cmd_001",
   "producer": "api-java",
-  "payload": {
-    "command_id": "cmd_01j9xops001",
-    "source_id": "ithome",
-    "days": 7,
-    "operator_id": "usr_admin_01"
-  }
+  "payload": "{\"command_id\":\"cmd_01j9xops001\",\"source_id\":\"ithome\",\"days\":7,\"operator_id\":\"usr_admin_01\"}"
 }

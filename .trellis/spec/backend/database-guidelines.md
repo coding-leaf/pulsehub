@@ -1,3 +1,18 @@
+---
+covers:
+  - contracts/mongodb-schema.md
+  - contracts/redis-streams.md
+  - apps/api-java/src/main/java/com/pulsehub/api/domain/**
+  - apps/api-java/src/main/java/com/pulsehub/api/config/**
+  - apps/api-java/src/main/java/com/pulsehub/api/repository/**
+  - apps/worker-py/src/pulsehub_worker/storage/**
+watch:
+  - contracts/mongodb-schema.md
+  - contracts/redis-streams.md
+  - apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java
+  - apps/worker-py/src/pulsehub_worker/storage/stores.py
+---
+
 # Database & NoSQL Guidelines
 
 > Conventions for PulseHub's pure 3-mode NoSQL persistence layer (`MongoDB 7.0` + `Redis 7` + `Qdrant`).

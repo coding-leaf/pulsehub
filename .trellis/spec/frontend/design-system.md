@@ -1,3 +1,10 @@
+---
+covers:
+  - apps/web/src/**
+watch:
+  - apps/web/src/style.css
+---
+
 # PulseHub Visual Design System (`design-system.md`)
 
 > **Aesthetic Direction**: **Perplexity-Style 64px Slim Icon Rail + Centered Editorial Research Canvas** — crisp solid light-first theme, zero neon glow or decorative gradients, calm neutral surfaces, and consumer-clean ready-only plaza feed.

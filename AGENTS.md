@@ -1,29 +1,23 @@
-<!-- TRELLIS:START -->
-# Trellis Instructions
+# PulseHub
 
-These instructions are for AI assistants working in this project.
+> 多源热点情报汇聚、合规摘要与个人雷达系统（`apps/api-java` Java 21 / Spring Boot 3.4、`apps/worker-py` Python 3.11、`apps/web` Vue 3 / TS / Vite / Tailwind v4、`MongoDB 7 + Redis 7 + Qdrant`）。
 
-This project is managed by Trellis. The working knowledge you need lives under `.trellis/`:
+## 验收命令（改完按改动面必跑）
+- 编排：`docker compose -f deploy/docker-compose.yml config -q`
+- Java API：`mvn -f apps/api-java/pom.xml test`
+- Python Worker：`python -m pytest apps/worker-py/tests` 与 `python -X utf8 -c "import sys; sys.path.insert(0, 'apps/worker-py/src'); from pulsehub_worker.cli import main; raise SystemExit(main(['health']))"`
+- 前端 Web：`pnpm --dir apps/web type-check` 与 `pnpm --dir apps/web build`
 
-- `.trellis/workflow.md` — development phases, when to create tasks, skill routing
-- `.trellis/spec/` — package- and layer-scoped coding guidelines (read before writing code in a given layer)
-- `.trellis/workspace/` — per-developer journals and session traces
-- `.trellis/tasks/` — active and archived tasks (PRDs, research, jsonl context)
+## 本项目真实暗坑（看代码推不出来的硬规则）
+- **跨语言契约先行 & 全链路 `snake_case`**：MongoDB BSON（Java 须显式 `@Field("snake_case")`）、Redis Streams 与 REST JSON 统一 `snake_case`；改动字段先同步 `contracts/`；离线单测禁止依赖真实 Mongo/Redis/Qdrant 或外网 API。
+- **Fail-Closed 安全与合规文案**：缺失/异常一律 `"blocked"` 且不可逆，公开接口严禁泄露 `pending`/`blocked` 标题或原文，财经摘要严禁输出投资建议；前端 UI 严禁出现旧文案（`真相脉冲`/`辟谣`/`打假`/`反转`/`口径分歧`/`盲区预警`）。
+- **路径绑定规范**：改动前运行 `node .trellis/bin/cli.js spec match <paths...>` 按需召回 `.trellis/spec/` 细则。
 
-If a Trellis command is available on your platform (e.g. `/trellis:finish-work`, `/trellis:continue`), prefer it over manual steps. Not every platform exposes every command.
+## 工作流
+- 轻量改动（单文件、意图明确）：直接改 → 跑验收命令 → 简短汇报。
+- 复杂任务（跨模块、疑难排错、有取舍）：走 `tlx-plan` 与 `node .trellis/bin/cli.js task create` → 确认后 `task start` 按 `tlx-build` 编码 → 独立只读 `tlx-verify` → 提交后 `task archive`。
+- 重复踩坑或用户纠偏：走 `tlx-distill`（优先沉淀为测试/Linter，不写冗余文档）。
 
-If you're using Codex or another agent-capable tool, additional project-scoped helpers may live in:
-- `.agents/skills/` — reusable Trellis skills
-- `.codex/agents/` — optional custom subagents
-
-Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
-
-<!-- TRELLIS:END -->
-
-## Trellis + Antigravity 协同规范 (Workflow & Subagents)
-
-- **`no_task` 调查约束与一次模型确认**：非简单问答时，不在任务确认前由主会话深入翻源码或查 Bug 撑爆上下文；先一次性确认「是否建 Trellis 任务 + 手动指明子代理 `model`」（确定一次后整场会话自动复用，不自作主张默认挑模型）；
-- **Phase 1 适度委派调研与文档约束**：1–2 个已知小文件可直接看，多文件排查、调用链追踪与查 Bug 优先委派研究子代理或只读 `Swarm` 落盘 `{TASK_DIR}/research/*.md`（主会话读摘要）；收敛 `prd.md`（复杂任务补齐 `design.md`、`implement.md` 与 `jsonl`）并在 `task.py start` 前确认执行方式（`Swarm` / `Subagent` / `Inline`）；
-- **上下文控制（覆盖默认批量预读）**：定位代码前先搜索锁定文件与行号（优先 `rg -l`/`rg -n` 或 `git grep -l`/`git grep -n`，不可用时用系统自带搜索），禁止猜测性批量并行 `read_file`（单轮不确定文件 ≤ 3 个；Trellis 明确列出的任务工件与精简 spec 除外）；>200 行文件必须先定位行号再传 `StartLine`/`EndLine` 分段读（≤ 200 行/次）；搜索、`git diff`/`git log` 与目录枚举先看摘要（`-l`、`--stat`）并控制输出行数；
-- **Phase 2 自由编排与上下文自动注入**：按任务需要灵活选用 **原生 `Swarm`**（完全遵循内置 `swarm` 技能自由决定代理数量、多角色分工、`tasks`/`n` 分片池、多 Verifier、`#channel`、`monitor`、中途动态 `add`/`fork` 及 Worker 自招 Helper）、**`Subagent`**（`trellis-implement` -> `trellis-check`）或 **`Inline`**（已知少量文件的单线改动优先 `Inline` 复用主会话缓存，大排查或并发再走 `Subagent`/`Swarm`）；`.agent/hooks.json` 自动向所有子代理与 Swarm 成员注入绝对路径工件与 `jsonl` 规范，子代理严禁修改 `.trellis/**` 或擅自 `git commit`/`push`，`share` 分支验证后合并回主工作区待提交；
-- **Phase 3 质量门禁与文档沉淀**：执行当前项目 `.trellis/spec/` 约定的离线构建/Lint/测试质量门禁（`docker compose -f deploy/docker-compose.yml config -q`、`mvn -f apps/api-java/pom.xml test`、`python -m pytest apps/worker-py/tests`、`python -X utf8 -c "import sys; sys.path.insert(0, 'apps/worker-py/src'); from pulsehub_worker.cli import main; raise SystemExit(main(['health']))"`、`pnpm --dir apps/web type-check` 与 `pnpm --dir apps/web build`），通过 `trellis-update-spec` 将新经验/踩坑沉淀回 `.trellis/spec/`，再在主会话确认 `git commit`、执行 `/trellis-finish-work` 归档任务并记录会话日志。
+## 协同约定
+- 贴合周边风格，KISS/非必要不抽象，最小改动不顺手重构无关文件；未经确认不执行 `git push` 或修改线上资源。
+- 有真实业务歧义先用大白话问清，意图清晰直接推进；改完开头用 3 行大白话说清改了什么、怎么实测、残余隐患（无则写无）。

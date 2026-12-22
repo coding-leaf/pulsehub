@@ -1,3 +1,9 @@
+---
+covers:
+  - apps/web/src/**
+watch: []
+---
+
 # Frontend Quality Guidelines
 
 > Executable code quality, UX consistency, and reliability standards for `apps/web` (Vue 3 + TypeScript + Vite + Tailwind CSS v4 + Pinia).

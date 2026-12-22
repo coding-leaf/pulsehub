@@ -1,3 +1,16 @@
+---
+covers:
+  - apps/api-java/**
+  - apps/worker-py/**
+  - contracts/**
+  - deploy/**
+watch:
+  - .env.example
+  - deploy/docker-compose.yml
+  - apps/api-java/src/main/resources/application.yml
+  - apps/worker-py/src/pulsehub_worker/config.py
+---
+
 # Backend Directory Structure & Cross-Language Conventions
 
 > Executable layout, module boundaries, env wiring, and lessons learned for `apps/api-java` and `apps/worker-py`.

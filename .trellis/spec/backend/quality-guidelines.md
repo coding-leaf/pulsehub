@@ -1,3 +1,11 @@
+---
+covers:
+  - apps/api-java/**
+  - apps/worker-py/**
+  - contracts/**
+watch: []
+---
+
 # Backend Quality Guidelines
 
 > Executable code quality, modular design, and reliability standards for `apps/api-java` and `apps/worker-py`.

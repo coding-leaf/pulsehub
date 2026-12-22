@@ -1,3 +1,12 @@
+---
+covers:
+  - apps/web/**
+watch:
+  - apps/web/vite.config.ts
+  - apps/web/src/router/index.ts
+  - apps/web/src/services/api.ts
+---
+
 # Frontend Directory Structure & Core Conventions
 
 > Layout, routing, API boundary, and accessibility contracts for `apps/web/`.

@@ -388,7 +388,7 @@ def test_stage2_summarizer_sanitizes_leader_names_and_blocks_redline_output() ->
     outcome = summarize_cluster(stores, llm, "evt_sum_leader")
     assert outcome.status == "ready"
     assert outcome.safety_status == "passed"
-    assert "严禁在标题或正文中直呼领导人姓名" in llm.last_system_prompt
+    assert "中性正式的机构或职务称谓" in llm.last_system_prompt
 
     ev = stores.events.find_one({"event_id": "evt_sum_leader"})
     assert ev is not None
@@ -482,7 +482,7 @@ def test_qa_and_digest_enforce_tier1_refusal_and_tier2_sanitization() -> None:
         llm=qa_llm,
     )
     assert qa_res["data"]["safety_status"] == "passed"
-    assert "严禁在回答和要点中直呼领导人姓名" in qa_llm.last_system_prompt
+    assert "中性正式的机构或职务称谓" in qa_llm.last_system_prompt
     qa_serialized = json.dumps(qa_res["data"], ensure_ascii=False)
     assert "习近平" not in qa_serialized
     assert "国家领导人" in qa_res["data"]["answer"]
@@ -516,7 +516,7 @@ def test_qa_and_digest_enforce_tier1_refusal_and_tier2_sanitization() -> None:
         llm=digest_llm,
     )
     assert dg_res["ok"] is True
-    assert "严禁在简报和要点中直呼领导人姓名" in digest_llm.last_system_prompt
+    assert "中性正式的机构或职务称谓" in digest_llm.last_system_prompt
     dg_serialized = json.dumps(dg_res["data"], ensure_ascii=False)
     assert "习近平" not in dg_serialized
     assert "国家领导人" in dg_res["data"]["summary"]

@@ -18,6 +18,13 @@ from pulsehub_worker.ai.citations import (
     sync_used_citations,
 )
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
+from pulsehub_worker.ai.prompt_standards import (
+    SHARED_EVIDENCE_PRINCIPLES,
+    SHARED_OBSERVER_STANCE,
+    SHARED_UNTRUSTED_BOUNDARY_RULE,
+    resolve_mongo_db,
+    sanitize_untrusted_text,
+)
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
     has_user_input_blocked_signal,
@@ -40,27 +47,31 @@ SAFETY_REFUSED_MESSAGE = (
     "本次主题简报涉及投顾或敏感内容限制，暂无法展示，请直接查看下方原报道进展。"
 )
 
-_DIGEST_SYSTEM_PROMPT = """你是 PulseHub 的专题主编，负责基于追踪事件的参考素材撰写简明、清晰的阶段主题简报。
-你必须严格遵守以下规则：
-1. 仅基于提供的【追踪事件参考素材】客观梳理最新变化与演进脉络，严禁主观推测或编造数据。
-2. 严禁任何证券投顾、个股推荐、买卖建议、目标价预测或真伪裁定；若触发投顾或政治红线、分裂、邪教、暴恐、黄赌毒等合规风险，将 contains_investment_advice 设为 true。
-   - 涉及党和国家领导人正式政务、外事活动时，严禁在简报和要点中直呼领导人姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
-3. 写作风格要求像资深新闻主编的简报：
-   - 直接交代最新核心变化，再串联关键前因与背景；严禁以“根据已审核语料”“从已审核语料看”“该追踪主题近期围绕……持续演进”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
-   - 严禁出现“语料”“系统编号”“首篇报道”或裸露编号（如“（A1、A2）”）。
-4. 引用与去重规范：
-   - 正文引用标记 `[A{i}-S{j}]` 仅放在句末标点前（如 `……[A1-S1]。`），每句最多 1–2 个最核心引用，禁止在句中频繁打断或连续堆叠 3 个以上标记。
-   - `key_changes` 精选最具增量的变化要点，同一 `event_id` 最多提炼 1–2 条独立进展，避免围绕同一事件反复拆句或逐字复述 `summary`。
-   - 所有 `cite_id` 与 `event_id` 必须严格来自输入素材，严禁编造。
-5. 仅输出严格 JSON 对象：
-{
-  "contains_investment_advice": false,
-  "contains_stock_recommendation": false,
-  "summary": "2-4句凝练的专题进展简报（约100-240字），关键事实句末附带 [A1-S1] 引用。",
-  "key_changes": [
-    {"fact": "简洁独立的关键变化描述", "event_id": "evt_...", "cite_id": "A1-S1"}
-  ]
-}"""
+_DIGEST_SYSTEM_PROMPT = (
+    f"{SHARED_OBSERVER_STANCE}\n"
+    "请基于【追踪事件参考素材】撰写结构清晰、高信息密度的中文主题阶段简报，遵循以下原则：\n"
+    f"{SHARED_EVIDENCE_PRINCIPLES}\n"
+    f"{SHARED_UNTRUSTED_BOUNDARY_RULE}\n"
+    "- 合规与边界：涉及证券、资本市场或金融议题时仅客观陈述公开披露事实与产业影响；"
+    "若素材或主题要求触发投顾建议、个股推荐、买卖建议、目标价预测或合规红线，"
+    "将 contains_investment_advice 设为 true。\n"
+    "- 增量写作（结论先行）：`summary` 首句直接给出本阶段最核心的最新变化，再串联关键前因与背景，"
+    "保持自然凝练的中文新闻简报语感（约 100-240 字，证据有限时自然缩短），直接点名具体媒体原名。\n"
+    "- 引用与去重：\n"
+    "  * `summary` 中可核查陈述在句末标点前附 `[A{i}-S{j}]` 引用（如 `……[A1-S1]。`），每句精选 1–2 个最核心引用。\n"
+    "  * `key_changes` 精选最具增量的变化要点，同一 `event_id` 提炼 1–2 条独立进展，"
+    "通过 `cite_id` 与 `event_id` 关联输入编号，`fact` 本身保持纯净陈述且不重复 `summary` 原话。\n"
+    "  * 所有 `cite_id` 与 `event_id` 必须严格来自输入素材。\n"
+    "- 仅输出严格 JSON 对象：\n"
+    "{\n"
+    '  "contains_investment_advice": false,\n'
+    '  "contains_stock_recommendation": false,\n'
+    '  "summary": "结论先行、凝练自然的专题进展简报，关键事实句末附带 [A1-S1] 引用。",\n'
+    '  "key_changes": [\n'
+    '    {"fact": "简洁独立的关键变化描述", "event_id": "evt_...", "cite_id": "A1-S1"}\n'
+    "  ]\n"
+    "}"
+)
 
 
 class RadarDigestRequest(BaseModel):
@@ -77,6 +88,8 @@ class RadarDigestRequest(BaseModel):
 def _select_passed_events_and_articles(
     stores: Any,
     event_ids: list[str],
+    *,
+    db: Any | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     dedup_ids: list[str] = []
     seen_eids: set[str] = set()
@@ -128,7 +141,8 @@ def _select_passed_events_and_articles(
             {"cluster_id": {"$in": selected_event_ids}, "safety_status": "passed"}
         )
         if not has_hard_block_signal(
-            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}"
+            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}",
+            db=db,
         )
     ]
     if not raw_articles:
@@ -176,12 +190,13 @@ def generate_radar_digest(
     ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
-    db = getattr(stores, "mongo_db", None)
-    if db is None:
-        db = getattr(getattr(stores, "mongo_store", None), "db", None)
+    db = resolve_mongo_db(stores)
 
-    if has_user_input_blocked_signal(request.radar_name, db=db) or has_user_input_blocked_signal(
-        request.semantic_query, db=db
+    if (
+        has_user_input_blocked_signal(request.radar_name, db=db)
+        or has_user_input_blocked_signal(request.semantic_query, db=db)
+        or _safety_mod.has_investment_advice_signal(request.radar_name, db=db)
+        or _safety_mod.has_investment_advice_signal(request.semantic_query, db=db)
     ):
         return {
             "ok": False,
@@ -190,7 +205,7 @@ def generate_radar_digest(
         }
 
     selected_event_ids, selected_articles = _select_passed_events_and_articles(
-        stores, request.event_ids
+        stores, request.event_ids, db=db
     )
     if not selected_event_ids or not selected_articles:
         return {
@@ -216,9 +231,15 @@ def generate_radar_digest(
         if art.get("article_id")
     }
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
+    safe_radar_name = sanitize_leader_names(sanitize_untrusted_text(request.radar_name, 120))
+    safe_semantic_query = sanitize_leader_names(
+        sanitize_untrusted_text(request.semantic_query, 300)
+    )
     user_prompt = (
-        f"radar_id={request.radar_id} | radar_name={request.radar_name} "
-        f"| semantic_query={request.semantic_query}\n"
+        "<radar_context>\n"
+        f"radar_id={request.radar_id} | radar_name={safe_radar_name} "
+        f"| semantic_query={safe_semantic_query}\n"
+        "</radar_context>\n"
         f"覆盖事件 ID 列表：{', '.join(selected_event_ids)}\n\n"
         f"追踪事件参考素材：\n{corpus}"
     )
@@ -278,8 +299,8 @@ def generate_radar_digest(
 
     combined_text = f"{audited_summary}\n" + "\n".join(kc["fact"] for kc in audited_changes)
     if (
-        has_hard_block_signal(combined_text)
-        or _safety_mod.has_investment_advice_signal(combined_text)
+        has_hard_block_signal(combined_text, db=db)
+        or _safety_mod.has_investment_advice_signal(combined_text, db=db)
         or not audited_summary
     ):
         return {

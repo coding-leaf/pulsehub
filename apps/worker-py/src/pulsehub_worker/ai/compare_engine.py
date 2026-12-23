@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any
 
@@ -12,6 +13,13 @@ from pulsehub_worker.ai import safety as _safety_mod
 from pulsehub_worker.ai.budget import check_budget_allowed, record_budget_blocked
 from pulsehub_worker.ai.citations import build_numbered_corpus, strip_inline_citations
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
+from pulsehub_worker.ai.prompt_standards import (
+    SHARED_EVIDENCE_PRINCIPLES,
+    SHARED_OBSERVER_STANCE,
+    SHARED_UNTRUSTED_BOUNDARY_RULE,
+    resolve_mongo_db,
+    sanitize_untrusted_text,
+)
 from pulsehub_worker.ai.sensitive_guard import (
     find_hard_block_match,
     has_hard_block_signal,
@@ -27,23 +35,44 @@ logger = logging.getLogger(__name__)
 MIN_COMPARE_EVENTS = 2
 MAX_COMPARE_EVENTS = 5
 MAX_COMPARE_ARTICLES = 15
+MAX_KEY_DIFFERENCES = 8
 
-_COMPARE_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑与对比分析助手，负责基于多事件已审校报道素材进行客观横向对比。
-你必须严格遵守以下规则：
-1. 严禁辟谣、真伪裁定、证券投顾、个股推荐、买卖评级或目标价预测；若涉及敏感合规风险或投顾诱导，将 safety_status 设为 "refused"。
-   - 涉及党和国家领导人正式政务活动时，严禁直呼姓名，请统一使用中性称谓（如“国家领导人”“中方领导人”“国务院领导人”）。
-2. 所有结论必须严格依据【参考报道素材】中的事实，不得引入外部信息或臆测；正文中不要夹杂 `[A1-S1]` 括号，引用编号仅填写在 `cite_ids` 中。
-3. 仅输出合法 JSON 对象：
-{
-  "safety_status": "passed|refused",
-  "contains_investment_advice": false,
-  "contains_stock_recommendation": false,
-  "title": "简明客观的多事件对比标题",
-  "executive_summary": "100-220字总体对比综述，讲清共同脉络与核心差异",
-  "common_threads": ["共性要点1", "共性要点2"],
-  "key_differences": [{"dimension": "对比维度", "summary": "差异事实描述", "cite_ids": ["A1-S1"]}],
-  "event_matrix": [{"event_id": "...", "title": "...", "channel_key": "...", "heat_score": 80.0, "core_takeaway": "1句核心进展"}]
-}"""
+_CITE_SPLIT_RE = re.compile(r"[,，、;；/\s]+")
+
+_COMPARE_SYSTEM_PROMPT = (
+    f"{SHARED_OBSERVER_STANCE}\n"
+    "请基于【参考报道素材】对多条事件进行客观、结构化的中文横向对比，遵循以下原则：\n"
+    f"{SHARED_EVIDENCE_PRINCIPLES}\n"
+    f"{SHARED_UNTRUSTED_BOUNDARY_RULE}\n"
+    "- 合规与边界：涉及证券、资本市场或金融议题时仅客观陈述公开披露事实与产业影响；"
+    '若素材或对比重点触发投顾建议、个股推荐、买卖评级、目标价预测或合规红线，将 safety_status 设为 "refused"。\n'
+    "- 表达与引用：先呈现整体共性与核心差异，正文字段保持纯净陈述，引用编号仅填写在 `key_differences[].cite_ids` 中"
+    "（每个编号须严格来自输入素材，如 `A1-S1`）。\n"
+    "- 仅输出合法 JSON 对象：\n"
+    "{\n"
+    '  "safety_status": "passed|refused",\n'
+    '  "contains_investment_advice": false,\n'
+    '  "contains_stock_recommendation": false,\n'
+    '  "title": "简明客观的多事件对比标题",\n'
+    '  "executive_summary": "100-220字总体对比综述，讲清共同脉络与核心差异",\n'
+    '  "common_threads": ["共性要点1", "共性要点2"],\n'
+    '  "key_differences": [{"dimension": "对比维度", "summary": "差异事实描述", "cite_ids": ["A1-S1"]}],\n'
+    '  "event_matrix": [{"event_id": "...", "title": "...", "channel_key": "...", "heat_score": 80.0, "core_takeaway": "1句核心进展"}]\n'
+    "}"
+)
+
+
+def _parse_cite_id_tokens(raw_value: Any) -> list[str]:
+    """Split grouped or full-width citation strings into normalized Ai-Sj tokens."""
+    text = str(raw_value or "").strip()
+    if not text:
+        return []
+    tokens: list[str] = []
+    for part in _CITE_SPLIT_RE.split(text):
+        cleaned = part.strip().strip("[]【】")
+        if cleaned:
+            tokens.append(cleaned)
+    return tokens
 
 
 class EventsCompareRequest(BaseModel):
@@ -108,7 +137,7 @@ def compare_events(
     """Run Fail-Closed multi-event cited comparison with leader sanitization & budget guard."""
     ref_now = ensure_utc(now) or utc_now()
     settings = getattr(stores, "settings", None) or WorkerSettings()
-    db = getattr(stores, "mongo_db", None)
+    db = resolve_mongo_db(stores)
 
     dedup_ids: list[str] = []
     seen: set[str] = set()
@@ -125,12 +154,13 @@ def compare_events(
             "message": f"请选择 {MIN_COMPARE_EVENTS}–{MAX_COMPARE_EVENTS} 条有效事件进行对比",
         }
 
-    focus = str(request.focus or "").strip()[:200]
-    if focus:
-        if has_user_input_blocked_signal(focus, db=db):
+    raw_focus = str(request.focus or "").strip()
+    if raw_focus:
+        if has_user_input_blocked_signal(raw_focus, db=db):
             return _refused_response("对比关注点包含受限敏感内容，无法生成对比分析。")
-        if _safety_mod.has_investment_advice_signal(focus, db=db):
+        if _safety_mod.has_investment_advice_signal(raw_focus, db=db):
             return _refused_response("暂不支持基于投资建议或个股推荐角度进行对比分析。")
+    safe_focus = sanitize_leader_names(sanitize_untrusted_text(raw_focus, 200)) if raw_focus else ""
 
     events: list[dict[str, Any]] = []
     for eid in dedup_ids:
@@ -189,7 +219,9 @@ def compare_events(
             "message": "对比分析 AI 服务暂不可用。",
         }
 
-    corpus, lookup, _source_ids_by_cite = build_numbered_corpus(articles)
+    corpus, lookup, _source_ids_by_cite = build_numbered_corpus(
+        articles, include_cluster_header=True
+    )
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
 
     event_headers = "\n".join(
@@ -197,7 +229,7 @@ def compare_events(
         f"| heat_score={ev.get('heat_score', 0)} | title={sanitize_leader_names(str(ev.get('title') or ''))}"
         for ev in events
     )
-    focus_line = f"对比重点：{sanitize_leader_names(focus)}\n" if focus else ""
+    focus_line = f"对比重点：\n<user_focus>\n{safe_focus}\n</user_focus>\n" if safe_focus else ""
     user_prompt = (
         f"待对比事件列表：\n{event_headers}\n"
         f"{focus_line}\n"
@@ -225,8 +257,9 @@ def compare_events(
             "message": "对比分析暂时不可用，请稍后重试。",
         }
 
+    llm_safety = str(parsed.get("safety_status") or "").strip().lower()
     if (
-        str(parsed.get("safety_status") or "passed").strip().lower() == "refused"
+        llm_safety != "passed"
         or parsed.get("contains_investment_advice")
         or parsed.get("contains_stock_recommendation")
     ):
@@ -244,6 +277,8 @@ def compare_events(
     seen_cites: set[str] = set()
     key_differences: list[dict[str, Any]] = []
     for item in parsed.get("key_differences") or []:
+        if len(key_differences) >= MAX_KEY_DIFFERENCES:
+            break
         if not isinstance(item, dict):
             continue
         dim = sanitize_leader_names(strip_inline_citations(str(item.get("dimension") or "").strip()))
@@ -252,12 +287,12 @@ def compare_events(
             continue
         valid_cites: list[str] = []
         for raw_cid in item.get("cite_ids") or []:
-            cid = str(raw_cid or "").strip().strip("[]")
-            if cid in lookup:
-                valid_cites.append(cid)
-                if cid not in seen_cites:
-                    seen_cites.add(cid)
-                    used_cite_ids.append(cid)
+            for cid in _parse_cite_id_tokens(raw_cid):
+                if cid in lookup and cid not in valid_cites:
+                    valid_cites.append(cid)
+                    if cid not in seen_cites:
+                        seen_cites.add(cid)
+                        used_cite_ids.append(cid)
         key_differences.append({"dimension": dim, "summary": summary, "cite_ids": valid_cites})
 
     citations: list[dict[str, Any]] = []

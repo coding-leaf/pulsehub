@@ -20,6 +20,13 @@ from pulsehub_worker.ai.citations import (
 )
 from pulsehub_worker.ai.embedder import Embedder, build_embedder
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
+from pulsehub_worker.ai.prompt_standards import (
+    SHARED_EVIDENCE_PRINCIPLES,
+    SHARED_OBSERVER_STANCE,
+    SHARED_UNTRUSTED_BOUNDARY_RULE,
+    resolve_mongo_db,
+    sanitize_untrusted_text,
+)
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
     has_user_input_blocked_signal,
@@ -48,29 +55,31 @@ _STOP_CHARS = set("的是在了和与及有为对把被让给向从到这那哪�
 _ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9_-]{2,}")
 _CJK_SPAN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 
-_QA_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑助手，负责基于参考报道素材直接、客观地回答读者提问。
-你必须严格遵守以下规则：
-1. 严格基于用户提供的【参考报道素材】作答，不引入外部知识、不主观臆测、不编造数据。
-2. 严禁提供任何证券投顾、个股推荐、买卖评级、目标价预测或真伪裁定；若问题涉及政治红线、分裂、邪教、暴恐、黄赌毒或诱导投顾内容，将 safety_status 设为 "refused"；若素材不足以回答，将 insufficient_evidence 设为 true。
-   - 涉及党和国家领导人正式政务、外事活动时，严禁在回答和要点中直呼领导人姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
-3. 写作风格要求自然、克制、开门见山：
-   - 直接给出结论和核心事实，严禁以“根据已审核语料”“从已审核语料看”“站内已审核信源”“综上所述”“总体而言”“值得注意的是”等套话开头或收尾。
-   - 正文和要点中严禁出现“语料”“系统编号”“首篇报道”“第二篇报道”或裸露编号（如“（A1、A2）”“与A1一致”）；需要点名媒体时直接使用媒体原名。
-   - 使用自然流畅的简体中文，避免机械复读。
-4. 引用规范：
-   - 仅使用 `[A{i}-S{j}]` 作为句末引用标记，放在句末标点前（例如 `……[A1-S1]。`），每句最多 1–2 个最核心引用，避免在句中打断阅读或堆叠 3 个以上标记。
-   - `key_points` 提炼 2–5 条互不重复的高价值事实要点，每条简洁一句话并填写准确的 `cite_id`，不要逐字复述 `answer`。
-   - 所有引用编号必须严格来自输入素材，严禁编造。
-5. 仅输出严格 JSON 对象：
-{
-  "insufficient_evidence": false,
-  "safety_status": "passed|refused",
-  "contains_investment_advice": false,
-  "answer": "开门见山、自然流畅的中文新闻回答，关键事实句末附带 [A1-S1] 引用。",
-  "key_points": [
-    {"text": "提炼的关键事实要点", "cite_id": "A1-S1"}
-  ]
-}"""
+_QA_SYSTEM_PROMPT = (
+    f"{SHARED_OBSERVER_STANCE}\n"
+    "请基于【参考报道素材】直接、客观地回答读者提问，遵循以下原则：\n"
+    f"{SHARED_EVIDENCE_PRINCIPLES}\n"
+    f"{SHARED_UNTRUSTED_BOUNDARY_RULE}\n"
+    "- 合规与边界：涉及证券、资本市场或金融议题时仅客观陈述公开披露事实与产业影响；"
+    '若问题涉及投顾建议、个股推荐、买卖评级、目标价预测或合规红线，将 safety_status 设为 "refused"；'
+    "若素材不足以回答，将 insufficient_evidence 设为 true。\n"
+    "- 回答结构（结论先行）：先直接给出明确回答与核心事实，再补充带溯源的支撑证据、数据口径与信息边界；"
+    "语言自然简洁，需要点名媒体时直接使用媒体原名。\n"
+    "- 引用规范：\n"
+    "  * `answer` 中可核查陈述在句末标点前附 `[A{i}-S{j}]` 引用（如 `……[A1-S1]。`），每句精选 1–2 个最核心引用。\n"
+    "  * `key_points` 提炼 2–5 条互不重复的高价值事实要点，每条简洁一句话并通过 `cite_id` 关联输入编号，`text` 本身保持纯净陈述。\n"
+    "  * 所有引用编号必须严格来自输入素材。\n"
+    "- 仅输出严格 JSON 对象：\n"
+    "{\n"
+    '  "insufficient_evidence": false,\n'
+    '  "safety_status": "passed|refused",\n'
+    '  "contains_investment_advice": false,\n'
+    '  "answer": "结论先行、自然流畅的中文回答，关键事实句末附带 [A1-S1] 引用。",\n'
+    '  "key_points": [\n'
+    '    {"text": "提炼的关键事实要点", "cite_id": "A1-S1"}\n'
+    "  ]\n"
+    "}"
+)
 
 
 class QaTurn(BaseModel):
@@ -98,19 +107,26 @@ def _format_safe_history(history: list[QaTurn], db: Any | None = None) -> str:
         return ""
     lines: list[str] = []
     for idx, turn in enumerate(history[-5:], start=1):
-        q = str(turn.question or "").strip()[:300]
-        a = str(turn.answer or "").strip()[:600]
-        if not q and not a:
+        raw_q = str(turn.question or "").strip()
+        raw_a = str(turn.answer or "").strip()
+        if not raw_q and not raw_a:
             continue
-        combined = f"{q}\n{a}"
+        combined = f"{raw_q}\n{raw_a}"
         if has_hard_block_signal(combined, db=db) or _safety_mod.has_investment_advice_signal(
             combined, db=db
         ):
             continue
-        lines.append(f"[轮次{idx}] 问：{sanitize_leader_names(q)}\n[轮次{idx}] 答：{sanitize_leader_names(a)}")
+        safe_q = sanitize_leader_names(sanitize_untrusted_text(raw_q, 300))
+        safe_a = sanitize_leader_names(sanitize_untrusted_text(raw_a, 600))
+        lines.append(f"[轮次{idx}] 问：{safe_q}\n[轮次{idx}] 答：{safe_a}")
     if not lines:
         return ""
-    return "历史对话上下文（仅用于指代消解，仍须严格以参考报道素材为准作答）：\n" + "\n".join(lines) + "\n\n"
+    return (
+        "历史对话上下文（仅用于指代消解，仍须严格以参考报道素材为准作答）：\n"
+        "<conversation_history>\n"
+        + "\n".join(lines)
+        + "\n</conversation_history>\n\n"
+    )
 
 
 def _extract_search_terms(question: str) -> list[str]:
@@ -426,7 +442,7 @@ def answer_question(
     ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
-    db = getattr(stores, "mongo_db", None)
+    db = resolve_mongo_db(stores)
     qa_id = f"qa_{uuid.uuid4().hex[:12]}"
 
     # Mandatory built-in + dynamic user-input guard (Tier-1 + Tier-2): refuse and redact immediately.
@@ -508,10 +524,11 @@ def answer_question(
     corpus, lookup, _source_ids_by_cite = build_numbered_corpus(articles)
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     history_block = _format_safe_history(request.history, db=db)
+    safe_question = sanitize_leader_names(sanitize_untrusted_text(request.question, 500))
     user_prompt = (
         f"scope_type={request.scope_type} | scope_id={request.scope_id or ''}\n"
         f"{history_block}"
-        f"读者提问：{request.question}\n\n"
+        f"读者提问：\n<user_question>\n{safe_question}\n</user_question>\n\n"
         f"参考报道素材：\n{corpus}"
     )
 
@@ -536,9 +553,9 @@ def answer_question(
             "message": "AI 问答暂时不可用，请稍后重试",
         }
 
-    llm_safety = str(parsed.get("safety_status") or "passed").strip().lower()
+    llm_safety = str(parsed.get("safety_status") or "").strip().lower()
     if (
-        llm_safety == "refused"
+        llm_safety != "passed"
         or parsed.get("contains_investment_advice")
         or parsed.get("contains_stock_recommendation")
     ):

@@ -29,6 +29,8 @@ from pulsehub_worker.ai.llm_client import LlmClient, parse_json_object
 from pulsehub_worker.ai.prompt_standards import (
     SHARED_EVIDENCE_PRINCIPLES,
     SHARED_OBSERVER_STANCE,
+    resolve_mongo_db,
+    sanitize_untrusted_text,
 )
 from pulsehub_worker.ai.sensitive_guard import (
     find_hard_block_match,
@@ -112,10 +114,6 @@ LENGTH_TIER_GUIDES: dict[str, str] = {
 }
 
 _UNTRUSTED_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_UNTRUSTED_TAG_RE = re.compile(
-    r"<\s*(/?)\s*(user_preferences|system|assistant|developer|instructions|prompt|tool_call|tool_response)\b[^>]*>?",
-    re.IGNORECASE,
-)
 
 MAX_METRICS_PER_EVENT = 4
 MAX_TIMELINE_PER_EVENT = 3
@@ -320,15 +318,8 @@ def _strip_ctrl_chars(text: str | None) -> str:
 
 
 def _sanitize_untrusted_preference(text: str | None, max_len: int) -> str:
-    """Strip control chars and neutralize delimiter tags in untrusted user preference text."""
-    raw = _strip_ctrl_chars(text)
-    raw = _UNTRUSTED_TAG_RE.sub(
-        lambda m: m.group(0).replace("<", "＜").replace(">", "＞"),
-        raw,
-    )
-    if len(raw) > max_len:
-        raw = raw[:max_len]
-    return raw
+    """Delegate untrusted preference sanitization to shared prompt_standards helper."""
+    return sanitize_untrusted_text(text, max_len)
 
 
 def _normalize_writing_style(raw: str | None) -> str | None:
@@ -848,9 +839,7 @@ def generate_intel_report(
     """Generate a structured, cited intelligence report with Fail-Closed checks and exact cost accounting."""
     ref_now = ensure_utc(now) or utc_now()
     settings = getattr(stores, "settings", None) or WorkerSettings()
-    db = getattr(stores, "mongo_db", None)
-    if db is None:
-        db = getattr(getattr(stores, "mongo_store", None), "db", None)
+    db = resolve_mongo_db(stores)
 
     template_type = str(request.template_type or "").strip().lower()
     if template_type not in VALID_TEMPLATE_TYPES:

@@ -391,7 +391,7 @@ def audit_cited_text_and_items(
     for item in raw_items or []:
         if not isinstance(item, Mapping):
             continue
-        item_text = str(item.get(item_text_key) or "").strip()
+        item_text = strip_inline_citations(str(item.get(item_text_key) or ""))
         if not item_text:
             continue
         raw_cid = str(item.get("cite_id") or "").strip()

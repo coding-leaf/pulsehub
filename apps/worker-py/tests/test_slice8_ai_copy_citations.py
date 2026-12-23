@@ -475,28 +475,37 @@ def test_audit_cited_text_cleans_punctuation_and_duplicate_adjacent_tags() -> No
 
 
 def test_anti_robot_prompts_and_cleaned_channel_and_fallback_copy() -> None:
-    # Stage-2 prompt removes hardcoded date bait & essay padding, bans clichés
+    # Stage-2 prompt uses positive observer standards without hardcoded dates, essay padding, or cliché lists
     assert "2026-11-25T08:00:00Z" not in _STAGE2_SYSTEM_PROMPT
     assert "220-380" not in _STAGE2_SYSTEM_PROMPT
     assert "published_at" in _STAGE2_SYSTEM_PROMPT
-    for banned_cliche in ("凸显了", "折射出", "标志着", "现实意义"):
-        assert banned_cliche in _STAGE2_SYSTEM_PROMPT
+    assert "辟谣" not in _STAGE2_SYSTEM_PROMPT
+    assert "中性正式的机构或职务称谓" in _STAGE2_SYSTEM_PROMPT
+    for pink_elephant in ("凸显了", "折射出", "标志着", "现实意义", "值得注意的是", "综上所述"):
+        assert pink_elephant not in _STAGE2_SYSTEM_PROMPT
 
-    # QA prompt explicitly forbids robot openers and bare internal labels
-    for opener in (
+    # QA prompt uses positive BLUF & neutral observer standards without pink-elephant cliché lists
+    assert "结论先行" in _QA_SYSTEM_PROMPT
+    assert "辟谣" not in _QA_SYSTEM_PROMPT
+    assert "中性正式的机构或职务称谓" in _QA_SYSTEM_PROMPT
+    for pink_elephant in (
         "根据已审核语料",
         "从已审核语料看",
         "站内已审核信源",
         "综上所述",
         "总体而言",
         "值得注意的是",
+        "A1、A2",
     ):
-        assert opener in _QA_SYSTEM_PROMPT
-    assert "A1、A2" in _QA_SYSTEM_PROMPT
+        assert pink_elephant not in _QA_SYSTEM_PROMPT
 
-    # Digest prompt explicitly forbids robot openers and caps per-event changes
-    assert "根据已审核语料" in _DIGEST_SYSTEM_PROMPT
+    # Digest prompt uses positive BLUF & incremental standards, caps per-event changes, no cliché list
+    assert "结论先行" in _DIGEST_SYSTEM_PROMPT
     assert "1–2" in _DIGEST_SYSTEM_PROMPT
+    assert "辟谣" not in _DIGEST_SYSTEM_PROMPT
+    assert "中性正式的机构或职务称谓" in _DIGEST_SYSTEM_PROMPT
+    for pink_elephant in ("根据已审核语料", "从已审核语料看", "综上所述", "总体而言", "值得注意的是"):
+        assert pink_elephant not in _DIGEST_SYSTEM_PROMPT
 
     # Fallback messages contain no cold compliance/pipeline jargon
     for msg in (

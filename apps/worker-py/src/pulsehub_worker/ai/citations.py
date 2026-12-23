@@ -24,10 +24,23 @@ _COMMON_ABBREV_RE = re.compile(
     r"(?:^|[\s(（\"“'‘])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Inc|Ltd|Co|Corp|No|Fig|"
     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|U\.S|U\.K|e\.g|i\.e|[A-Z])\.$"
 )
-_INLINE_CITE_RE = re.compile(r"\[(A\d+-S\d+)\]")
+_SINGLE_CITE_ID_RE = re.compile(r"A\d+-S\d+")
+_CITE_GROUP_BODY = r"A\d+-S\d+(?:\s*[,，;；、]\s*A\d+-S\d+)*"
+_INLINE_CITE_RE = re.compile(
+    rf"(?:\[\s*({_CITE_GROUP_BODY})\s*\]|【\s*({_CITE_GROUP_BODY})\s*】)"
+)
 _DUPLICATE_ADJ_CITE_RE = re.compile(r"(\[A\d+-S\d+\])(?:\s*\1)+")
 _SPACE_BEFORE_CJK_PUNCT_RE = re.compile(r"[^\S\n]+([，。！？；：、）】》」』])")
 _SEMICOLON_BOUNDARY_RE = re.compile(r"([；;])([”’」』】》）)\"'\]]*)")
+
+
+def extract_inline_cite_ids(text: str) -> list[str]:
+    """Extract individual Ai-Sj IDs from single, grouped, or full-width inline citations."""
+    ids: list[str] = []
+    for match in _INLINE_CITE_RE.finditer(str(text or "")):
+        body = match.group(1) or match.group(2) or ""
+        ids.extend(_SINGLE_CITE_ID_RE.findall(body))
+    return ids
 
 
 def strip_inline_citations(text: str) -> str:
@@ -360,10 +373,14 @@ def audit_cited_text_and_items(
         return True
 
     def _replace_inline(match: re.Match[str]) -> str:
-        cid = match.group(1)
-        if _register(cid):
-            return match.group(0)
-        return ""
+        body = match.group(1) or match.group(2) or ""
+        valid_in_group: list[str] = []
+        for cid in _SINGLE_CITE_ID_RE.findall(body):
+            if _register(cid) and cid not in valid_in_group:
+                valid_in_group.append(cid)
+        if not valid_in_group:
+            return ""
+        return f"[{', '.join(valid_in_group)}]"
 
     cleaned_text = _INLINE_CITE_RE.sub(_replace_inline, str(text or "")).strip()
     cleaned_text = _DUPLICATE_ADJ_CITE_RE.sub(r"\1", cleaned_text)
@@ -407,7 +424,7 @@ def sync_used_citations(
     citations: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Keep only citations still referenced by `text` or `items`, preserving order."""
-    used: set[str] = set(_INLINE_CITE_RE.findall(str(text or "")))
+    used: set[str] = set(extract_inline_cite_ids(str(text or "")))
     for item in items:
         cid = str(item.get("cite_id") or "").strip()
         if cid:

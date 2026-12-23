@@ -102,8 +102,9 @@ public class IntelReportService {
     private static final int MIN_PASSCODE_LENGTH = 4;
     private static final int MAX_PASSCODE_LENGTH = 32;
     private static final int MAX_SHARE_EXPIRY_DAYS = 365;
-    static final Duration STALE_JOB_THRESHOLD = Duration.ofMinutes(5);
+    static final Duration STALE_JOB_THRESHOLD = Duration.ofMinutes(6);
     static final String QUEUE_UNAVAILABLE_MESSAGE = "AI 任务队列暂时不可用，已退回本次额度，请稍后重试";
+    private static final SecureRandom GENERATION_RANDOM = new SecureRandom();
 
     private final IntelReportRepository reportRepository;
     private final ReportShareRepository shareRepository;
@@ -323,12 +324,9 @@ public class IntelReportService {
             }
         }
 
-        // Sensitive check BEFORE rate-limit, quota, and queue enqueue.
-        if (focusNote != null && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(focusNote, rules)) {
-            throw new PulseHubException(
-                    ErrorCode.CONTENT_MODERATION_BLOCKED,
-                    "输入内容「关注重点」包含受限或违规词汇，请修改后重试"
-            );
+        // Sensitive & investment advice check BEFORE rate-limit, quota, and queue enqueue.
+        if (focusNote != null) {
+            ReportTemplateService.assertFieldAllowed(focusNote, "关注重点", rules);
         }
 
         String sourceRadarId = null;
@@ -378,6 +376,7 @@ public class IntelReportService {
 
         Instant now = Instant.now();
         String reportId = "rpt_" + randomHex(6);
+        String generationId = newGenerationId();
         String workspaceId = resolveWorkspaceId(user);
         String placeholderTitle = buildPlaceholderTitle(radarName, templateType, templateName);
 
@@ -418,6 +417,8 @@ public class IntelReportService {
                 customTone,
                 IntelReportDocument.TRIGGER_MANUAL,
                 false,
+                null,
+                generationId,
                 null
         );
         IntelReportDocument saved = reportRepository.save(doc);
@@ -434,13 +435,16 @@ public class IntelReportService {
         }
 
         DynamicRulesSnapshot rules = dynamicRules();
-        if (existing.focusNote() != null
-                && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(existing.focusNote(), rules)) {
-            throw new PulseHubException(
-                    ErrorCode.CONTENT_MODERATION_BLOCKED,
-                    "输入内容「关注重点」包含受限或违规词汇，请修改后重试"
-            );
-        }
+        // Re-verify snapshot template fields, radar name, and focus note before re-enqueueing.
+        ReportTemplateService.validateTemplateSafety(
+                existing.templateName(),
+                null,
+                existing.customSections(),
+                existing.customTone(),
+                existing.focusNote(),
+                rules
+        );
+        ReportTemplateService.assertFieldAllowed(existing.radarName(), "雷达名称", rules);
         List<String> eventIds = existing.sourceEventIds();
         if (eventIds == null || eventIds.isEmpty()) {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "所选事件中包含已下线、未审校或受限内容，请重新选择");
@@ -474,8 +478,11 @@ public class IntelReportService {
                 Criteria.where("user_id").is(user.userId()),
                 retryableCriteria
         ));
+        String nextGenerationId = newGenerationId();
         Update casUpdate = new Update()
                 .set("status", IntelReportDocument.STATUS_QUEUED)
+                .set("generation_id", nextGenerationId)
+                .set("lease_expires_at", null)
                 .set("error_code", null)
                 .set("error_message", null)
                 .set("quota_day", quotaDay)
@@ -519,12 +526,7 @@ public class IntelReportService {
             if (trimmed.length() > MAX_TITLE_LENGTH) {
                 throw new PulseHubException(ErrorCode.BAD_REQUEST, "title must not exceed 160 characters");
             }
-            if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(trimmed, rules)) {
-                throw new PulseHubException(
-                        ErrorCode.CONTENT_MODERATION_BLOCKED,
-                        "输入内容「研报标题」包含受限或违规词汇，请修改后重试"
-                );
-            }
+            ReportTemplateService.assertFieldAllowed(trimmed, "研报标题", rules);
             nextTitle = trimmed;
         }
 
@@ -534,11 +536,8 @@ public class IntelReportService {
             if (trimmedNotes.length() > MAX_USER_NOTES_LENGTH) {
                 throw new PulseHubException(ErrorCode.BAD_REQUEST, "user_notes must not exceed 4000 characters");
             }
-            if (!trimmedNotes.isEmpty() && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(trimmedNotes, rules)) {
-                throw new PulseHubException(
-                        ErrorCode.CONTENT_MODERATION_BLOCKED,
-                        "输入内容「个人批注」包含受限或违规词汇，请修改后重试"
-                );
+            if (!trimmedNotes.isEmpty()) {
+                ReportTemplateService.assertFieldAllowed(trimmedNotes, "个人批注", rules);
             }
             nextUserNotes = trimmedNotes.isEmpty() ? null : trimmedNotes;
         }
@@ -836,6 +835,11 @@ public class IntelReportService {
                         : BuiltInSensitiveWordGuard.sanitizeLeaderNames(
                                 stripRemovedCitationRefs(doc.executiveSummary(), removedCiteIds)))
                 : sanitizeOptionalSummary(doc.executiveSummary(), rules);
+        String safeFocusNote = doc.focusNote() == null
+                ? null
+                : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.focusNote(), rules)
+                        ? "该关注重点涉及受限内容，已依规遮蔽"
+                        : BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.focusNote()));
         String safeUserNotes = doc.userNotes() == null
                 ? null
                 : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.userNotes(), rules)
@@ -853,7 +857,7 @@ public class IntelReportService {
                 doc.sourceMode(),
                 doc.sourceRadarId(),
                 sourceEventIds,
-                doc.focusNote(),
+                safeFocusNote,
                 safeSummary,
                 safeSections,
                 safeTakeaways,
@@ -880,20 +884,31 @@ public class IntelReportService {
     }
 
     private Set<String> findBlockedOrMissingEventIds(Collection<String> eventIds, DynamicRulesSnapshot rules) {
+        return findBlockedOrMissingEventIds(eventIds, rules, eventRepository, eventClusterRepository);
+    }
+
+    static Set<String> findBlockedOrMissingEventIds(
+            Collection<String> eventIds,
+            DynamicRulesSnapshot rules,
+            EventRepository eventRepository,
+            EventClusterRepository eventClusterRepository
+    ) {
         if (eventIds == null || eventIds.isEmpty()) {
             return Set.of();
         }
         Set<String> blocked = new HashSet<>();
 
-        List<EventClusterDocument> clusters = eventClusterRepository.findByClusterIdIn(eventIds);
         Map<String, EventClusterDocument> clusterById = new HashMap<>();
-        if (clusters != null) {
-            for (EventClusterDocument cluster : clusters) {
-                if (cluster != null && cluster.clusterId() != null) {
-                    clusterById.put(cluster.clusterId(), cluster);
-                    if (!SafetyStatus.isPassed(cluster.safetyStatus())
-                            || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, cluster.representativeTitle())) {
-                        blocked.add(cluster.clusterId());
+        if (eventClusterRepository != null) {
+            List<EventClusterDocument> clusters = eventClusterRepository.findByClusterIdIn(eventIds);
+            if (clusters != null) {
+                for (EventClusterDocument cluster : clusters) {
+                    if (cluster != null && cluster.clusterId() != null) {
+                        clusterById.put(cluster.clusterId(), cluster);
+                        if (!SafetyStatus.isPassed(cluster.safetyStatus())
+                                || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, cluster.representativeTitle())) {
+                            blocked.add(cluster.clusterId());
+                        }
                     }
                 }
             }
@@ -921,7 +936,7 @@ public class IntelReportService {
             }
         }
 
-        if (!secondaryClusterIds.isEmpty()) {
+        if (!secondaryClusterIds.isEmpty() && eventClusterRepository != null) {
             List<EventClusterDocument> extraClusters = eventClusterRepository.findByClusterIdIn(secondaryClusterIds);
             if (extraClusters != null) {
                 for (EventClusterDocument cluster : extraClusters) {
@@ -1195,6 +1210,12 @@ public class IntelReportService {
         return trimmed;
     }
 
+    static String newGenerationId() {
+        byte[] bytes = new byte[6];
+        GENERATION_RANDOM.nextBytes(bytes);
+        return "gen_" + HexFormat.of().formatHex(bytes);
+    }
+
     static Map<String, Object> buildReportRequestPayload(IntelReportDocument doc, String userId, String quotaDay) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("report_id", doc.reportId());
@@ -1204,6 +1225,9 @@ public class IntelReportService {
         payload.put("radar_name", doc.radarName());
         payload.put("focus_note", doc.focusNote());
         payload.put("quota_day", quotaDay);
+        if (doc.generationId() != null && !doc.generationId().isBlank()) {
+            payload.put("generation_id", doc.generationId());
+        }
         if (doc.customTemplateId() != null && !doc.customTemplateId().isBlank()) {
             payload.put("custom_template_id", doc.customTemplateId());
         }
@@ -1229,18 +1253,22 @@ public class IntelReportService {
             StreamEnvelope envelope = StreamEnvelope.aiRequest("report.generate", null, payloadJson);
             streamPublisher.publish(StreamTopics.REPORT_REQUESTS, envelope);
         } catch (JsonProcessingException | RuntimeException ex) {
-            markQueuePublishFailed(doc.reportId(), userId);
+            markQueuePublishFailed(doc.reportId(), userId, doc.generationId());
             refundQuotaSafely(userId, quotaDay);
             throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, QUEUE_UNAVAILABLE_MESSAGE, ex);
         }
     }
 
-    private void markQueuePublishFailed(String reportId, String userId) {
+    private void markQueuePublishFailed(String reportId, String userId, String generationId) {
         try {
             if (mongoTemplate != null) {
+                Criteria criteria = Criteria.where("report_id").is(reportId)
+                        .and("user_id").is(userId);
+                if (generationId != null && !generationId.isBlank()) {
+                    criteria = criteria.and("generation_id").is(generationId);
+                }
                 mongoTemplate.updateFirst(
-                        Query.query(Criteria.where("report_id").is(reportId)
-                                .and("user_id").is(userId)),
+                        Query.query(criteria),
                         new Update()
                                 .set("status", IntelReportDocument.STATUS_FAILED)
                                 .set("error_code", ErrorCode.DEPENDENCY_UNAVAILABLE.name())

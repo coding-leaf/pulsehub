@@ -145,6 +145,8 @@ class IntelReportServiceTest {
         verify(reportRepository).save(captor.capture());
         IntelReportDocument saved = captor.getValue();
         assertThat(saved.reportId()).startsWith("rpt_");
+        assertThat(saved.generationId()).matches("gen_[0-9a-f]{12}");
+        assertThat(saved.leaseExpiresAt()).isNull();
         assertThat(saved.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
         assertThat(saved.title()).isEqualTo("周报简报（生成中…）");
         assertThat(saved.quotaDay()).isEqualTo("2026-12-23");
@@ -164,6 +166,7 @@ class IntelReportServiceTest {
         assertThat(envelope.eventType()).isEqualTo("report.generate");
         JsonNode payload = objectMapper.readTree(envelope.payload());
         assertThat(payload.get("report_id").asText()).isEqualTo(saved.reportId());
+        assertThat(payload.get("generation_id").asText()).isEqualTo(saved.generationId());
         assertThat(payload.get("user_id").asText()).isEqualTo("usr_1");
         assertThat(payload.get("template_type").asText()).isEqualTo("weekly_brief");
         assertThat(payload.get("event_ids").get(0).asText()).isEqualTo("evt_1");
@@ -192,7 +195,9 @@ class IntelReportServiceTest {
                 .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.DEPENDENCY_UNAVAILABLE));
 
-        verify(mongoTemplate).updateFirst(any(Query.class), any(Update.class), eq(IntelReportDocument.class));
+        ArgumentCaptor<Query> rollbackQueryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).updateFirst(rollbackQueryCaptor.capture(), any(Update.class), eq(IntelReportDocument.class));
+        assertThat(rollbackQueryCaptor.getValue().getQueryObject()).containsKey("generation_id");
         verify(quotaService).refund("usr_1", "2026-12-23", QuotaMetric.RADAR_DIGESTS);
     }
 
@@ -221,21 +226,52 @@ class IntelReportServiceTest {
         when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
 
         Instant now = Instant.now();
-        IntelReportDocument failed = reportWithStatus("rpt_fail", IntelReportDocument.STATUS_FAILED, now, "PARSE_TRUNCATED", "截断失败");
-        IntelReportDocument requeued = reportWithStatus("rpt_fail", IntelReportDocument.STATUS_QUEUED, now, null, null);
+        IntelReportDocument failed = reportWithStatus(
+                "rpt_fail", IntelReportDocument.STATUS_FAILED, now, "PARSE_TRUNCATED", "截断失败",
+                "gen_111111111111", null);
         when(reportRepository.findByReportIdAndUserId("rpt_fail", "usr_1")).thenReturn(Optional.of(failed));
         when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
                 eq(IntelReportDocument.class)))
-                .thenReturn(requeued);
+                .thenAnswer(inv -> {
+                    Update upd = inv.getArgument(1);
+                    org.bson.Document setDoc = upd.getUpdateObject().get("$set", org.bson.Document.class);
+                    return new IntelReportDocument(
+                            "m_rpt_fail", "rpt_fail", "usr_1", "ws_1", "周报简报（生成中…）",
+                            "weekly_brief", "events", null, List.of("evt_ok"), null,
+                            "", List.of(), List.of(), List.of(), null,
+                            "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                            IntelReportDocument.STATUS_QUEUED, null, null, null, "2026-12-23", false,
+                            null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                            setDoc.getString("generation_id"), setDoc.get("lease_expires_at", Instant.class)
+                    );
+                });
 
         ReportDetailResponse res = service.retryReport(user, "rpt_fail");
         assertThat(res.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
         assertThat(res.errorCode()).isNull();
-        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), any(StreamEnvelope.class));
 
-        // Stale generating (> 5m) is eligible
+        ArgumentCaptor<Update> updateCaptor = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate).findAndModify(any(Query.class), updateCaptor.capture(), any(FindAndModifyOptions.class),
+                eq(IntelReportDocument.class));
+        org.bson.Document setDoc = updateCaptor.getValue().getUpdateObject().get("$set", org.bson.Document.class);
+        String newGenId = setDoc.getString("generation_id");
+        assertThat(newGenId).matches("gen_[0-9a-f]{12}").isNotEqualTo("gen_111111111111");
+        assertThat(setDoc).containsKey("lease_expires_at");
+        assertThat(setDoc.get("lease_expires_at")).isNull();
+
+        ArgumentCaptor<StreamEnvelope> retryEnvCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), retryEnvCaptor.capture());
+        try {
+            JsonNode retryPayload = objectMapper.readTree(retryEnvCaptor.getValue().payload());
+            assertThat(retryPayload.get("generation_id").asText()).isEqualTo(newGenId);
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+
+        // Stale generating (> 6m) is eligible
         IntelReportDocument staleGen = reportWithStatus(
-                "rpt_stale", IntelReportDocument.STATUS_GENERATING, now.minus(Duration.ofMinutes(6)), null, null);
+                "rpt_stale", IntelReportDocument.STATUS_GENERATING,
+                now.minus(Duration.ofMinutes(6).plusSeconds(1)), null, null);
         IntelReportDocument staleRequeued = reportWithStatus(
                 "rpt_stale", IntelReportDocument.STATUS_QUEUED, now, null, null);
         when(reportRepository.findByReportIdAndUserId("rpt_stale", "usr_1")).thenReturn(Optional.of(staleGen));
@@ -254,6 +290,114 @@ class IntelReportServiceTest {
                 .isInstanceOf(PulseHubException.class)
                 .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
         verify(quotaService).refund("usr_1", "2026-12-23", QuotaMetric.RADAR_DIGESTS);
+    }
+
+    @Test
+    void staleJobThresholdIsSixMinutes() {
+        assertThat(IntelReportService.STALE_JOB_THRESHOLD).isEqualTo(Duration.ofMinutes(6));
+        Instant now = Instant.now();
+        IntelReportDocument active5m30s = reportWithStatus(
+                "rpt_5m30", IntelReportDocument.STATUS_GENERATING,
+                now.minus(Duration.ofMinutes(5).plusSeconds(30)), null, null);
+        when(reportRepository.findByReportIdAndUserId("rpt_5m30", "usr_1")).thenReturn(Optional.of(active5m30s));
+
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_5m30"))
+                .isInstanceOf(PulseHubException.class)
+                .hasMessageContaining("不可重试");
+        verify(quotaService, never()).consume(any(), any(), any());
+
+        EventDocument evt1 = sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        EventClusterDocument cl1 = sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        IntelReportDocument stale6m01s = reportWithStatus(
+                "rpt_6m01", IntelReportDocument.STATUS_GENERATING,
+                now.minus(Duration.ofMinutes(6).plusSeconds(1)), null, null);
+        when(reportRepository.findByReportIdAndUserId("rpt_6m01", "usr_1")).thenReturn(Optional.of(stale6m01s));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(IntelReportDocument.class)))
+                .thenReturn(reportWithStatus("rpt_6m01", IntelReportDocument.STATUS_QUEUED, now, null, null));
+
+        ReportDetailResponse res = service.retryReport(user, "rpt_6m01");
+        assertThat(res.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+    }
+
+    @Test
+    void generateReportAndUpdateReportRejectInvestmentAdviceBeforeQuotaOrSave() {
+        EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, "请给出建议买入标的，目标价100元"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.SAFETY_BLOCKED));
+        verify(rateLimiter, never()).checkAllowed(any(), any());
+        verify(quotaService, never()).consume(any(), any(), any());
+        verify(streamPublisher, never()).publish(any(), any());
+
+        IntelReportDocument completed = sampleReport(List.of("evt_1"));
+        when(reportRepository.findByReportIdAndUserId("rpt_abc", "usr_1")).thenReturn(Optional.of(completed));
+
+        assertThatThrownBy(() -> service.updateReport(user, "rpt_abc",
+                new UpdateReportRequest("建议买入半导体龙头", null)))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.SAFETY_BLOCKED));
+
+        assertThatThrownBy(() -> service.updateReport(user, "rpt_abc",
+                new UpdateReportRequest(null, "强烈推荐买入 600519")))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.SAFETY_BLOCKED));
+
+        verify(reportRepository, never()).save(any());
+    }
+
+    @Test
+    void retryReportReChecksSnapshotTemplateRadarAndFocusCompliance() {
+        Instant now = Instant.now();
+        List<IntelReportDocument> blockedCases = List.of(
+                reportWithSnapshot("rpt_bad_focus", "合法雷达", "合法模板", List.of("章节A"), "客观中立", "建议买入该股"),
+                reportWithSnapshot("rpt_bad_tpl_name", "合法雷达", "台.独模板", List.of("章节A"), "客观中立", null),
+                reportWithSnapshot("rpt_bad_section", "合法雷达", "合法模板", List.of("强烈推荐买入清单"), "客观中立", null),
+                reportWithSnapshot("rpt_bad_tone", "合法雷达", "合法模板", List.of("章节A"), "输出买卖建议和目标价", null),
+                reportWithSnapshot("rpt_bad_radar", "台.独监控雷达", "合法模板", List.of("章节A"), "客观中立", null),
+                reportWithSnapshot("rpt_bad_radar_inv", "建议买入跟踪雷达", "合法模板", List.of("章节A"), "客观中立", null)
+        );
+        for (IntelReportDocument bad : blockedCases) {
+            when(reportRepository.findByReportIdAndUserId(bad.reportId(), "usr_1")).thenReturn(Optional.of(bad));
+            assertThatThrownBy(() -> service.retryReport(user, bad.reportId()))
+                    .isInstanceOf(PulseHubException.class)
+                    .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode())
+                            .isIn(ErrorCode.CONTENT_MODERATION_BLOCKED, ErrorCode.SAFETY_BLOCKED));
+        }
+        verify(quotaService, never()).consume(any(), any(), any());
+        verify(streamPublisher, never()).publish(any(), any());
+        assertThat(now).isNotNull();
+    }
+
+    @Test
+    void sanitizeReportForReadSanitizesFocusNote() {
+        Instant now = Instant.now();
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件")));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed")))
+                .thenReturn(List.of(sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件")));
+
+        IntelReportDocument leaderFocus = reportWithSnapshot(
+                "rpt_leader", null, null, List.of(), null, "关注习近平总书记主持召开的会议精神");
+        when(reportRepository.findByReportIdAndUserId("rpt_leader", "usr_1")).thenReturn(Optional.of(leaderFocus));
+        ReportDetailResponse leaderDetail = service.getReportDetail(user, "rpt_leader");
+        assertThat(leaderDetail.focusNote()).doesNotContain("习近平");
+
+        IntelReportDocument blockedFocus = reportWithSnapshot(
+                "rpt_blocked_focus", null, null, List.of(), null, "涉及台.独相关关注重点");
+        when(reportRepository.findByReportIdAndUserId("rpt_blocked_focus", "usr_1")).thenReturn(Optional.of(blockedFocus));
+        ReportDetailResponse blockedDetail = service.getReportDetail(user, "rpt_blocked_focus");
+        assertThat(blockedDetail.focusNote()).isEqualTo("该关注重点涉及受限内容，已依规遮蔽");
+        assertThat(now).isNotNull();
     }
 
     @Test
@@ -542,6 +686,18 @@ class IntelReportServiceTest {
             String errorCode,
             String errorMessage
     ) {
+        return reportWithStatus(reportId, status, updatedAt, errorCode, errorMessage, null, null);
+    }
+
+    private static IntelReportDocument reportWithStatus(
+            String reportId,
+            String status,
+            Instant updatedAt,
+            String errorCode,
+            String errorMessage,
+            String generationId,
+            Instant leaseExpiresAt
+    ) {
         return new IntelReportDocument(
                 "m_" + reportId,
                 reportId,
@@ -572,7 +728,68 @@ class IntelReportServiceTest {
                 errorMessage,
                 null,
                 "2026-12-23",
-                false
+                false,
+                null,
+                null,
+                List.of(),
+                null,
+                IntelReportDocument.TRIGGER_MANUAL,
+                false,
+                null,
+                generationId,
+                leaseExpiresAt
+        );
+    }
+
+    private static IntelReportDocument reportWithSnapshot(
+            String reportId,
+            String radarName,
+            String templateName,
+            List<String> customSections,
+            String customTone,
+            String focusNote
+    ) {
+        Instant now = Instant.now();
+        return new IntelReportDocument(
+                "m_" + reportId,
+                reportId,
+                "usr_1",
+                "ws_1",
+                "周报简报",
+                "custom",
+                "radar",
+                radarName != null ? "rad_1" : null,
+                List.of("evt_ok"),
+                focusNote,
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                "",
+                0,
+                0,
+                0,
+                0.0,
+                0.0,
+                now,
+                now,
+                "1.0",
+                IntelReportDocument.STATUS_FAILED,
+                "ERR",
+                "failed",
+                radarName,
+                "2026-12-23",
+                false,
+                "tpl_1",
+                templateName,
+                customSections,
+                customTone,
+                IntelReportDocument.TRIGGER_MANUAL,
+                false,
+                null,
+                "gen_aaaaaaaaaaaa",
+                null
         );
     }
 

@@ -11,18 +11,30 @@ import pytest
 from fakes import make_fake_stores
 from pulsehub_worker.ai.budget import compute_usage_cost, get_effective_budget_config
 from pulsehub_worker.ai.report_engine import (
+    DEFAULT_LENGTH_TIER,
+    MAX_STRUCTURED_EVIDENCE_CHARS,
     PARSE_TRUNCATED_MESSAGE,
+    REPORT_DOWNGRADE_MAX_TOKENS,
+    REPORT_LEASE_SECONDS,
     REPORT_MAX_TOKENS,
+    REPORT_TIER_MAX_TOKENS,
     VALID_TEMPLATE_TYPES,
     IntelReportRequest,
+    _build_verified_structured_evidence,
     _refund_report_quota,
     generate_intel_report,
     process_async_intel_report,
+    resolve_report_budget,
 )
 from pulsehub_worker.bus.envelope import StreamEnvelope, publish_event
 from pulsehub_worker.bus.keys import CONSUMER_GROUP_REPORTS, STREAM_REPORT_REQUESTS
 from pulsehub_worker.bus.rpc import handle_ai_request
-from pulsehub_worker.bus.streams import consume_report_requests, consume_worker_streams
+from pulsehub_worker.bus.streams import (
+    REPORT_STREAM_MIN_IDLE_MS,
+    consume_report_requests,
+    consume_report_requests_forever,
+    consume_worker_streams,
+)
 from pulsehub_worker.config import WorkerSettings
 
 
@@ -279,7 +291,7 @@ def test_happy_path_real_tokens_and_budget_ledger_match() -> None:
 
     assert res["ok"] is True
     assert llm.calls == 1
-    assert llm.last_max_tokens == REPORT_MAX_TOKENS
+    assert llm.last_max_tokens == REPORT_TIER_MAX_TOKENS[DEFAULT_LENGTH_TIER]
     data = res["data"]
     assert data["title"] == "AI 模型与数据要素周度情报简报"
     assert data["source_event_ids"] == ["evt_ok_1", "evt_ok_2"]
@@ -630,8 +642,10 @@ def test_settings_report_max_tokens_and_llm_client_timeout_finish_reason(monkeyp
     from pulsehub_worker.ai.llm_client import DeepSeekLlmClient
 
     default_settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
-    assert default_settings.report_max_tokens == 6144
-    assert REPORT_MAX_TOKENS == 6144
+    assert default_settings.stage1_max_tokens == 2048
+    assert default_settings.stage2_max_tokens == 8192
+    assert default_settings.report_max_tokens == 32768
+    assert REPORT_MAX_TOKENS == 32768
 
     custom_settings = WorkerSettings(
         _env_file=None,
@@ -641,6 +655,7 @@ def test_settings_report_max_tokens_and_llm_client_timeout_finish_reason(monkeyp
     assert custom_settings.report_max_tokens == 8192
 
     captured_init: dict[str, Any] = {}
+    captured_create: dict[str, Any] = {}
 
     class _FakeChoices:
         def __init__(self) -> None:
@@ -649,6 +664,7 @@ def test_settings_report_max_tokens_and_llm_client_timeout_finish_reason(monkeyp
 
     class _FakeCompletions:
         def create(self, **kwargs: Any) -> Any:
+            captured_create.update(kwargs)
             return types.SimpleNamespace(
                 choices=[_FakeChoices()],
                 usage=types.SimpleNamespace(prompt_tokens=11, completion_tokens=22, total_tokens=33),
@@ -664,9 +680,17 @@ def test_settings_report_max_tokens_and_llm_client_timeout_finish_reason(monkeyp
     monkeypatch.setitem(sys.modules, "openai", fake_openai_mod)
 
     client = DeepSeekLlmClient(custom_settings)
-    raw = client.complete_json("sys", "usr", model="deepseek-chat", max_tokens=custom_settings.report_max_tokens)
+    raw = client.complete_json(
+        "sys",
+        "usr",
+        model="deepseek-chat",
+        max_tokens=custom_settings.report_max_tokens,
+        timeout=120.0,
+    )
     assert raw == '{"ok": true}'
     assert captured_init["timeout"] == 90.0
+    assert captured_init["max_retries"] == 1
+    assert captured_create["timeout"] == 120.0
     assert client.last_finish_reason == "length"
     assert client.last_usage == {"prompt_tokens": 11, "completion_tokens": 22, "total_tokens": 33}
 
@@ -972,13 +996,28 @@ def test_consume_report_requests_and_worker_streams_integration() -> None:
     )
 
     llm = _SpyLlm(_valid_llm_response())
-    stats = consume_worker_streams(stores, llm, max_iterations=1, block_ms=0)
+    # Main worker loop no longer polls report_requests (isolated in dedicated thread)
+    main_stats = consume_worker_streams(stores, llm, max_iterations=1, block_ms=0)
+    assert "report_requests" not in main_stats
+    assert llm.calls == 0
+
+    # Dedicated report consumer loop handles report_requests and writes `reports` heartbeat
+    rep_stats = consume_report_requests_forever(
+        stores, llm, consumer_name="worker-reports-test", max_iterations=1, block_ms=0
+    )
     assert (STREAM_REPORT_REQUESTS, CONSUMER_GROUP_REPORTS) in stores.redis.groups
-    assert stats["report_requests"].acked == 1
+    assert rep_stats.acked == 1
     assert llm.calls == 1
+    assert REPORT_STREAM_MIN_IDLE_MS == REPORT_LEASE_SECONDS * 1000 == 240_000
+    hb_raw = stores.redis.get("pulse:heartbeat:worker:reports")
+    assert hb_raw is not None
+    hb = json.loads(hb_raw)
+    assert hb["role"] == "reports"
+    assert hb["consumer"] == "worker-reports-test"
     saved = stores.intel_reports.find_one({"report_id": "rpt_stream_1"})
     assert saved is not None
     assert saved["status"] == "completed"
+    assert saved["lease_expires_at"] is None
 
     # Also smoke-test standalone consume_report_requests helper on unexpected exception path
     stores.intel_reports.insert_one(
@@ -1243,3 +1282,399 @@ def test_process_async_intel_report_custom_preserves_metadata_and_indexes() -> N
     assert logs[0]["alert_type"] == "report_ready"
     assert logs[0]["event_id"] == "rpt_custom_async1"
     assert logs[0]["radar_id"] == "rad_sched_1"
+
+
+def test_async_report_generation_cas_lease_takeover_and_stale_guards() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    t0 = datetime(2026, 12, 24, 3, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, t0)
+
+    stores.quota_usage.insert_one(
+        {
+            "user_id": "usr_1",
+            "day": "2026-12-24",
+            "metric": "radar_digests",
+            "used": 2,
+            "limit": 10,
+            "updated_at": t0,
+        }
+    )
+
+    # 1. Stale generation message must be rejected without calling LLM or mutating doc/quota/logs
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_gen_1",
+            "user_id": "usr_1",
+            "status": "queued",
+            "generation_id": "gen_new000000002",
+            "lease_expires_at": None,
+            "title": "新批次任务",
+            "template_type": "weekly_brief",
+            "source_event_ids": ["evt_ok_1"],
+            "quota_day": "2026-12-24",
+            "quota_refunded": False,
+            "created_at": t0,
+            "updated_at": t0,
+        }
+    )
+    llm_stale = _SpyLlm(_valid_llm_response())
+    res_stale = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_gen_1",
+            generation_id="gen_old000000001",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+            quota_day="2026-12-24",
+        ),
+        llm=llm_stale,
+        now=t0,
+    )
+    assert res_stale["ok"] is False
+    assert res_stale["skipped"] is True
+    assert res_stale["reason"] == "stale_generation"
+    assert llm_stale.calls == 0
+    assert stores.delivery_logs.find({"user_id": "usr_1"}) == []
+
+    # 2. Lease-unexpired generating job cannot be hijacked
+    stores.intel_reports.update_one(
+        {"report_id": "rpt_gen_1"},
+        {"$set": {"status": "generating", "lease_expires_at": t0 + timedelta(seconds=120)}},
+    )
+    res_active = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_gen_1",
+            generation_id="gen_new000000002",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+            quota_day="2026-12-24",
+        ),
+        llm=llm_stale,
+        now=t0,
+    )
+    assert res_active["skipped"] is True
+    assert res_active["reason"] == "status_generating"
+    assert llm_stale.calls == 0
+
+    # 3. Lease-expired generating job IS reclaimed cleanly (crashed Worker recovery)
+    stores.intel_reports.update_one(
+        {"report_id": "rpt_gen_1"},
+        {"$set": {"status": "generating", "lease_expires_at": t0 - timedelta(seconds=1)}},
+    )
+    llm_ok = _SpyLlm(_valid_llm_response())
+    res_reclaimed = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_gen_1",
+            generation_id="gen_new000000002",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+            quota_day="2026-12-24",
+        ),
+        llm=llm_ok,
+        now=t0,
+    )
+    assert res_reclaimed["ok"] is True
+    assert llm_ok.calls == 1
+    doc_after = stores.intel_reports.find_one({"report_id": "rpt_gen_1"})
+    assert doc_after is not None
+    assert doc_after["status"] == "completed"
+    assert doc_after["lease_expires_at"] is None
+    assert len(stores.delivery_logs.find({"user_id": "usr_1"})) == 1
+
+    # 4. Mid-flight generation takeover blocks late terminal write, notification, AND refund
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_gen_race",
+            "user_id": "usr_1",
+            "status": "queued",
+            "generation_id": "gen_race_old01",
+            "lease_expires_at": None,
+            "title": "竞态测试",
+            "template_type": "weekly_brief",
+            "source_event_ids": ["evt_ok_1"],
+            "quota_day": "2026-12-24",
+            "quota_refunded": False,
+            "created_at": t0,
+            "updated_at": t0,
+        }
+    )
+
+    class _SupersedingLlm:
+        def __init__(self, resp: Any, *, should_fail: bool = False) -> None:
+            self.resp = resp
+            self.should_fail = should_fail
+            self.last_usage = {"prompt_tokens": 100, "completion_tokens": 50}
+
+        def complete_json(self, *_args: Any, **_kwargs: Any) -> Any:
+            stores.intel_reports.update_one(
+                {"report_id": "rpt_gen_race"},
+                {"$set": {"generation_id": "gen_race_new02", "status": "queued"}},
+            )
+            if self.should_fail:
+                raise RuntimeError("late failure")
+            return self.resp
+
+    res_late_ok = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_gen_race",
+            generation_id="gen_race_old01",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+            quota_day="2026-12-24",
+        ),
+        llm=_SupersedingLlm(_valid_llm_response()),
+        now=t0,
+    )
+    assert res_late_ok["skipped"] is True
+    assert res_late_ok["reason"] == "stale_terminal_write"
+    race_doc = stores.intel_reports.find_one({"report_id": "rpt_gen_race"})
+    assert race_doc is not None
+    assert race_doc["generation_id"] == "gen_race_new02"
+    assert race_doc["status"] == "queued"
+    assert len(stores.delivery_logs.find({"event_id": "rpt_gen_race"})) == 0
+
+    # Late failure must not refund the new generation's quota or emit report_failed
+    stores.intel_reports.update_one(
+        {"report_id": "rpt_gen_race"},
+        {"$set": {"generation_id": "gen_race_old01", "status": "queued"}},
+    )
+    res_late_fail = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_gen_race",
+            generation_id="gen_race_old01",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+            quota_day="2026-12-24",
+        ),
+        llm=_SupersedingLlm(None, should_fail=True),
+        now=t0,
+    )
+    assert res_late_fail["skipped"] is True
+    assert res_late_fail["reason"] == "stale_terminal_write"
+    assert len(stores.delivery_logs.find({"event_id": "rpt_gen_race"})) == 0
+    quota_check = stores.quota_usage.find_one(
+        {"user_id": "usr_1", "day": "2026-12-24", "metric": "radar_digests"}
+    )
+    assert quota_check is not None
+    assert quota_check["used"] == 2
+
+    # 5. Direct _refund_report_quota also enforces generation_id
+    assert (
+        _refund_report_quota(
+            stores,
+            report_id="rpt_gen_race",
+            user_id="usr_1",
+            now=t0,
+            generation_id="gen_race_old01",
+        )
+        is False
+    )
+    assert (
+        _refund_report_quota(
+            stores,
+            report_id="rpt_gen_race",
+            user_id="usr_1",
+            now=t0,
+            generation_id="gen_race_new02",
+        )
+        is True
+    )
+
+
+def test_tiered_budget_and_shared_retry_cap_at_two_calls() -> None:
+    s_high = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test", REPORT_MAX_TOKENS=32768)
+    assert resolve_report_budget("concise", s_high) == (4096, 60.0)
+    assert resolve_report_budget("standard", s_high) == (16384, 90.0)
+    assert resolve_report_budget("deep", s_high) == (32768, 120.0)
+    assert resolve_report_budget("unknown", s_high) == (16384, 90.0)
+
+    s_capped = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test", REPORT_MAX_TOKENS=12000)
+    assert resolve_report_budget("deep", s_capped) == (12000, 120.0)
+    assert resolve_report_budget("concise", s_capped) == (4096, 60.0)
+
+    stores = make_fake_stores()
+    stores.settings = s_high
+    now = datetime(2026, 12, 24, 4, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    class _BadMaxTokensExc(Exception):
+        status_code = 400
+
+    # First call fails with explicit max_tokens 400; 2nd call downgrades to 8192 and still gets truncated.
+    # Shared retry budget MUST stop at 2 total calls (no 3rd call!).
+    class _DowngradeThenTruncatedLlm:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.max_tokens_seen: list[int | None] = []
+            self.timeouts_seen: list[float | None] = []
+            self.prompts: list[str] = []
+            self.last_usage = {"prompt_tokens": 200, "completion_tokens": 100}
+            self.last_finish_reason: str | None = None
+
+        def complete_json(
+            self,
+            _sys: str,
+            user_prompt: str,
+            *,
+            model: str,
+            temperature: float = 0.1,
+            max_tokens: int | None = None,
+            timeout: float | None = None,
+        ) -> Any:
+            self.calls += 1
+            self.max_tokens_seen.append(max_tokens)
+            self.timeouts_seen.append(timeout)
+            self.prompts.append(user_prompt)
+            if self.calls == 1:
+                raise _BadMaxTokensExc("Invalid max_tokens value: exceeds model limit")
+            self.last_finish_reason = "length"
+            return '{"title":"cut'
+
+    llm_cap = _DowngradeThenTruncatedLlm()
+    res_cap = generate_intel_report(
+        stores,
+        IntelReportRequest(user_id="usr_1", template_type="weekly_brief", event_ids=["evt_ok_1"]),
+        llm=llm_cap,
+        length_tier="deep",
+        now=now,
+    )
+    assert res_cap["ok"] is False
+    assert res_cap["error_code"] == "PARSE_TRUNCATED"
+    assert llm_cap.calls == 2
+    assert llm_cap.max_tokens_seen == [32768, REPORT_DOWNGRADE_MAX_TOKENS]
+    assert llm_cap.timeouts_seen == [120.0, 120.0]
+    assert "长度与JSON完整性约束" in llm_cap.prompts[1]
+
+
+def test_grouped_and_fullwidth_citation_audit_preserves_valid_and_strips_hallucinations() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 24, 5, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    payload = _valid_llm_response()
+    payload["executive_summary"] = (
+        "综合两家信源显示模型接入与试点扩围并行推进[A1-S1, A2-S1]。"
+        "全角多源引用同样有效【A1-S2，A2-S2】。"
+        "混合幻觉引用只保留合法项[A1-S1, A99-S9]。"
+        "纯幻觉全角引用被移除【A88-S1；A77-S2】。"
+    )
+    res = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1", "evt_ok_2"],
+        ),
+        llm=_SpyLlm(payload),
+        now=now,
+    )
+    assert res["ok"] is True
+    summary = res["data"]["executive_summary"]
+    assert "[A1-S1, A2-S1]" in summary
+    assert "[A1-S2, A2-S2]" in summary
+    assert "A99-S9" not in summary
+    assert "A88-S1" not in summary
+    assert "A77-S2" not in summary
+    # All sentence-level citations preserved (NOT deduplicated by article!)
+    cite_ids = {c["cite_id"] for c in res["data"]["citations"]}
+    assert {"A1-S1", "A1-S2", "A2-S1", "A2-S2"}.issubset(cite_ids)
+
+
+def test_structured_evidence_remaps_sanitized_quotes_drops_ungrounded_and_keeps_conflicts() -> None:
+    lookup = {
+        "A1-S1": {
+            "cite_id": "A1-S1",
+            "article_id": "art_1",
+            "source_name": "财新",
+            "verbatim_quote": "习近平主席强调推动数字经济发展，增速达12%。",
+            "event_id": "evt_1",
+        },
+        "A2-S1": {
+            "cite_id": "A2-S1",
+            "article_id": "art_2",
+            "source_name": "IT之家",
+            "verbatim_quote": "第三方监测显示该指标增速为8.5%。",
+            "event_id": "evt_1",
+        },
+    }
+    from pulsehub_worker.ai.sensitive_guard import sanitize_leader_names
+
+    sanitized_q1 = sanitize_leader_names(lookup["A1-S1"]["verbatim_quote"])
+    meta_by_event = {
+        "evt_1": {
+            "title": "数字经济增速观察",
+            "citations": [
+                {
+                    "cite_id": "OLD-1",
+                    "article_id": "art_1",
+                    "source_name": "财新",
+                    "verbatim_quote": sanitized_q1,
+                },
+                {
+                    "cite_id": "OLD-2",
+                    "article_id": "art_2",
+                    "source_name": "IT之家",
+                    "verbatim_quote": "第三方监测显示该指标增速为8.5%。",
+                },
+                {
+                    "cite_id": "OLD-GHOST",
+                    "article_id": "art_999",
+                    "source_name": "幽灵来源",
+                    "verbatim_quote": "不在本次语料里的句子。",
+                },
+            ],
+            "key_metrics": [
+                {"label": "增速", "value": "12%", "context": "官方口径", "cite_id": "OLD-1"},
+                {"label": "增速", "value": "8.5%", "context": "第三方口径", "cite_id": "OLD-2"},
+                {"label": "幽灵指标", "value": "99%", "context": "", "cite_id": "OLD-GHOST"},
+                {"label": "无引指标", "value": "50%", "context": "", "cite_id": ""},
+            ],
+            "timeline": [
+                {"ts": "2026-12-23T08:00:00Z", "node_type": "权威发布", "fact": "公布增速12%", "cite_id": "OLD-1"},
+                {"ts": "2026-12-23T09:00:00Z", "node_type": "跟进", "fact": "幽灵事件", "cite_id": "OLD-GHOST"},
+            ],
+        }
+    }
+    out = _build_verified_structured_evidence(meta_by_event, lookup)
+    assert len(out) <= MAX_STRUCTURED_EVIDENCE_CHARS
+    # Both conflicting values kept side-by-side with NEW cite IDs
+    assert "[指标][A1-S1]（来源：财新）增速: 12%" in out
+    assert "[指标][A2-S1]（来源：IT之家）增速: 8.5%" in out
+    assert "[时间线][A1-S1]（来源：财新）2026-12-23T08:00:00Z [权威发布] 公布增速12%" in out
+    # Old IDs & ungrounded entries MUST be dropped
+    assert "OLD-1" not in out
+    assert "OLD-2" not in out
+    assert "幽灵指标" not in out
+    assert "无引指标" not in out
+    assert "幽灵事件" not in out
+
+
+def test_prompts_have_no_pink_elephant_lists_and_use_orthogonal_sections() -> None:
+    from pulsehub_worker.ai import prompt_standards
+    from pulsehub_worker.ai.report_engine import _build_system_prompt
+
+    legacy_banned_words = ("真相脉冲", "辟谣", "打假", "反转", "口径分歧", "盲区预警", "综上所述", "值得注意的是")
+    for word in legacy_banned_words:
+        assert word not in prompt_standards.SHARED_OBSERVER_STANCE
+        assert word not in prompt_standards.SHARED_EVIDENCE_PRINCIPLES
+        for tpl in ("weekly_brief", "competitor_watch", "event_retrospective", "policy_compliance"):
+            assert word not in _build_system_prompt(tpl)
+
+    weekly_prompt = _build_system_prompt("weekly_brief")
+    assert "核心主线与格局判断" in weekly_prompt
+    assert "关键动作与硬数据拆解" in weekly_prompt
+    assert "争议焦点与风险信号" in weekly_prompt
+    assert "下周可验证跟踪指标" in weekly_prompt

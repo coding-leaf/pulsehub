@@ -385,14 +385,15 @@ def test_cli_consume_once_polls_all_three_streams(monkeypatch, capsys) -> None:
         lambda _settings: _OkSummaryLlm(),
     )
 
-    # Backward-compatible call without ops_handler polls summary_requests, radar_sync, and report_requests
+    # Backward-compatible call without ops_handler polls summary_requests and radar_sync only
+    # (long-running report_requests is isolated in consume_report_requests_forever)
     res_two = consume_worker_streams(stores, _OkSummaryLlm(), max_iterations=1, block_ms=0)
-    assert set(res_two.keys()) == {"summary_requests", "radar_sync", "report_requests"}
+    assert set(res_two.keys()) == {"summary_requests", "radar_sync"}
     assert res_two["summary_requests"].acked == 1
     assert res_two["radar_sync"].acked == 1
     assert len(stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])) == 1
 
-    # Re-publish summary & radar + test CLI consume --once across all 3 streams
+    # Re-publish summary & radar + test CLI consume --once across isolated workers
     publish_event(
         stores.redis,
         STREAM_RADAR_SYNC,
@@ -405,7 +406,7 @@ def test_cli_consume_once_polls_all_three_streams(monkeypatch, capsys) -> None:
     exit_code = main(["consume", "--once", "--consumer", "worker-test"])
     assert exit_code == 0
     out = json.loads(capsys.readouterr().out)
-    assert set(out.keys()) == {"summary_requests", "radar_sync", "report_requests", "ops_commands"}
+    assert set(out.keys()) == {"summary_requests", "radar_sync", "ops_commands"}
     assert out["radar_sync"]["acked"] == 1
     assert out["ops_commands"]["acked"] == 1
     ithome = stores.sources.find_one({"source_id": "ithome"})

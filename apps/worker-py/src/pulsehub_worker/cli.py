@@ -254,6 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from pulsehub_worker.bus.streams import (
         consume_ai_requests_forever,
         consume_ai_requests_once,
+        consume_report_requests_forever,
         consume_worker_streams,
     )
     from pulsehub_worker.pipeline import clustering as clustering_mod
@@ -289,6 +290,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ai_embedder = (
             clustering_mod.SiliconFlowEmbedder(settings) if settings.siliconflow_api_key else None
         )
+        report_stores = StorageContext.from_settings(settings)
+        report_llm = safety_mod.DeepSeekLlmClient(settings)
 
         if args.once:
             consume_ai_requests_once(
@@ -297,6 +300,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 embedder=ai_embedder,
                 consumer_name=f"{args.consumer}-ai",
                 block_ms=0,
+            )
+            consume_report_requests_forever(
+                report_stores,
+                report_llm,
+                consumer_name=f"{args.consumer}-reports",
+                block_ms=0,
+                max_iterations=1,
             )
             stats = consume_worker_streams(
                 stores,
@@ -328,7 +338,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 name="pulse-ai-requests-consumer",
                 daemon=True,
             )
+            report_thread = threading.Thread(
+                target=consume_report_requests_forever,
+                args=(report_stores, report_llm),
+                kwargs={
+                    "stop_event": stop_event,
+                    "consumer_name": f"{args.consumer}-reports",
+                    "block_ms": block_ms,
+                    "max_iterations": max_iter,
+                },
+                name="pulse-report-requests-consumer",
+                daemon=True,
+            )
             ai_thread.start()
+            report_thread.start()
             try:
                 stats = consume_worker_streams(
                     stores,
@@ -349,6 +372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if max_iter is None:
                     stop_event.set()
                 ai_thread.join(timeout=5.0)
+                report_thread.join(timeout=5.0)
                 stop_event.set()
 
         payload = {k: v.model_dump() for k, v in stats.items()}

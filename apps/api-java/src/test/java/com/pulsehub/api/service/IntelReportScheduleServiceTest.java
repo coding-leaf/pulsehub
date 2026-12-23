@@ -164,6 +164,8 @@ class IntelReportScheduleServiceTest {
         verify(reportRepository).save(reportCaptor.capture());
         IntelReportDocument saved = reportCaptor.getValue();
         assertThat(saved.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+        assertThat(saved.generationId()).matches("gen_[0-9a-f]{12}");
+        assertThat(saved.leaseExpiresAt()).isNull();
         assertThat(saved.triggerType()).isEqualTo(IntelReportDocument.TRIGGER_SCHEDULED);
         assertThat(saved.notifyExternalOnComplete()).isTrue();
         assertThat(saved.templateType()).isEqualTo("custom");
@@ -175,6 +177,7 @@ class IntelReportScheduleServiceTest {
         ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
         verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
         JsonNode payload = objectMapper.readTree(envCaptor.getValue().payload());
+        assertThat(payload.get("generation_id").asText()).isEqualTo(saved.generationId());
         assertThat(payload.get("custom_template_id").asText()).isEqualTo("tpl_1");
         assertThat(payload.get("template_name").asText()).isEqualTo("半导体跟踪模板");
         assertThat(payload.get("custom_sections").get(0).asText()).isEqualTo("产能动态");
@@ -226,7 +229,9 @@ class IntelReportScheduleServiceTest {
                 .thenThrow(new RuntimeException("redis down"));
         serviceAt(TUESDAY_0930_CST).pollAndEnqueueDueScheduledReports();
         verify(quotaService).refund("usr_1", "2026-12-21", QuotaMetric.RADAR_DIGESTS);
-        verify(mongoTemplate).updateFirst(any(Query.class), any(Update.class), eq(IntelReportDocument.class));
+        ArgumentCaptor<Query> rollbackQueryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).updateFirst(rollbackQueryCaptor.capture(), any(Update.class), eq(IntelReportDocument.class));
+        assertThat(rollbackQueryCaptor.getValue().getQueryObject()).containsKey("generation_id");
     }
 
     @Test
@@ -243,6 +248,10 @@ class IntelReportScheduleServiceTest {
         when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
                 any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
                 .thenReturn(completed);
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
 
         RadarRuleDocument radar = new RadarRuleDocument(
                 "mr1", "rad_1", "usr_1", "ws_1", "AI 供应链", List.of("AI"), List.of(),
@@ -304,6 +313,54 @@ class IntelReportScheduleServiceTest {
     }
 
     @Test
+    void blocksExternalDeliveryWhenSourceEventIsNoLongerPassed() {
+        IntelReportDocument completed = new IntelReportDocument(
+                "m1", "rpt_event_blocked", "usr_1", "ws_1", "正常标题", "weekly_brief",
+                "radar", "rad_1", List.of("evt_1", "evt_2"), null, "正常摘要",
+                List.of(), List.of(), List.of(), null, "deepseek-chat",
+                100, 50, 150, 0.001, 0.007, MONDAY_0930_CST, MONDAY_0930_CST, "1.0",
+                IntelReportDocument.STATUS_COMPLETED, null, null, "雷达", "2026-12-21", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_SCHEDULED, true, null
+        );
+        when(mongoTemplate.find(any(Query.class), eq(IntelReportDocument.class))).thenReturn(List.of(completed));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
+                .thenReturn(completed);
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
+
+        serviceAt(MONDAY_0930_CST).pollAndDeliverCompletedScheduledReports();
+        verify(dispatcher, never()).dispatch(any(), anyString(), anyString(), anyString(), anyString());
+        verify(quotaService, never()).consume(eq("usr_1"), anyString(), eq(QuotaMetric.WEBHOOK_PUSHES));
+    }
+
+    @Test
+    void blocksExternalDeliveryWhenReportContainsInvestmentAdviceSignal() {
+        IntelReportDocument adviceReport = new IntelReportDocument(
+                "m1", "rpt_advice", "usr_1", "ws_1", "本周市场观察", "weekly_brief",
+                "radar", "rad_1", List.of("evt_1"), null, "建议买入某科技股，目标价120元",
+                List.of(), List.of(), List.of(), null, "deepseek-chat",
+                100, 50, 150, 0.001, 0.007, MONDAY_0930_CST, MONDAY_0930_CST, "1.0",
+                IntelReportDocument.STATUS_COMPLETED, null, null, "雷达", "2026-12-21", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_SCHEDULED, true, null
+        );
+        when(mongoTemplate.find(any(Query.class), eq(IntelReportDocument.class))).thenReturn(List.of(adviceReport));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
+                .thenReturn(adviceReport);
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
+
+        serviceAt(MONDAY_0930_CST).pollAndDeliverCompletedScheduledReports();
+        verify(dispatcher, never()).dispatch(any(), anyString(), anyString(), anyString(), anyString());
+        verify(quotaService, never()).consume(eq("usr_1"), anyString(), eq(QuotaMetric.WEBHOOK_PUSHES));
+    }
+
+    @Test
     void skipsExternalDeliveryCleanlyWhenWebhookQuotaExceeded() {
         IntelReportDocument completed = new IntelReportDocument(
                 "m1", "rpt_q", "usr_1", "ws_1", "正常定时研报", "weekly_brief",
@@ -317,6 +374,10 @@ class IntelReportScheduleServiceTest {
         when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
                 any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
                 .thenReturn(completed);
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
         when(radarRuleRepository.findByRadarIdAndUserId("rad_1", "usr_1")).thenReturn(Optional.empty());
 
         NotificationChannelDocument webhook = new NotificationChannelDocument(

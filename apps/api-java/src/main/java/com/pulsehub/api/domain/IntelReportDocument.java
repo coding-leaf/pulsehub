@@ -49,7 +49,9 @@ public record IntelReportDocument(
         @Field("custom_tone") String customTone,
         @Field("trigger_type") String triggerType,
         @Field("notify_external_on_complete") boolean notifyExternalOnComplete,
-        @Field("external_notified_at") Instant externalNotifiedAt
+        @Field("external_notified_at") Instant externalNotifiedAt,
+        @Field("generation_id") String generationId,
+        @Field("lease_expires_at") Instant leaseExpiresAt
 ) {
 
     public static final String COLLECTION = "intel_reports";
@@ -63,6 +65,91 @@ public record IntelReportDocument(
 
     @PersistenceCreator
     public IntelReportDocument {
+    }
+
+    /**
+     * Backward-compatible 37-arg constructor for pre-generation_id callers and tests.
+     */
+    public IntelReportDocument(
+            String id,
+            String reportId,
+            String userId,
+            String workspaceId,
+            String title,
+            String templateType,
+            String sourceMode,
+            String sourceRadarId,
+            List<String> sourceEventIds,
+            String focusNote,
+            String executiveSummary,
+            List<ReportSection> sections,
+            List<ReportBulletPoint> keyTakeaways,
+            List<ReportCitation> citations,
+            String userNotes,
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            double costUsd,
+            double costCny,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion,
+            String status,
+            String errorCode,
+            String errorMessage,
+            String radarName,
+            String quotaDay,
+            boolean quotaRefunded,
+            String customTemplateId,
+            String templateName,
+            List<String> customSections,
+            String customTone,
+            String triggerType,
+            boolean notifyExternalOnComplete,
+            Instant externalNotifiedAt
+    ) {
+        this(
+                id,
+                reportId,
+                userId,
+                workspaceId,
+                title,
+                templateType,
+                sourceMode,
+                sourceRadarId,
+                sourceEventIds,
+                focusNote,
+                executiveSummary,
+                sections,
+                keyTakeaways,
+                citations,
+                userNotes,
+                model,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                costUsd,
+                costCny,
+                createdAt,
+                updatedAt,
+                schemaVersion,
+                status,
+                errorCode,
+                errorMessage,
+                radarName,
+                quotaDay,
+                quotaRefunded,
+                customTemplateId,
+                templateName,
+                customSections,
+                customTone,
+                triggerType,
+                notifyExternalOnComplete,
+                externalNotifiedAt,
+                null,
+                null
+        );
     }
 
     /**
@@ -257,7 +344,9 @@ public record IntelReportDocument(
                 customTone,
                 triggerType,
                 notifyExternalOnComplete,
-                externalNotifiedAt
+                externalNotifiedAt,
+                generationId,
+                leaseExpiresAt
         );
     }
 

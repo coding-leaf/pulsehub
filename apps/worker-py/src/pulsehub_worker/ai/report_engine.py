@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +25,10 @@ from pulsehub_worker.ai.citations import (
     strip_inline_citations,
 )
 from pulsehub_worker.ai.llm_client import LlmClient, parse_json_object
+from pulsehub_worker.ai.prompt_standards import (
+    SHARED_EVIDENCE_PRINCIPLES,
+    SHARED_OBSERVER_STANCE,
+)
 from pulsehub_worker.ai.sensitive_guard import (
     find_hard_block_match,
     has_hard_block_signal,
@@ -38,7 +43,25 @@ logger = logging.getLogger(__name__)
 
 MAX_REPORT_EVENTS = 20
 MAX_REPORT_ARTICLES = 24
-REPORT_MAX_TOKENS = 6144
+REPORT_MAX_TOKENS = 32768
+REPORT_DOWNGRADE_MAX_TOKENS = 8192
+REPORT_LEASE_SECONDS = 240
+DEFAULT_LENGTH_TIER = "standard"
+
+REPORT_TIER_MAX_TOKENS: dict[str, int] = {
+    "concise": 4096,
+    "standard": 16384,
+    "deep": 32768,
+}
+REPORT_TIER_TIMEOUT_SECONDS: dict[str, float] = {
+    "concise": 60.0,
+    "standard": 90.0,
+    "deep": 120.0,
+}
+
+MAX_METRICS_PER_EVENT = 4
+MAX_TIMELINE_PER_EVENT = 3
+MAX_STRUCTURED_EVIDENCE_CHARS = 2500
 
 VALID_TEMPLATE_TYPES = (
     "weekly_brief",
@@ -60,90 +83,148 @@ SAFETY_BLOCKED_MESSAGE = "研报内容涉及投顾或敏感合规限制，暂无
 PARSE_TRUNCATED_MESSAGE = "研报内容较长导致结构解析未完成，请减少所选事件后点击重试。"
 
 _COMPACT_RETRY_INSTRUCTION = (
-    "\n\n【长度与JSON完整性约束】上一次输出因篇幅较长被截断或 JSON 结构不完整。"
-    "请精简措辞并重新输出完整、严格闭合的 JSON 对象："
+    "\n\n【长度与JSON完整性约束】请精简措辞并输出完整、严格闭合的 JSON 对象："
     "executive_summary 控制在 80-140 字；"
     "sections 保留 3-4 节，每节 content 控制在 60-110 字、bullet_points 最多 2 条；"
-    "key_takeaways 最多 3 条；确保所有引号与括号完整闭合，不要输出 Markdown 围栏。"
+    "key_takeaways 最多 3 条；确保引号与括号完整闭合，直接输出 JSON 对象。"
 )
 
 _TEMPLATE_SPECS: dict[str, dict[str, str]] = {
     "weekly_brief": {
         "label": "周度情报简报",
         "structure_guide": (
-            "按以下 4 个章节组织：\n"
-            "1. 本周态势综述\n"
-            "2. 重点事件脉络\n"
-            "3. 关键指标与数据变化\n"
-            "4. 下周关注清单"
+            "按以下 4 个正交章节组织（每节聚焦独立维度，避免复述前节内容）：\n"
+            "1. 核心主线与格局判断\n"
+            "2. 关键动作与硬数据拆解\n"
+            "3. 争议焦点与风险信号\n"
+            "4. 下周可验证跟踪指标"
         ),
-        "tone_guide": "面向企业管理者与战略分析团队，突出本周核心增量、优先级排序与后续跟踪事项。",
+        "tone_guide": "面向企业管理者与战略分析团队，突出本周核心增量、优先级判断与可验证跟踪事项。",
     },
     "competitor_watch": {
         "label": "竞品与行业动态观察",
         "structure_guide": (
-            "按以下 4 个章节组织：\n"
-            "1. 行业与竞品动态总览\n"
-            "2. 重点主体动作拆解\n"
-            "3. 产品与策略变化对比\n"
-            "4. 后续跟踪重点"
+            "按以下 4 个正交章节组织（每节聚焦独立维度，避免复述前节内容）：\n"
+            "1. 竞争格局与战略重心\n"
+            "2. 重点主体产品与商业动作\n"
+            "3. 差异化对比与能力边界\n"
+            "4. 后续可验证观察节点"
         ),
-        "tone_guide": "面向市场、产品与竞争情报团队，聚焦公开商业动作、合作发布与能力演进。",
+        "tone_guide": "面向市场、产品与竞争情报团队，聚焦公开商业动作、合作发布与能力演进差异。",
     },
     "event_retrospective": {
         "label": "重大事件复盘报告",
         "structure_guide": (
-            "按以下 4 个章节组织：\n"
-            "1. 事件概要与影响面\n"
-            "2. 关键节点演进\n"
-            "3. 多方公开进展梳理\n"
-            "4. 风险提示与启示"
+            "按以下 4 个正交章节组织（每节聚焦独立维度，避免复述前节内容）：\n"
+            "1. 核心定性与影响范围\n"
+            "2. 关键时间线与演进因果\n"
+            "3. 多方回应与外部反馈\n"
+            "4. 风险暴露与复盘启示"
         ),
-        "tone_guide": "面向运营与决策团队，客观复盘事件起承转合、公开回应节奏与经验启示。",
+        "tone_guide": "面向运营与决策团队，客观梳理事件脉络、公开回应节奏与可复用经验。",
     },
     "policy_compliance": {
         "label": "政策与监管简报",
         "structure_guide": (
-            "按以下 4 个章节组织：\n"
-            "1. 政策要点速览\n"
-            "2. 核心条款与要求拆解\n"
-            "3. 涉及领域与落地节奏\n"
-            "4. 合规关注建议"
+            "按以下 4 个正交章节组织（每节聚焦独立维度，避免复述前节内容）：\n"
+            "1. 政策导向与核心变化\n"
+            "2. 关键条款与执行口径\n"
+            "3. 受影响领域与时间窗口\n"
+            "4. 后续跟踪与合规核查点"
         ),
-        "tone_guide": "面向法务、风控与合规负责人，严格依据官方或权威披露梳理要求与时间节点。",
+        "tone_guide": "面向法务、风控与合规负责人，严格依据官方或权威披露梳理条款要求与落地节奏。",
     },
 }
 
-_COMMON_SYSTEM_RULES = """你是 PulseHub 的高级商业情报研报撰稿人，负责基于已放行、可核验的报道素材生成结构化中文业务研报。
-你必须严格遵守以下规则：
-1. 严禁输出任何证券投顾、个股推荐、买卖评级、目标价预测或涨跌保证；若触发投顾或政治红线、分裂、邪教、暴恐、黄赌毒等合规风险，将 safety_status 设为 "refused" 且 contains_investment_advice 设为 true。
-   - 涉及党和国家领导人正式政务、外事活动时，严禁直呼姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
-2. 严禁出现以下违禁用语：真相脉冲、辟谣、打假、反转、口径分歧、盲区预警。
-3. 严禁编造事实、数字、日期、引言、cite_id 或 event_id；所有陈述必须严格源自【参考报道素材】。
-4. 引用规范：
-   - `executive_summary` 与 `sections[].content` 的关键事实句末附带 `[A1-S1]` 形式引用，每句最多 1-2 个最核心引用，禁止在句中堆叠 3 个以上标记。
-   - `bullet_points[]` 与 `key_takeaways[]` 的 `cite_id` 与 `event_id` 必须严格取自输入素材对应编号，正文 `text` 字段不要再夹杂 `[A1-S1]`。
-5. 写作风格要求干练、克制、专业，直接陈述事实与判断依据；禁止“根据已审核语料”“综上所述”“值得注意的是”等空洞套话。
-6. 仅输出严格 JSON 对象，结构如下：
-{
-  "safety_status": "passed",
-  "contains_investment_advice": false,
-  "contains_stock_recommendation": false,
-  "title": "简明专业的研报标题（16-40字）",
-  "executive_summary": "120-260字核心摘要，句末附 [A1-S1] 引用",
-  "sections": [
-    {
-      "heading": "章节标题",
-      "content": "100-240字章节综述，句末附 [A1-S1] 引用",
-      "bullet_points": [
-        { "text": "独立要点描述", "cite_id": "A1-S1", "event_id": "evt_..." }
-      ]
-    }
-  ],
-  "key_takeaways": [
-    { "text": "核心结论或关注事项", "cite_id": "A1-S1", "event_id": "evt_..." }
-  ]
-}"""
+_COMMON_SYSTEM_RULES = (
+    f"{SHARED_OBSERVER_STANCE}\n"
+    "请基于【参考报道素材】撰写结构化中文业务研报，遵循以下原则：\n"
+    f"{SHARED_EVIDENCE_PRINCIPLES}\n"
+    "- 合规与边界：涉及证券、资本市场或金融议题时仅客观陈述公开披露事实与产业影响；"
+    '若素材或要求触发投顾建议、个股推荐或合规红线，将 safety_status 设为 "refused" 并将 contains_investment_advice 设为 true。\n'
+    "- 写作方式：有可靠数据时优先给出数字、单位、时间范围与对比基准；"
+    "篇幅作为参考目标，证据稀少时主动收敛范围、自然缩短，保持信息密度与自然的中文句式变化。\n"
+    "- 四层内容分工（允许必要呼应，避免无增量复读）：\n"
+    "  * executive_summary：提炼最重要的发现与整体判断。\n"
+    "  * sections[].content：展开跨事件关联、背景、原因分析与影响。\n"
+    "  * sections[].bullet_points：列示关键事实、硬数据与补充证据。\n"
+    "  * key_takeaways：给出后续值得验证的具体指标与时间节点。\n"
+    "- 引用格式：\n"
+    "  * executive_summary 与 sections[].content 的可核查陈述附 `[A1-S1]` 形式句级引用；"
+    "多来源综合结论允许附多个不同信源引用（如 `[A1-S1, A2-S3]`）。\n"
+    "  * bullet_points[] 与 key_takeaways[] 通过 `cite_id` 与 `event_id` 字段关联输入编号，`text` 本身保持纯净陈述。\n"
+    "- 仅输出严格 JSON 对象，结构如下：\n"
+    "{\n"
+    '  "safety_status": "passed",\n'
+    '  "contains_investment_advice": false,\n'
+    '  "contains_stock_recommendation": false,\n'
+    '  "title": "简明专业的研报标题（16-40字）",\n'
+    '  "executive_summary": "核心发现与整体判断，附 [A1-S1] 句级引用（证据稀少时自然缩短）",\n'
+    '  "sections": [\n'
+    "    {\n"
+    '      "heading": "章节标题",\n'
+    '      "content": "跨事件关联、背景、原因与影响分析，附 [A1-S1] 或 [A1-S1, A2-S3] 引用",\n'
+    '      "bullet_points": [\n'
+    '        { "text": "关键事实、硬数据或补充证据", "cite_id": "A1-S1", "event_id": "evt_..." }\n'
+    "      ]\n"
+    "    }\n"
+    "  ],\n"
+    '  "key_takeaways": [\n'
+    '    { "text": "后续值得验证的具体指标与时间节点", "cite_id": "A1-S1", "event_id": "evt_..." }\n'
+    "  ]\n"
+    "}"
+)
+
+
+def resolve_report_budget(
+    length_tier: str | None,
+    settings: WorkerSettings | Any,
+) -> tuple[int, float]:
+    """Resolve (max_tokens, timeout_seconds) for a report tier capped by settings.report_max_tokens."""
+    norm_tier = str(length_tier or DEFAULT_LENGTH_TIER).strip().lower()
+    if norm_tier not in REPORT_TIER_MAX_TOKENS:
+        norm_tier = DEFAULT_LENGTH_TIER
+    raw_cap = getattr(settings, "report_max_tokens", REPORT_MAX_TOKENS)
+    global_cap = max(1024, int(raw_cap or REPORT_MAX_TOKENS))
+    tier_tokens = REPORT_TIER_MAX_TOKENS[norm_tier]
+    return min(tier_tokens, global_cap), REPORT_TIER_TIMEOUT_SECONDS[norm_tier]
+
+
+def _is_explicit_max_tokens_error(exc: Exception) -> bool:
+    """Return True only for explicit HTTP 400 / invalid-parameter errors naming max_tokens."""
+    msg = str(exc or "").lower()
+    if "max_tokens" not in msg:
+        return False
+    status_code = getattr(exc, "status_code", None)
+    if status_code == 400:
+        return True
+    return any(
+        hint in msg
+        for hint in ("400", "invalid", "range", "exceed", "greater than", "must be", "limit")
+    )
+
+
+def _supports_timeout_kwarg(llm: Any) -> bool:
+    """Check whether llm.complete_json accepts a timeout keyword argument."""
+    fn = getattr(llm, "complete_json", None)
+    if fn is None:
+        return False
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind is inspect.Parameter.VAR_KEYWORD or param.name == "timeout":
+            return True
+    return False
+
+
+def _generation_filter(generation_id: str | None) -> dict[str, Any]:
+    """Build Mongo filter matching exact generation_id or legacy missing/null/empty values."""
+    cleaned = str(generation_id or "").strip()
+    if cleaned:
+        return {"generation_id": cleaned}
+    return {"$or": [{"generation_id": None}, {"generation_id": ""}]}
 
 
 class IntelReportRequest(BaseModel):
@@ -152,6 +233,7 @@ class IntelReportRequest(BaseModel):
     request_id: str = ""
     reply_key: str = ""
     report_id: str | None = None
+    generation_id: str | None = None
     quota_day: str | None = None
     user_id: str
     template_type: str
@@ -429,11 +511,143 @@ def _collect_report_text(
     return "\n".join(p for p in parts if p)
 
 
+def _build_verified_structured_evidence(
+    meta_by_event: dict[str, dict[str, Any]],
+    lookup: dict[str, dict[str, Any]],
+) -> str:
+    """Re-map Stage-2 key_metrics and timeline items to current report cite IDs.
+
+    Entries whose Stage-2 citation cannot be anchored to a sentence in the current
+    report corpus `lookup` are dropped. Conflicting multi-source metrics are kept
+    side by side so the model reports discrepancies faithfully.
+    """
+    if not meta_by_event or not lookup:
+        return ""
+
+    by_article: dict[str, list[tuple[str, str, str, str]]] = {}
+    for new_cid, entry in lookup.items():
+        art_id = str(entry.get("article_id") or "").strip()
+        quote = str(entry.get("verbatim_quote") or "").strip()
+        if not art_id or not quote:
+            continue
+        src_name = str(entry.get("source_name") or "").strip()
+        by_article.setdefault(art_id, []).append(
+            (new_cid, quote, sanitize_leader_names(quote), src_name)
+        )
+
+    def _remap_cite(
+        old_cid: str,
+        old_citations_by_id: dict[str, dict[str, Any]],
+    ) -> tuple[str, str] | None:
+        old_cite = old_citations_by_id.get(old_cid)
+        if not old_cite:
+            return None
+        art_id = str(old_cite.get("article_id") or "").strip()
+        quote = str(old_cite.get("verbatim_quote") or "").strip()
+        old_source = str(old_cite.get("source_name") or "").strip()
+        if not art_id or not quote:
+            return None
+        candidates = by_article.get(art_id)
+        if not candidates:
+            return None
+        # Pass 1: exact verbatim_quote match
+        for new_cid, cand_quote, _cand_sanitized, cand_source in candidates:
+            if quote == cand_quote:
+                return new_cid, old_source or cand_source
+        # Pass 2: sanitized match (Stage-2 applies sanitize_leader_names before storing)
+        for new_cid, _cand_quote, cand_sanitized, cand_source in candidates:
+            if quote == cand_sanitized:
+                return new_cid, old_source or cand_source
+        return None
+
+    blocks: list[str] = []
+    total_chars = 0
+    for eid, meta in meta_by_event.items():
+        if not isinstance(meta, dict):
+            continue
+        ev_citations = meta.get("citations") or []
+        old_by_id: dict[str, dict[str, Any]] = {}
+        for cite in ev_citations:
+            if isinstance(cite, dict):
+                cid = str(cite.get("cite_id") or "").strip()
+                if cid:
+                    old_by_id[cid] = cite
+        if not old_by_id:
+            continue
+
+        lines: list[str] = []
+        metric_count = 0
+        for item in meta.get("key_metrics") or []:
+            if metric_count >= MAX_METRICS_PER_EVENT:
+                break
+            if not isinstance(item, dict):
+                continue
+            remapped = _remap_cite(str(item.get("cite_id") or "").strip(), old_by_id)
+            if remapped is None:
+                continue
+            new_cid, src_name = remapped
+            label = sanitize_leader_names(str(item.get("label") or "").strip())
+            value = sanitize_leader_names(str(item.get("value") or "").strip())
+            context = sanitize_leader_names(str(item.get("context") or "").strip())
+            if not label and not value:
+                continue
+            src_tag = f"（来源：{src_name}）" if src_name else ""
+            ctx_tag = f"（{context}）" if context else ""
+            lines.append(f"- [指标][{new_cid}]{src_tag}{label}: {value}{ctx_tag}")
+            metric_count += 1
+
+        timeline_count = 0
+        for item in meta.get("timeline") or []:
+            if timeline_count >= MAX_TIMELINE_PER_EVENT:
+                break
+            if not isinstance(item, dict):
+                continue
+            remapped = _remap_cite(str(item.get("cite_id") or "").strip(), old_by_id)
+            if remapped is None:
+                continue
+            new_cid, src_name = remapped
+            fact = sanitize_leader_names(str(item.get("fact") or "").strip())
+            if not fact:
+                continue
+            ts = str(item.get("ts") or "").strip()
+            node_type = str(item.get("node_type") or "").strip()
+            src_tag = f"（来源：{src_name}）" if src_name else ""
+            node_tag = f"[{node_type}] " if node_type else ""
+            ts_tag = f"{ts} " if ts else ""
+            lines.append(f"- [时间线][{new_cid}]{src_tag}{ts_tag}{node_tag}{fact}")
+            timeline_count += 1
+
+        if not lines:
+            continue
+
+        ev_title = sanitize_leader_names(
+            str(meta.get("title") or meta.get("representative_title") or "").strip()
+        )
+        header = f"### 事件 {eid}（{ev_title}）" if ev_title else f"### 事件 {eid}"
+        header_cost = len(header) + (1 if blocks else 0)
+        if total_chars + header_cost + len(lines[0]) + 1 > MAX_STRUCTURED_EVIDENCE_CHARS:
+            break
+        accepted_lines: list[str] = []
+        used_for_block = header_cost
+        for line in lines:
+            line_cost = len(line) + 1
+            if total_chars + used_for_block + line_cost > MAX_STRUCTURED_EVIDENCE_CHARS:
+                break
+            accepted_lines.append(line)
+            used_for_block += line_cost
+        if accepted_lines:
+            blocks.append("\n".join([header, *accepted_lines]))
+            total_chars += used_for_block
+
+    return "\n".join(blocks)
+
+
 def generate_intel_report(
     stores: Any,
     request: IntelReportRequest,
     *,
     llm: LlmClient | None = None,
+    length_tier: str = DEFAULT_LENGTH_TIER,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Generate a structured, cited intelligence report with Fail-Closed checks and exact cost accounting."""
@@ -500,7 +714,7 @@ def generate_intel_report(
         sanitized_custom_tone = sanitize_leader_names(raw_custom_tone)
         sanitized_custom_sections = [sanitize_leader_names(h) for h in raw_custom_sections]
 
-    selected_event_ids, selected_articles, _meta_by_event = _select_verified_events_and_articles(
+    selected_event_ids, selected_articles, meta_by_event = _select_verified_events_and_articles(
         stores, request.event_ids, db=db
     )
     if not selected_event_ids or not selected_articles:
@@ -548,6 +762,15 @@ def generate_intel_report(
         if cid in cluster_to_selected:
             article_cluster_map[aid] = cluster_to_selected[cid]
 
+    structured_evidence = _build_verified_structured_evidence(meta_by_event, lookup)
+    structured_block = (
+        "\n已锚定原文分句的结构化索引（事实口径以对应 [A{i}-S{j}] 原文为准；"
+        "多来源数值不同时并列保留）：\n"
+        f"{structured_evidence}\n"
+        if structured_evidence
+        else ""
+    )
+
     if template_type == "custom":
         template_label = sanitized_template_name or CUSTOM_TEMPLATE_DEFAULT_LABEL
         system_prompt = _build_system_prompt(
@@ -565,23 +788,31 @@ def generate_intel_report(
         f"研报主题：{topic_label}\n"
         f"模板类型：{template_type}\n"
         f"覆盖事件 ID 列表：{', '.join(selected_event_ids)}\n"
-        f"{focus_line}\n"
+        f"{focus_line}"
+        f"{structured_block}\n"
         f"参考报道素材：\n{corpus}"
     )
 
     model_name = settings.stage2_model
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     eff_budget = get_effective_budget_config(stores, settings)
-    eff_max_tokens = int(getattr(settings, "report_max_tokens", REPORT_MAX_TOKENS) or REPORT_MAX_TOKENS)
+    eff_max_tokens, eff_timeout = resolve_report_budget(length_tier, settings)
+    pass_timeout = _supports_timeout_kwarg(eff_llm)
 
-    def _call_and_account(prompt: str, *, temperature: float) -> tuple[Any, int, int]:
-        resp = eff_llm.complete_json(
-            system_prompt,
-            prompt,
-            model=model_name,
-            temperature=temperature,
-            max_tokens=eff_max_tokens,
-        )
+    def _call_and_account(
+        prompt: str,
+        *,
+        temperature: float,
+        max_tokens: int,
+    ) -> tuple[Any, int, int]:
+        call_kwargs: dict[str, Any] = {
+            "model": model_name,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if pass_timeout:
+            call_kwargs["timeout"] = eff_timeout
+        resp = eff_llm.complete_json(system_prompt, prompt, **call_kwargs)
         call_p, call_c = estimate_usage_tokens(eff_llm, f"{system_prompt}\n{prompt}", resp)
         try:
             record_ai_usage(
@@ -596,20 +827,62 @@ def generate_intel_report(
             logger.warning("Failed recording AI usage for intel_report: %s", usage_exc)
         return resp, call_p, call_c
 
+    # Share at most 1 extra retry budget across explicit max_tokens 400 downgrade
+    # and length/JSON parse compact retry (total LLM calls hard-capped at <= 2).
+    extra_retry_used = False
+    active_max_tokens = eff_max_tokens
+    p_tok = 0
+    c_tok = 0
+    raw_resp: Any = None
     try:
-        raw_resp, p_tok, c_tok = _call_and_account(user_prompt, temperature=0.15)
-    except Exception as exc:
-        logger.warning(
-            "report.generate LLM failed template=%s user_id=%s err=%s",
-            template_type,
-            request.user_id,
-            exc,
+        raw_resp, p_tok, c_tok = _call_and_account(
+            user_prompt,
+            temperature=0.15,
+            max_tokens=active_max_tokens,
         )
-        return {
-            "ok": False,
-            "error_code": "AI_UNAVAILABLE",
-            "message": "研报暂时生成失败，请稍后重试。",
-        }
+    except Exception as exc:
+        if _is_explicit_max_tokens_error(exc) and not extra_retry_used:
+            extra_retry_used = True
+            active_max_tokens = min(eff_max_tokens, REPORT_DOWNGRADE_MAX_TOKENS)
+            logger.warning(
+                "report.generate hit explicit max_tokens error; downgrading once "
+                "template=%s user_id=%s from=%d to=%d err=%s",
+                template_type,
+                request.user_id,
+                eff_max_tokens,
+                active_max_tokens,
+                exc,
+            )
+            try:
+                raw_resp, p_tok, c_tok = _call_and_account(
+                    user_prompt + _COMPACT_RETRY_INSTRUCTION,
+                    temperature=0.15,
+                    max_tokens=active_max_tokens,
+                )
+            except Exception as retry_exc:
+                logger.warning(
+                    "report.generate downgraded retry LLM failed template=%s user_id=%s err=%s",
+                    template_type,
+                    request.user_id,
+                    retry_exc,
+                )
+                return {
+                    "ok": False,
+                    "error_code": "AI_UNAVAILABLE",
+                    "message": "研报暂时生成失败，请稍后重试。",
+                }
+        else:
+            logger.warning(
+                "report.generate LLM failed template=%s user_id=%s err=%s",
+                template_type,
+                request.user_id,
+                exc,
+            )
+            return {
+                "ok": False,
+                "error_code": "AI_UNAVAILABLE",
+                "message": "研报暂时生成失败，请稍后重试。",
+            }
 
     finish_reason = getattr(eff_llm, "last_finish_reason", None)
     parsed: dict[str, Any] | None = None
@@ -621,6 +894,22 @@ def generate_intel_report(
 
     if finish_reason == "length" or parse_err is not None or parsed is None:
         raw_chars = len(raw_resp) if isinstance(raw_resp, str) else len(str(raw_resp))
+        if extra_retry_used:
+            logger.warning(
+                "report.generate truncated/unparseable after retry budget exhausted "
+                "template=%s user_id=%s finish_reason=%s chars=%d err=%s",
+                template_type,
+                request.user_id,
+                finish_reason,
+                raw_chars,
+                parse_err,
+            )
+            return {
+                "ok": False,
+                "error_code": "PARSE_TRUNCATED",
+                "message": PARSE_TRUNCATED_MESSAGE,
+            }
+        extra_retry_used = True
         logger.warning(
             "report.generate truncated or JSON parse failed; running compact retry "
             "template=%s user_id=%s finish_reason=%s chars=%d err=%s",
@@ -632,7 +921,11 @@ def generate_intel_report(
         )
         compact_prompt = user_prompt + _COMPACT_RETRY_INSTRUCTION
         try:
-            retry_raw, retry_p, retry_c = _call_and_account(compact_prompt, temperature=0.1)
+            retry_raw, retry_p, retry_c = _call_and_account(
+                compact_prompt,
+                temperature=0.1,
+                max_tokens=active_max_tokens,
+            )
         except Exception as exc:
             logger.warning(
                 "report.generate compact retry LLM failed template=%s user_id=%s err=%s",
@@ -788,13 +1081,22 @@ def _insert_report_notification(
         )
 
 
-def _refund_report_quota(stores: Any, *, report_id: str, user_id: str, now: datetime) -> bool:
+def _refund_report_quota(
+    stores: Any,
+    *,
+    report_id: str,
+    user_id: str,
+    now: datetime,
+    generation_id: str | None = None,
+) -> bool:
+    refund_filter: dict[str, Any] = {
+        "report_id": report_id,
+        "quota_refunded": {"$ne": True},
+        "quota_day": {"$type": "string", "$ne": ""},
+        **_generation_filter(generation_id),
+    }
     refund_doc = stores.intel_reports.find_one_and_update(
-        {
-            "report_id": report_id,
-            "quota_refunded": {"$ne": True},
-            "quota_day": {"$type": "string", "$ne": ""},
-        },
+        refund_filter,
         {"$set": {"quota_refunded": True}},
     )
     if refund_doc is None:
@@ -821,8 +1123,9 @@ def process_async_intel_report(
     llm: LlmClient | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Claim a queued intel report via atomic CAS, generate it, persist status/refund, and notify."""
-    ref_now = ensure_utc(now) or utc_now()
+    """Claim a queued/lease-expired intel report via generation-scoped CAS, generate, finalize, and notify."""
+    claim_now = ensure_utc(now) or utc_now()
+    lease_expires_at = claim_now + timedelta(seconds=REPORT_LEASE_SECONDS)
     report_id = str(req.report_id or "").strip()
     if not report_id:
         return {
@@ -831,9 +1134,29 @@ def process_async_intel_report(
             "message": "缺少研报任务 ID。",
         }
 
+    gen_filter = _generation_filter(req.generation_id)
+    claim_filter: dict[str, Any] = {
+        "report_id": report_id,
+        "user_id": req.user_id,
+        "$and": [
+            gen_filter,
+            {
+                "$or": [
+                    {"status": "queued"},
+                    {"status": "generating", "lease_expires_at": {"$lte": claim_now}},
+                ]
+            },
+        ],
+    }
     claimed = stores.intel_reports.find_one_and_update(
-        {"report_id": report_id, "user_id": req.user_id, "status": "queued"},
-        {"$set": {"status": "generating", "updated_at": ref_now}},
+        claim_filter,
+        {
+            "$set": {
+                "status": "generating",
+                "lease_expires_at": lease_expires_at,
+                "updated_at": claim_now,
+            }
+        },
     )
     if claimed is None:
         existing = stores.intel_reports.find_one({"report_id": report_id, "user_id": req.user_id})
@@ -843,6 +1166,21 @@ def process_async_intel_report(
                 "ok": False,
                 "skipped": True,
                 "reason": "not_found",
+                "report_id": report_id,
+            }
+        req_gen = str(req.generation_id or "").strip()
+        doc_gen = str(existing.get("generation_id") or "").strip()
+        if req_gen != doc_gen:
+            logger.info(
+                "Async report skipped (stale generation) report_id=%s req_gen=%s doc_gen=%s",
+                report_id,
+                req_gen or "<legacy>",
+                doc_gen or "<legacy>",
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "stale_generation",
                 "report_id": report_id,
             }
         status = str(existing.get("status") or "")
@@ -864,7 +1202,7 @@ def process_async_intel_report(
 
     radar_id = str(claimed.get("source_radar_id") or "")
     try:
-        res = generate_intel_report(stores, req, llm=llm, now=ref_now)
+        res = generate_intel_report(stores, req, llm=llm, now=claim_now)
     except Exception:
         logger.exception("Unexpected error processing async report_id=%s", report_id)
         res = {
@@ -873,15 +1211,24 @@ def process_async_intel_report(
             "message": "研报暂时生成失败，请稍后重试。",
         }
 
+    finish_now = ensure_utc(now) if now is not None else utc_now()
+    terminal_filter: dict[str, Any] = {
+        "report_id": report_id,
+        "user_id": req.user_id,
+        "status": "generating",
+        **gen_filter,
+    }
+
     if res.get("ok") is True:
         data = res["data"]
         title = str(data.get("title") or "")
         executive_summary = str(data.get("executive_summary") or "")
-        stores.intel_reports.update_one(
-            {"report_id": report_id, "user_id": req.user_id},
+        update_res = stores.intel_reports.update_one(
+            terminal_filter,
             {
                 "$set": {
                     "status": "completed",
+                    "lease_expires_at": None,
                     "title": title,
                     "executive_summary": executive_summary,
                     "sections": data.get("sections") or [],
@@ -896,10 +1243,22 @@ def process_async_intel_report(
                     "cost_cny": float(data.get("cost_cny") or 0.0),
                     "error_code": None,
                     "error_message": None,
-                    "updated_at": ref_now,
+                    "updated_at": finish_now,
                 }
             },
         )
+        if int(getattr(update_res, "modified_count", 0) or 0) != 1:
+            logger.warning(
+                "Async report completion CAS missed (superseded) report_id=%s generation_id=%s",
+                report_id,
+                req.generation_id or "<legacy>",
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "stale_terminal_write",
+                "report_id": report_id,
+            }
         _insert_report_notification(
             stores,
             report_id=report_id,
@@ -910,24 +1269,43 @@ def process_async_intel_report(
             summary_lead=executive_summary,
             error_message=None,
             alert_reason=None,
-            now=ref_now,
+            now=finish_now,
         )
         return res
 
     error_code = str(res.get("error_code") or "INTERNAL_ERROR")
     error_message = str(res.get("message") or "研报暂时生成失败，请稍后重试。")
-    stores.intel_reports.update_one(
-        {"report_id": report_id, "user_id": req.user_id},
+    update_res = stores.intel_reports.update_one(
+        terminal_filter,
         {
             "$set": {
                 "status": "failed",
+                "lease_expires_at": None,
                 "error_code": error_code,
                 "error_message": error_message,
-                "updated_at": ref_now,
+                "updated_at": finish_now,
             }
         },
     )
-    _refund_report_quota(stores, report_id=report_id, user_id=req.user_id, now=ref_now)
+    if int(getattr(update_res, "modified_count", 0) or 0) != 1:
+        logger.warning(
+            "Async report failure CAS missed (superseded) report_id=%s generation_id=%s",
+            report_id,
+            req.generation_id or "<legacy>",
+        )
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "stale_terminal_write",
+            "report_id": report_id,
+        }
+    _refund_report_quota(
+        stores,
+        report_id=report_id,
+        user_id=req.user_id,
+        now=finish_now,
+        generation_id=req.generation_id,
+    )
     safe_title = (
         "AI 专题研报"
         if error_code == "SENSITIVE_CONTENT_BLOCKED"
@@ -943,6 +1321,6 @@ def process_async_intel_report(
         summary_lead=error_message,
         error_message=error_message,
         alert_reason=error_code,
-        now=ref_now,
+        now=finish_now,
     )
     return res

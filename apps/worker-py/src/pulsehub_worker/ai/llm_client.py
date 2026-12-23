@@ -25,6 +25,7 @@ class LlmClient(Protocol):
         model: str,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        timeout: float | None = None,
     ) -> str | dict[str, Any]: ...
 
 
@@ -53,6 +54,7 @@ class DeepSeekLlmClient:
                 base_url=self.settings.deepseek_base_url,
                 api_key=self.settings.deepseek_api_key or "missing-key",
                 timeout=90.0,
+                max_retries=1,
             )
         return self._client
 
@@ -64,6 +66,7 @@ class DeepSeekLlmClient:
         model: str,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        timeout: float | None = None,
     ) -> str | dict[str, Any]:
         self.last_usage = None
         self.last_finish_reason = None
@@ -79,6 +82,8 @@ class DeepSeekLlmClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if timeout is not None:
+            kwargs["timeout"] = float(timeout)
         if "reasoner" not in model.lower():
             kwargs["temperature"] = temperature
             kwargs["response_format"] = {"type": "json_object"}

@@ -63,6 +63,10 @@ def _match_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
             if not any(_match_filter(doc, sub) for sub in expected):
                 return False
             continue
+        if key == "$and":
+            if not all(_match_filter(doc, sub) for sub in expected):
+                return False
+            continue
         actual = _get_nested(doc, key)
         if isinstance(expected, dict):
             for op, val in expected.items():

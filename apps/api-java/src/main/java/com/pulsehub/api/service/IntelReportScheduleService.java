@@ -311,6 +311,7 @@ public class IntelReportScheduleService {
                 ? claimed.workspaceId()
                 : ((owner.workspaceId() != null && !owner.workspaceId().isBlank()) ? owner.workspaceId() : owner.userId());
         String reportId = "rpt_" + randomHex(6);
+        String generationId = IntelReportService.newGenerationId();
         String placeholderTitle = IntelReportService.buildPlaceholderTitle(
                 claimed.name(), template.templateType(), template.templateName());
 
@@ -351,6 +352,8 @@ public class IntelReportScheduleService {
                 template.customTone(),
                 IntelReportDocument.TRIGGER_SCHEDULED,
                 Boolean.TRUE.equals(claimed.reportScheduleNotifyExternal()),
+                null,
+                generationId,
                 null
         );
         IntelReportDocument saved = reportRepository.save(doc);
@@ -380,8 +383,23 @@ public class IntelReportScheduleService {
             return;
         }
 
-        // Fail-Closed verification before external push.
-        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, claimed.title(), claimed.executiveSummary())) {
+        // Fail-Closed verification before external push:
+        // 1) All source events must still exist and remain safety_status == "passed".
+        // 2) Report content pushed externally must pass sensitive word guard & investment advice check.
+        List<String> sourceEventIds = claimed.sourceEventIds();
+        if (sourceEventIds == null || sourceEventIds.isEmpty()) {
+            log.warn("Blocked external notification for completed scheduled report without source events report_id={}",
+                    claimed.reportId());
+            return;
+        }
+        Set<String> blockedOrMissing = IntelReportService.findBlockedOrMissingEventIds(
+                sourceEventIds, rules, eventRepository, eventClusterRepository);
+        if (!blockedOrMissing.isEmpty()) {
+            log.warn("Blocked external notification for completed scheduled report due to non-passed source events report_id={} blocked_count={}",
+                    claimed.reportId(), blockedOrMissing.size());
+            return;
+        }
+        if (hasUnsafeExternalReportContent(claimed, rules)) {
             log.warn("Blocked external notification for completed scheduled report due to safety guard report_id={}",
                     claimed.reportId());
             return;
@@ -596,9 +614,13 @@ public class IntelReportScheduleService {
             log.warn("Failed to publish scheduled report request report_id={} error={}",
                     saved.reportId(), ex.getMessage());
             try {
+                Criteria rollbackCriteria = Criteria.where("report_id").is(saved.reportId())
+                        .and("user_id").is(userId);
+                if (saved.generationId() != null && !saved.generationId().isBlank()) {
+                    rollbackCriteria = rollbackCriteria.and("generation_id").is(saved.generationId());
+                }
                 mongoTemplate.updateFirst(
-                        Query.query(Criteria.where("report_id").is(saved.reportId())
-                                .and("user_id").is(userId)),
+                        Query.query(rollbackCriteria),
                         new Update()
                                 .set("status", IntelReportDocument.STATUS_FAILED)
                                 .set("error_code", ErrorCode.DEPENDENCY_UNAVAILABLE.name())
@@ -701,6 +723,50 @@ public class IntelReportScheduleService {
         }
         sb.append("查看全文：").append(reportUrl);
         return sb.toString();
+    }
+
+    private static boolean hasUnsafeExternalReportContent(
+            IntelReportDocument report,
+            DynamicRulesSnapshot rules
+    ) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                rules, report.title(), report.executiveSummary(), report.radarName())) {
+            return true;
+        }
+        if (BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(report.title(), rules)
+                || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(report.executiveSummary(), rules)
+                || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(report.radarName(), rules)) {
+            return true;
+        }
+        if (report.sections() != null) {
+            for (IntelReportDocument.ReportSection section : report.sections()) {
+                if (section == null) {
+                    continue;
+                }
+                if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, section.heading(), section.content())
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(section.heading(), rules)
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(section.content(), rules)) {
+                    return true;
+                }
+                if (section.bulletPoints() != null) {
+                    for (IntelReportDocument.ReportBulletPoint bp : section.bulletPoints()) {
+                        if (bp != null && (BuiltInSensitiveWordGuard.hasHardBlockSignal(bp.text(), rules)
+                                || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(bp.text(), rules))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if (report.keyTakeaways() != null) {
+            for (IntelReportDocument.ReportBulletPoint bp : report.keyTakeaways()) {
+                if (bp != null && (BuiltInSensitiveWordGuard.hasHardBlockSignal(bp.text(), rules)
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(bp.text(), rules))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static String truncate(String text, int maxLen) {

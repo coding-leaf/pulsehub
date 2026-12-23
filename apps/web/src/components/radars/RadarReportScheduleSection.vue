@@ -2,9 +2,14 @@
 import { computed } from 'vue';
 import type { RadarReportScheduleFrequency } from '@/types/radars';
 import {
+  MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH,
+  REPORT_LENGTH_TIER_OPTIONS,
   REPORT_TEMPLATE_OPTIONS,
+  REPORT_WRITING_STYLE_OPTIONS,
+  type ReportLengthTier,
   type ReportTemplateItem,
   type ReportTemplateType,
+  type ReportWritingStyle,
 } from '@/types/reports';
 
 const CUSTOM_PREFIX = 'custom:';
@@ -16,6 +21,9 @@ const props = defineProps<{
   scheduleTime: string;
   templateType: ReportTemplateType;
   customTemplateId: string | null;
+  writingStyle: ReportWritingStyle;
+  lengthTier: ReportLengthTier;
+  customStyleNote: string;
   notifyExternal: boolean;
   customTemplates: ReportTemplateItem[];
 }>();
@@ -26,6 +34,9 @@ const emit = defineEmits<{
   'update:scheduleTime': [value: string];
   'update:templateType': [value: ReportTemplateType];
   'update:customTemplateId': [value: string | null];
+  'update:writingStyle': [value: ReportWritingStyle];
+  'update:lengthTier': [value: ReportLengthTier];
+  'update:customStyleNote': [value: string];
   'update:notifyExternal': [value: boolean];
 }>();
 
@@ -69,6 +80,10 @@ function handleTemplateChange(ev: Event): void {
 
 function handleNotifyChange(ev: Event): void {
   emit('update:notifyExternal', (ev.target as HTMLInputElement).checked);
+}
+
+function handleCustomStyleNoteInput(ev: Event): void {
+  emit('update:customStyleNote', (ev.target as HTMLTextAreaElement).value);
 }
 </script>
 
@@ -163,6 +178,78 @@ function handleNotifyChange(ev: Event): void {
       >
         原自定义模板已删除，未更换时将按行业周报生成
       </p>
+
+      <div class="space-y-1.5">
+        <span class="block text-[11px] font-medium text-[var(--ph-text-secondary)]">写作风格</span>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            v-for="opt in REPORT_WRITING_STYLE_OPTIONS"
+            :key="opt.value"
+            type="button"
+            :aria-pressed="writingStyle === opt.value"
+            :data-testid="`report-schedule-writing-style-${opt.value}`"
+            :class="[
+              'rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
+              writingStyle === opt.value
+                ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
+            ]"
+            @click="emit('update:writingStyle', opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <span class="block text-[11px] font-medium text-[var(--ph-text-secondary)]">篇幅深度</span>
+        <div
+          class="grid grid-cols-3 gap-1 rounded-lg bg-[var(--ph-surface-recessed)] p-0.5"
+          role="group"
+          aria-label="定时研报篇幅深度"
+        >
+          <button
+            v-for="tier in REPORT_LENGTH_TIER_OPTIONS"
+            :key="tier.value"
+            type="button"
+            :aria-pressed="lengthTier === tier.value"
+            :data-testid="`report-schedule-length-tier-${tier.value}`"
+            :class="[
+              'rounded-md px-2 py-1 text-xs font-medium transition-colors',
+              lengthTier === tier.value
+                ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-accent)] shadow-xs'
+                : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+            ]"
+            @click="emit('update:lengthTier', tier.value)"
+          >
+            {{ tier.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <label
+            :for="`${idPrefix}-report-custom-style-note`"
+            class="text-[11px] font-medium text-[var(--ph-text-secondary)]"
+          >
+            补充风格要求（可选）
+          </label>
+          <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
+            {{ customStyleNote.length }} / {{ MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH }}
+          </span>
+        </div>
+        <textarea
+          :id="`${idPrefix}-report-custom-style-note`"
+          :value="customStyleNote"
+          rows="2"
+          :maxlength="MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH"
+          data-testid="report-schedule-custom-style-note"
+          placeholder="例如：面向产品团队，精简背景，直给动作建议"
+          class="ph-input w-full rounded-lg bg-[var(--ph-surface)] px-2.5 py-1.5 text-xs"
+          @input="handleCustomStyleNoteInput"
+        />
+      </div>
 
       <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ph-text-secondary)]">
         <input

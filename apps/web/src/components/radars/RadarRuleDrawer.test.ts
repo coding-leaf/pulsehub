@@ -534,6 +534,9 @@ describe('RadarRuleDrawer', () => {
           report_schedule_time: body.report_schedule_time,
           report_schedule_template_type: body.report_schedule_template_type,
           report_schedule_custom_template_id: body.report_schedule_custom_template_id,
+          report_schedule_writing_style: body.report_schedule_writing_style,
+          report_schedule_length_tier: body.report_schedule_length_tier,
+          report_schedule_custom_style_note: body.report_schedule_custom_style_note,
           report_schedule_notify_external: body.report_schedule_notify_external,
           created_at: '2026-12-24T00:00:00Z',
           updated_at: '2026-12-24T00:00:00Z',
@@ -572,6 +575,19 @@ describe('RadarRuleDrawer', () => {
     tplSelect.value = 'custom:tpl_rpt_custom';
     tplSelect.dispatchEvent(new Event('change'));
 
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="report-schedule-writing-style-newsletter"]')
+      ?.click();
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="report-schedule-length-tier-concise"]')
+      ?.click();
+
+    const styleNoteInput = document.body.querySelector<HTMLTextAreaElement>(
+      '[data-testid="report-schedule-custom-style-note"]',
+    )!;
+    styleNoteInput.value = '  面向产品团队，直给要点  ';
+    styleNoteInput.dispatchEvent(new Event('input'));
+
     const notifyCheckbox = document.body.querySelector<HTMLInputElement>(
       '[data-testid="report-schedule-notify-external"]',
     )!;
@@ -589,6 +605,75 @@ describe('RadarRuleDrawer', () => {
     expect(captured.posted?.report_schedule_time).toBe('10:30');
     expect(captured.posted?.report_schedule_template_type).toBe('custom');
     expect(captured.posted?.report_schedule_custom_template_id).toBe('tpl_rpt_custom');
+    expect(captured.posted?.report_schedule_writing_style).toBe('newsletter');
+    expect(captured.posted?.report_schedule_length_tier).toBe('concise');
+    expect(captured.posted?.report_schedule_custom_style_note).toBe('面向产品团队，直给要点');
     expect(captured.posted?.report_schedule_notify_external).toBe(true);
+  });
+
+  it('loads and preserves existing scheduled report personalization when editing a radar', async () => {
+    const captured: { patched?: Record<string, unknown> } = {};
+    const existingRadar: RadarItem = {
+      radar_id: 'rdr_edit_1',
+      name: '芯片动态追踪',
+      semantic_query: '关注先进制程与晶圆厂动态',
+      keywords: ['芯片'],
+      entities: [],
+      channel_keys: [],
+      min_match_score: 0.62,
+      enabled: true,
+      report_schedule_enabled: true,
+      report_schedule_frequency: 'weekly_monday',
+      report_schedule_time: '08:30',
+      report_schedule_template_type: 'weekly_brief',
+      report_schedule_custom_template_id: null,
+      report_schedule_writing_style: 'plain',
+      report_schedule_length_tier: 'deep',
+      report_schedule_custom_style_note: '多做行业术语解释',
+      report_schedule_notify_external: false,
+      created_at: '2026-12-20T00:00:00Z',
+      updated_at: '2026-12-20T00:00:00Z',
+    };
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
+      if (url === '/api/v1/reports/templates') return jsonResponse({ items: [] });
+      if (url === '/api/v1/radars/rdr_edit_1' && method === 'PATCH') {
+        captured.patched = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonResponse({ ...existingRadar, ...captured.patched });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    mountDrawer({ radar: existingRadar });
+    await flushPromises();
+
+    expect(
+      document.body
+        .querySelector('[data-testid="report-schedule-writing-style-plain"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      document.body
+        .querySelector('[data-testid="report-schedule-length-tier-deep"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      document.body.querySelector<HTMLTextAreaElement>(
+        '[data-testid="report-schedule-custom-style-note"]',
+      )?.value,
+    ).toBe('多做行业术语解释');
+
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    expect(captured.patched?.report_schedule_writing_style).toBe('plain');
+    expect(captured.patched?.report_schedule_length_tier).toBe('deep');
+    expect(captured.patched?.report_schedule_custom_style_note).toBe('多做行业术语解释');
   });
 });

@@ -93,11 +93,24 @@ public class IntelReportService {
     );
     public static final String TEMPLATE_CUSTOM = "custom";
     public static final Set<String> VALID_SOURCE_MODES = Set.of("events", "radar");
+    public static final String DEFAULT_LENGTH_TIER = IntelReportDocument.DEFAULT_LENGTH_TIER;
+    public static final Set<String> VALID_WRITING_STYLES = Set.of(
+            "executive",
+            "analyst",
+            "newsletter",
+            "plain"
+    );
+    public static final Set<String> VALID_LENGTH_TIERS = Set.of(
+            "concise",
+            "standard",
+            "deep"
+    );
     public static final String REDACTED_PLACEHOLDER = "该关联事件已下线，相关内容已依规遮蔽";
     public static final String REDACTED_SECTION_CONTENT = "该段落涉及已下线或受限内容，已依规遮蔽";
     public static final String REDACTED_SUMMARY_FALLBACK = "部分关联事件已下线，相关摘要已依规遮蔽";
     public static final int MAX_REPORT_EVENTS = 12;
-    public static final int MAX_FOCUS_NOTE_LENGTH = 500;
+    public static final int MAX_FOCUS_NOTE_LENGTH = 400;
+    public static final int MAX_CUSTOM_STYLE_NOTE_LENGTH = 200;
     public static final int MAX_TITLE_LENGTH = 160;
     public static final int MAX_USER_NOTES_LENGTH = 4000;
     private static final int MIN_PASSCODE_LENGTH = 4;
@@ -276,7 +289,9 @@ public class IntelReportService {
                             doc.updatedAt(),
                             doc.customTemplateId(),
                             sanitizeOptionalTemplateName(doc.templateName(), rules),
-                            doc.effectiveTriggerType()
+                            doc.effectiveTriggerType(),
+                            doc.writingStyle(),
+                            doc.effectiveLengthTier()
                     );
                 })
                 .toList();
@@ -291,6 +306,9 @@ public class IntelReportService {
         String templateType = requireTemplateType(request.templateType());
         String sourceMode = requireSourceMode(request.sourceMode());
         String focusNote = normalizeOptionalText(request.focusNote(), MAX_FOCUS_NOTE_LENGTH, "focus_note");
+        String writingStyle = normalizeWritingStyle(request.writingStyle(), "writing_style");
+        String lengthTier = normalizeLengthTier(request.lengthTier(), "length_tier");
+        String customStyleNote = normalizeCustomStyleNote(request.customStyleNote(), "custom_style_note");
         DynamicRulesSnapshot rules = dynamicRules();
 
         String customTemplateId = null;
@@ -328,6 +346,9 @@ public class IntelReportService {
         // Sensitive & investment advice check BEFORE rate-limit, quota, and queue enqueue.
         if (focusNote != null) {
             ReportTemplateService.assertFieldAllowed(focusNote, "关注重点", rules);
+        }
+        if (customStyleNote != null) {
+            ReportTemplateService.assertFieldAllowed(customStyleNote, "自定义写作风格", rules);
         }
 
         String sourceRadarId = null;
@@ -420,7 +441,10 @@ public class IntelReportService {
                 false,
                 null,
                 generationId,
-                null
+                null,
+                writingStyle,
+                lengthTier,
+                customStyleNote
         );
         IntelReportDocument saved = reportRepository.save(doc);
         publishReportRequestOrRollback(saved, user.userId(), quotaDay);
@@ -445,6 +469,7 @@ public class IntelReportService {
                 existing.focusNote(),
                 rules
         );
+        ReportTemplateService.assertFieldAllowed(existing.customStyleNote(), "自定义写作风格", rules);
         ReportTemplateService.assertFieldAllowed(existing.radarName(), "雷达名称", rules);
         List<String> eventIds = existing.sourceEventIds();
         if (eventIds == null || eventIds.isEmpty()) {
@@ -841,6 +866,11 @@ public class IntelReportService {
                 : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.focusNote(), rules)
                         ? "该关注重点涉及受限内容，已依规遮蔽"
                         : BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.focusNote()));
+        String safeCustomStyleNote = doc.customStyleNote() == null
+                ? null
+                : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.customStyleNote(), rules)
+                        ? "该自定义写作风格涉及受限内容，已依规遮蔽"
+                        : BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.customStyleNote()));
         String safeUserNotes = doc.userNotes() == null
                 ? null
                 : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.userNotes(), rules)
@@ -879,7 +909,10 @@ public class IntelReportService {
                 doc.updatedAt(),
                 doc.customTemplateId(),
                 sanitizeOptionalTemplateName(doc.templateName(), rules),
-                doc.effectiveTriggerType()
+                doc.effectiveTriggerType(),
+                doc.writingStyle(),
+                doc.effectiveLengthTier(),
+                safeCustomStyleNote
         );
         return new SanitizedReportResult(detail, allSourceEventsBlocked);
     }
@@ -1213,6 +1246,38 @@ public class IntelReportService {
         return trimmed;
     }
 
+    public static String normalizeWritingStyle(String raw, String fieldName) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!VALID_WRITING_STYLES.contains(normalized)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    fieldName + " must be one of executive, analyst, newsletter, plain"
+            );
+        }
+        return normalized;
+    }
+
+    public static String normalizeLengthTier(String raw, String fieldName) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_LENGTH_TIER;
+        }
+        String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!VALID_LENGTH_TIERS.contains(normalized)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    fieldName + " must be one of concise, standard, deep"
+            );
+        }
+        return normalized;
+    }
+
+    public static String normalizeCustomStyleNote(String raw, String fieldName) {
+        return normalizeOptionalText(raw, MAX_CUSTOM_STYLE_NOTE_LENGTH, fieldName);
+    }
+
     static String newGenerationId() {
         byte[] bytes = new byte[6];
         GENERATION_RANDOM.nextBytes(bytes);
@@ -1242,6 +1307,15 @@ public class IntelReportService {
         }
         if (doc.customTone() != null && !doc.customTone().isBlank()) {
             payload.put("custom_tone", doc.customTone());
+        }
+        if (doc.writingStyle() != null && !doc.writingStyle().isBlank()) {
+            payload.put("writing_style", doc.writingStyle().trim());
+        }
+        if (doc.lengthTier() != null && !doc.lengthTier().isBlank()) {
+            payload.put("length_tier", doc.lengthTier().trim());
+        }
+        if (doc.customStyleNote() != null && !doc.customStyleNote().isBlank()) {
+            payload.put("custom_style_note", doc.customStyleNote().trim());
         }
         return payload;
     }

@@ -9,7 +9,7 @@ import {
   fetchReportTemplates,
   updateReportTemplate,
 } from '@/services/reports';
-import type { ReportTemplateItem } from '@/types/reports';
+import { MAX_REPORT_FOCUS_NOTE_LENGTH, type ReportTemplateItem } from '@/types/reports';
 
 const MAX_TEMPLATES = 20;
 const MIN_SECTIONS = 2;
@@ -152,8 +152,8 @@ function validateForm(): string | null {
   if (toneGuide.value.trim().length > 200) {
     return '写作口径不能超过 200 个字符';
   }
-  if (defaultFocusNote.value.trim().length > 300) {
-    return '默认关注重点不能超过 300 个字符';
+  if (defaultFocusNote.value.trim().length > MAX_REPORT_FOCUS_NOTE_LENGTH) {
+    return `默认关注重点不能超过 ${MAX_REPORT_FOCUS_NOTE_LENGTH} 个字符`;
   }
   return null;
 }
@@ -492,14 +492,22 @@ function handleClose(): void {
           </div>
 
           <div class="space-y-1">
-            <label for="template-focus-input" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
-              默认关注重点（可选）
-            </label>
+            <div class="flex items-center justify-between gap-2">
+              <label for="template-focus-input" class="block text-xs font-medium text-[var(--ph-text-secondary)]">
+                默认关注重点（可选）
+              </label>
+              <span
+                data-testid="template-focus-count"
+                class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+              >
+                {{ defaultFocusNote.length }} / {{ MAX_REPORT_FOCUS_NOTE_LENGTH }}
+              </span>
+            </div>
             <textarea
               id="template-focus-input"
               v-model="defaultFocusNote"
               rows="2"
-              maxlength="300"
+              :maxlength="MAX_REPORT_FOCUS_NOTE_LENGTH"
               :disabled="saving || atTemplateLimit"
               data-testid="template-focus-input"
               placeholder="例如：优先提炼供给侧变化、监管节点与头部机构动作"

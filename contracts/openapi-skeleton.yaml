@@ -3553,6 +3553,9 @@ components:
           $ref: "#/components/schemas/ReportTemplateType"
           default: weekly_brief
         report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        report_schedule_length_tier: { type: string, enum: [concise, standard, deep], nullable: true, default: standard }
+        report_schedule_custom_style_note: { type: string, nullable: true, maxLength: 200 }
         report_schedule_notify_external: { type: boolean, default: false }
 
     RadarPatchRequest:
@@ -3600,6 +3603,9 @@ components:
         report_schedule_template_type:
           $ref: "#/components/schemas/ReportTemplateType"
         report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        report_schedule_length_tier: { type: string, enum: [concise, standard, deep], nullable: true }
+        report_schedule_custom_style_note: { type: string, nullable: true, maxLength: 200 }
         report_schedule_notify_external: { type: boolean }
 
     RadarItem:
@@ -3654,6 +3660,9 @@ components:
           $ref: "#/components/schemas/ReportTemplateType"
           default: weekly_brief
         report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        report_schedule_length_tier: { type: string, enum: [concise, standard, deep], nullable: true, default: standard }
+        report_schedule_custom_style_note: { type: string, nullable: true, maxLength: 200 }
         report_schedule_notify_external: { type: boolean, default: false }
         last_scheduled_report_day: { type: string, nullable: true }
         last_viewed_at: { type: string, format: date-time, nullable: true }
@@ -6131,7 +6140,7 @@ components:
           maxItems: 6
           items: { type: string, minLength: 2, maxLength: 30 }
         tone_guide: { type: string, nullable: true, maxLength: 200 }
-        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+        default_focus_note: { type: string, nullable: true, maxLength: 400 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -6169,7 +6178,7 @@ components:
           maxItems: 6
           items: { type: string, minLength: 2, maxLength: 30 }
         tone_guide: { type: string, nullable: true, maxLength: 200 }
-        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+        default_focus_note: { type: string, nullable: true, maxLength: 400 }
 
     ReportTemplatePatchRequest:
       type: object
@@ -6182,7 +6191,7 @@ components:
           maxItems: 6
           items: { type: string, minLength: 2, maxLength: 30 }
         tone_guide: { type: string, nullable: true, maxLength: 200 }
-        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+        default_focus_note: { type: string, nullable: true, maxLength: 400 }
 
     DeleteReportTemplatePayload:
       type: object
@@ -6251,6 +6260,8 @@ components:
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
         custom_template_id: { type: string, nullable: true }
         template_name: { type: string, nullable: true }
+        writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        length_tier: { type: string, enum: [concise, standard, deep], nullable: true, default: standard }
         trigger_type: { type: string, enum: [manual, scheduled], default: manual }
         source_mode: { type: string, enum: [events, radar] }
         source_radar_id: { type: string, nullable: true }
@@ -6297,7 +6308,10 @@ components:
           items: { type: string }
           maxItems: 12
         radar_id: { type: string, nullable: true }
-        focus_note: { type: string, nullable: true, maxLength: 500 }
+        focus_note: { type: string, nullable: true, maxLength: 400 }
+        writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        length_tier: { type: string, enum: [concise, standard, deep], nullable: true, default: standard }
+        custom_style_note: { type: string, nullable: true, maxLength: 200 }
 
     UpdateReportRequest:
       type: object
@@ -6333,13 +6347,16 @@ components:
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
         custom_template_id: { type: string, nullable: true }
         template_name: { type: string, nullable: true }
+        writing_style: { type: string, enum: [executive, analyst, newsletter, plain], nullable: true }
+        length_tier: { type: string, enum: [concise, standard, deep], nullable: true, default: standard }
+        custom_style_note: { type: string, nullable: true, maxLength: 200 }
         trigger_type: { type: string, enum: [manual, scheduled], default: manual }
         source_mode: { type: string, enum: [events, radar] }
         source_radar_id: { type: string, nullable: true }
         source_event_ids:
           type: array
           items: { type: string }
-        focus_note: { type: string, nullable: true }
+        focus_note: { type: string, nullable: true, maxLength: 400 }
         executive_summary: { type: string }
         sections:
           type: array

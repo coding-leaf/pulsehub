@@ -133,6 +133,20 @@ class ReportTemplateServiceTest {
                 .isInstanceOf(PulseHubException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Unified default_focus_note cap: 400 allowed, 401 rejected
+        String focus400 = "关".repeat(400);
+        ReportTemplateItem ok400 = service.createTemplate(user, new CreateReportTemplateRequest(
+                "边界模板", null, List.of("章节一", "章节二"), null, focus400
+        ));
+        assertThat(ok400.defaultFocusNote()).hasSize(400);
+
+        assertThatThrownBy(() -> service.createTemplate(user, new CreateReportTemplateRequest(
+                "超长关注模板", null, List.of("章节一", "章节二"), null, "关".repeat(401)
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
     }
 
     @Test

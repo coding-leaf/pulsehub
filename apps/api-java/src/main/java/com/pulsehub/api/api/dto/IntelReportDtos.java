@@ -63,8 +63,40 @@ public final class IntelReportDtos {
             @JsonProperty("updated_at") Instant updatedAt,
             @JsonProperty("custom_template_id") String customTemplateId,
             @JsonProperty("template_name") String templateName,
-            @JsonProperty("trigger_type") String triggerType
+            @JsonProperty("trigger_type") String triggerType,
+            @JsonProperty("writing_style") String writingStyle,
+            @JsonProperty("length_tier") String lengthTier
     ) {
+        public ReportSummaryItem(
+                String reportId,
+                String title,
+                String templateType,
+                String sourceMode,
+                String sourceRadarId,
+                int sourceEventCount,
+                String executiveSummary,
+                String model,
+                int totalTokens,
+                double costUsd,
+                double costCny,
+                long activeShareCount,
+                String status,
+                String errorCode,
+                String errorMessage,
+                Instant createdAt,
+                Instant updatedAt,
+                String customTemplateId,
+                String templateName,
+                String triggerType
+        ) {
+            this(
+                    reportId, title, templateType, sourceMode, sourceRadarId, sourceEventCount,
+                    executiveSummary, model, totalTokens, costUsd, costCny, activeShareCount,
+                    status, errorCode, errorMessage, createdAt, updatedAt,
+                    customTemplateId, templateName, triggerType, null, "standard"
+            );
+        }
+
         public ReportSummaryItem(
                 String reportId,
                 String title,
@@ -109,8 +141,22 @@ public final class IntelReportDtos {
             @JsonProperty("event_ids") List<String> eventIds,
             @JsonProperty("radar_id") String radarId,
             @JsonProperty("focus_note") String focusNote,
-            @JsonProperty("custom_template_id") String customTemplateId
+            @JsonProperty("custom_template_id") String customTemplateId,
+            @JsonProperty("writing_style") String writingStyle,
+            @JsonProperty("length_tier") String lengthTier,
+            @JsonProperty("custom_style_note") String customStyleNote
     ) {
+        public GenerateReportRequest(
+                String templateType,
+                String sourceMode,
+                List<String> eventIds,
+                String radarId,
+                String focusNote,
+                String customTemplateId
+        ) {
+            this(templateType, sourceMode, eventIds, radarId, focusNote, customTemplateId, null, null, null);
+        }
+
         public GenerateReportRequest(
                 String templateType,
                 String sourceMode,
@@ -158,8 +204,51 @@ public final class IntelReportDtos {
             @JsonProperty("updated_at") Instant updatedAt,
             @JsonProperty("custom_template_id") String customTemplateId,
             @JsonProperty("template_name") String templateName,
-            @JsonProperty("trigger_type") String triggerType
+            @JsonProperty("trigger_type") String triggerType,
+            @JsonProperty("writing_style") String writingStyle,
+            @JsonProperty("length_tier") String lengthTier,
+            @JsonProperty("custom_style_note") String customStyleNote
     ) {
+        public ReportDetailResponse(
+                String reportId,
+                String title,
+                String templateType,
+                String sourceMode,
+                String sourceRadarId,
+                List<String> sourceEventIds,
+                String focusNote,
+                String executiveSummary,
+                List<ReportSectionDto> sections,
+                List<ReportBulletPointDto> keyTakeaways,
+                List<ReportCitationDto> citations,
+                String userNotes,
+                String model,
+                int promptTokens,
+                int completionTokens,
+                int totalTokens,
+                double costUsd,
+                double costCny,
+                int redactedEventCount,
+                String redactedNotice,
+                String status,
+                String errorCode,
+                String errorMessage,
+                Instant createdAt,
+                Instant updatedAt,
+                String customTemplateId,
+                String templateName,
+                String triggerType
+        ) {
+            this(
+                    reportId, title, templateType, sourceMode, sourceRadarId, sourceEventIds,
+                    focusNote, executiveSummary, sections, keyTakeaways, citations, userNotes,
+                    model, promptTokens, completionTokens, totalTokens, costUsd, costCny,
+                    redactedEventCount, redactedNotice, status, errorCode, errorMessage,
+                    createdAt, updatedAt, customTemplateId, templateName, triggerType,
+                    null, "standard", null
+            );
+        }
+
         public ReportDetailResponse(
                 String reportId,
                 String title,

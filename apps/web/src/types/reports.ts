@@ -15,6 +15,65 @@ export type ReportStatus = 'queued' | 'generating' | 'completed' | 'failed';
 
 export type ReportShareStatus = 'active' | 'revoked';
 
+export type ReportWritingStyle = 'executive' | 'analyst' | 'newsletter' | 'plain';
+
+export type ReportLengthTier = 'concise' | 'standard' | 'deep';
+
+export const MAX_REPORT_FOCUS_NOTE_LENGTH = 400;
+export const MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH = 200;
+
+export interface ReportWritingStyleMeta {
+  value: ReportWritingStyle;
+  label: string;
+  hint: string;
+}
+
+export const REPORT_WRITING_STYLE_OPTIONS: ReportWritingStyleMeta[] = [
+  {
+    value: 'executive',
+    label: '高管决策版',
+    hint: '结论前置，聚焦关键判断与决策影响',
+  },
+  {
+    value: 'analyst',
+    label: '深度研究版',
+    hint: '论据翔实，侧重因果链条与交叉印证',
+  },
+  {
+    value: 'newsletter',
+    label: '行业简讯版',
+    hint: '节奏明快，适合团队周报与快览同步',
+  },
+  {
+    value: 'plain',
+    label: '通俗解读版',
+    hint: '浅显直白，用日常语言解释专业脉络',
+  },
+];
+
+export interface ReportLengthTierMeta {
+  value: ReportLengthTier;
+  label: string;
+}
+
+export const REPORT_LENGTH_TIER_OPTIONS: ReportLengthTierMeta[] = [
+  { value: 'concise', label: '精简速览' },
+  { value: 'standard', label: '标准研报' },
+  { value: 'deep', label: '深度长文' },
+];
+
+export function resolveWritingStyleLabel(style?: ReportWritingStyle | string | null): string | null {
+  if (!style) return null;
+  const found = REPORT_WRITING_STYLE_OPTIONS.find((item) => item.value === style);
+  return found ? found.label : null;
+}
+
+export function resolveLengthTierLabel(tier?: ReportLengthTier | string | null): string | null {
+  if (!tier) return null;
+  const found = REPORT_LENGTH_TIER_OPTIONS.find((item) => item.value === tier);
+  return found ? found.label : null;
+}
+
 export interface ReportTemplateMeta {
   value: ReportTemplateType;
   label: string;
@@ -115,6 +174,9 @@ export interface ReportSummaryItem {
   custom_template_id?: string | null;
   template_name?: string | null;
   trigger_type?: ReportTriggerType;
+  writing_style?: ReportWritingStyle | null;
+  length_tier?: ReportLengthTier | null;
+  custom_style_note?: string | null;
   source_mode: ReportSourceMode;
   source_radar_id?: string | null;
   source_event_count: number;
@@ -145,6 +207,9 @@ export interface ReportDetailResponse {
   custom_template_id?: string | null;
   template_name?: string | null;
   trigger_type?: ReportTriggerType;
+  writing_style?: ReportWritingStyle | null;
+  length_tier?: ReportLengthTier | null;
+  custom_style_note?: string | null;
   source_mode: ReportSourceMode;
   source_radar_id?: string | null;
   source_event_ids: string[];
@@ -176,6 +241,9 @@ export interface GenerateReportRequest {
   event_ids?: string[];
   radar_id?: string | null;
   focus_note?: string | null;
+  writing_style?: ReportWritingStyle | null;
+  length_tier?: ReportLengthTier | null;
+  custom_style_note?: string | null;
 }
 
 export interface UpdateReportRequest {

@@ -6,6 +6,7 @@ import com.pulsehub.api.api.dto.RadarPatchRequest;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarUpsertRequest;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.NotificationChannelDocument;
@@ -184,6 +185,16 @@ public class RadarService {
         );
         assertRadarRuleNotEmpty(semanticQuery, keywords, entities);
         assertRadarFieldsAllowed(name, semanticQuery, keywords, entities, excludeKeywords);
+        String reportScheduleWritingStyle = IntelReportService.normalizeWritingStyle(
+                request.reportScheduleWritingStyle(), "report_schedule_writing_style");
+        String reportScheduleLengthTier = IntelReportService.normalizeLengthTier(
+                request.reportScheduleLengthTier(), "report_schedule_length_tier");
+        String reportScheduleCustomStyleNote = IntelReportService.normalizeCustomStyleNote(
+                request.reportScheduleCustomStyleNote(), "report_schedule_custom_style_note");
+        if (reportScheduleCustomStyleNote != null) {
+            ReportTemplateService.assertFieldAllowed(
+                    reportScheduleCustomStyleNote, "定时研报自定义写作风格", dynamicRules());
+        }
 
         List<String> notificationChannelIds = validateNotificationChannelIds(
                 user.userId(), sanitizeList(request.notificationChannelIds())
@@ -255,7 +266,10 @@ public class RadarService {
                 reportScheduleTemplateType,
                 reportScheduleCustomTemplateId,
                 reportScheduleNotifyExternal,
-                null
+                null,
+                reportScheduleWritingStyle,
+                reportScheduleLengthTier,
+                reportScheduleCustomStyleNote
         );
         RadarRuleDocument saved = radarRuleRepository.save(doc);
         publishSyncEvent("radar.upserted", saved);
@@ -338,6 +352,22 @@ public class RadarService {
         boolean reportScheduleNotifyExternal = request.reportScheduleNotifyExternal() != null
                 ? request.reportScheduleNotifyExternal()
                 : Boolean.TRUE.equals(existing.reportScheduleNotifyExternal());
+        String reportScheduleWritingStyle = request.reportScheduleWritingStyle() != null
+                ? IntelReportService.normalizeWritingStyle(
+                        request.reportScheduleWritingStyle(), "report_schedule_writing_style")
+                : existing.reportScheduleWritingStyle();
+        String reportScheduleLengthTier = request.reportScheduleLengthTier() != null
+                ? IntelReportService.normalizeLengthTier(
+                        request.reportScheduleLengthTier(), "report_schedule_length_tier")
+                : existing.effectiveReportScheduleLengthTier();
+        String reportScheduleCustomStyleNote = request.reportScheduleCustomStyleNote() != null
+                ? IntelReportService.normalizeCustomStyleNote(
+                        request.reportScheduleCustomStyleNote(), "report_schedule_custom_style_note")
+                : existing.reportScheduleCustomStyleNote();
+        if (request.reportScheduleCustomStyleNote() != null && reportScheduleCustomStyleNote != null) {
+            ReportTemplateService.assertFieldAllowed(
+                    reportScheduleCustomStyleNote, "定时研报自定义写作风格", dynamicRules());
+        }
 
         boolean matchingCriteriaChanged = request.semanticQuery() != null
                 || request.keywords() != null
@@ -387,7 +417,10 @@ public class RadarService {
                 reportScheduleTemplateType,
                 reportScheduleCustomTemplateId,
                 reportScheduleNotifyExternal,
-                existing.lastScheduledReportDay()
+                existing.lastScheduledReportDay(),
+                reportScheduleWritingStyle,
+                reportScheduleLengthTier,
+                reportScheduleCustomStyleNote
         );
         RadarRuleDocument saved = radarRuleRepository.save(updated);
         publishSyncEvent("radar.upserted", saved);
@@ -505,6 +538,12 @@ public class RadarService {
                     "输入内容「" + fieldLabel + "」包含受限或违规词汇，请修改后重试"
             );
         }
+    }
+
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
     }
 
     private static List<String> sanitizeList(List<String> items) {
@@ -640,6 +679,11 @@ public class RadarService {
         List<String> safeExcludeKeywords = safeList(doc.excludeKeywords()).stream()
                 .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
                 .toList();
+        String safeReportCustomStyleNote = doc.reportScheduleCustomStyleNote() == null
+                ? null
+                : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.reportScheduleCustomStyleNote())
+                        ? "该自定义写作风格涉及受限内容，已依规遮蔽"
+                        : BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.reportScheduleCustomStyleNote()));
         return new RadarResponse(
                 doc.radarId(),
                 safeName,
@@ -673,7 +717,10 @@ public class RadarService {
                 doc.effectiveReportScheduleTemplateType(),
                 doc.reportScheduleCustomTemplateId(),
                 Boolean.TRUE.equals(doc.reportScheduleNotifyExternal()),
-                doc.lastScheduledReportDay()
+                doc.lastScheduledReportDay(),
+                doc.reportScheduleWritingStyle(),
+                doc.effectiveReportScheduleLengthTier(),
+                safeReportCustomStyleNote
         );
     }
 }

@@ -39,7 +39,7 @@ public class ReportTemplateService {
     public static final int MIN_SECTION_LENGTH = 2;
     public static final int MAX_SECTION_LENGTH = 30;
     public static final int MAX_TONE_GUIDE_LENGTH = 200;
-    public static final int MAX_DEFAULT_FOCUS_NOTE_LENGTH = 300;
+    public static final int MAX_DEFAULT_FOCUS_NOTE_LENGTH = 400;
 
     private final ReportTemplateRepository templateRepository;
     private final UserRepository userRepository;

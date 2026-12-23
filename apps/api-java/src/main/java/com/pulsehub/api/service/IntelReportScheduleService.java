@@ -308,6 +308,9 @@ public class IntelReportScheduleService {
         }
 
         ResolvedTemplate template = resolveTemplateWithFallback(claimed, rules);
+        String writingStyle = normalizeScheduleWritingStyle(claimed.reportScheduleWritingStyle());
+        String lengthTier = normalizeScheduleLengthTier(claimed.effectiveReportScheduleLengthTier());
+        String customStyleNote = resolveScheduleCustomStyleNote(claimed, rules);
         String workspaceId = (claimed.workspaceId() != null && !claimed.workspaceId().isBlank())
                 ? claimed.workspaceId()
                 : ((owner.workspaceId() != null && !owner.workspaceId().isBlank()) ? owner.workspaceId() : owner.userId());
@@ -355,7 +358,10 @@ public class IntelReportScheduleService {
                 Boolean.TRUE.equals(claimed.reportScheduleNotifyExternal()),
                 null,
                 generationId,
-                null
+                null,
+                writingStyle,
+                lengthTier,
+                customStyleNote
         );
         IntelReportDocument saved = reportRepository.save(doc);
         publishOrRollback(saved, owner.userId(), quotaDay, nowInstant);
@@ -562,6 +568,45 @@ public class IntelReportScheduleService {
                 })
                 .limit(IntelReportService.MAX_REPORT_EVENTS)
                 .toList();
+    }
+
+    private static String normalizeScheduleWritingStyle(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return IntelReportService.VALID_WRITING_STYLES.contains(normalized) ? normalized : null;
+    }
+
+    private static String normalizeScheduleLengthTier(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return IntelReportService.DEFAULT_LENGTH_TIER;
+        }
+        String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return IntelReportService.VALID_LENGTH_TIERS.contains(normalized)
+                ? normalized
+                : IntelReportService.DEFAULT_LENGTH_TIER;
+    }
+
+    private String resolveScheduleCustomStyleNote(RadarRuleDocument radar, DynamicRulesSnapshot rules) {
+        String raw = radar.reportScheduleCustomStyleNote();
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > IntelReportService.MAX_CUSTOM_STYLE_NOTE_LENGTH) {
+            log.warn("Scheduled report custom_style_note exceeded max length, degrading to null radar_id={}",
+                    radar.radarId());
+            return null;
+        }
+        try {
+            ReportTemplateService.assertFieldAllowed(trimmed, "定时研报自定义写作风格", rules);
+        } catch (PulseHubException ex) {
+            log.warn("Scheduled report custom_style_note failed safety check, degrading to null radar_id={}",
+                    radar.radarId());
+            return null;
+        }
+        return trimmed;
     }
 
     private ResolvedTemplate resolveTemplateWithFallback(RadarRuleDocument radar, DynamicRulesSnapshot rules) {

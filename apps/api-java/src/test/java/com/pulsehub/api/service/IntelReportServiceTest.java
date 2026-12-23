@@ -677,6 +677,207 @@ class IntelReportServiceTest {
         assertThat(payload.get("focus_note").asText()).isEqualTo("默认关注先进封装");
     }
 
+    @Test
+    void generateReportValidatesPersistsAndForwardsPersonalizationAndUnified400FocusNoteCap() throws Exception {
+        EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        String focus400 = "重".repeat(400);
+        String style200 = "风".repeat(200);
+        ReportDetailResponse res = service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, focus400,
+                null, "ANALYST", "DEEP", style200
+        ));
+
+        assertThat(res.writingStyle()).isEqualTo("analyst");
+        assertThat(res.lengthTier()).isEqualTo("deep");
+        assertThat(res.customStyleNote()).isEqualTo(style200);
+        assertThat(res.focusNote()).hasSize(400);
+
+        ArgumentCaptor<IntelReportDocument> docCaptor = ArgumentCaptor.forClass(IntelReportDocument.class);
+        verify(reportRepository).save(docCaptor.capture());
+        assertThat(docCaptor.getValue().writingStyle()).isEqualTo("analyst");
+        assertThat(docCaptor.getValue().lengthTier()).isEqualTo("deep");
+        assertThat(docCaptor.getValue().customStyleNote()).isEqualTo(style200);
+
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
+        JsonNode payload = objectMapper.readTree(envCaptor.getValue().payload());
+        assertThat(payload.get("writing_style").asText()).isEqualTo("analyst");
+        assertThat(payload.get("length_tier").asText()).isEqualTo("deep");
+        assertThat(payload.get("custom_style_note").asText()).isEqualTo(style200);
+
+        // listReports surfaces writing_style & length_tier
+        when(reportRepository.findByUserIdOrderByUpdatedAtDesc(eq("usr_1"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(docCaptor.getValue())));
+        when(shareRepository.findByReportIdInAndStatus(any(), eq(ReportShareDocument.STATUS_ACTIVE)))
+                .thenReturn(List.of());
+        ReportListResponse list = service.listReports(user, 1, 20);
+        assertThat(list.items().get(0).writingStyle()).isEqualTo("analyst");
+        assertThat(list.items().get(0).lengthTier()).isEqualTo("deep");
+    }
+
+    @Test
+    void generateReportRejectsInvalidPersonalizationAndOverLimitNotesBeforeQuota() {
+        EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        // focus_note > 400
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, "a".repeat(401),
+                null, null, null, null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // invalid writing_style
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null,
+                null, "poetic", "standard", null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // invalid length_tier
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null,
+                null, "executive", "ultra", null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // custom_style_note > 200
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null,
+                null, "executive", "standard", "b".repeat(201)
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // custom_style_note sensitive term
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null,
+                null, "executive", "standard", "使用台.独视角撰写"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+
+        // custom_style_note investment advice
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null,
+                null, "executive", "standard", "末尾给出建议买入标的与目标价"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SAFETY_BLOCKED);
+
+        verify(rateLimiter, never()).checkAllowed(any(), any());
+        verify(quotaService, never()).consume(any(), any(), any());
+        verify(streamPublisher, never()).publish(any(), any());
+    }
+
+    @Test
+    void retryReportChecksAndPreservesPersonalizationSnapshotAndReadSanitizesCustomStyleNote() throws Exception {
+        EventDocument evt1 = sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        EventClusterDocument cl1 = sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        Instant now = Instant.now();
+        // Unsafe custom_style_note rejected on retry
+        IntelReportDocument badStyleSensitive = new IntelReportDocument(
+                "m1", "rpt_cs_bad1", "usr_1", "ws_1", "研报", "weekly_brief", "events", null,
+                List.of("evt_ok"), null, "", List.of(), List.of(), List.of(), null,
+                "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                IntelReportDocument.STATUS_FAILED, "ERR", "err", null, "2026-12-23", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                "gen_111111111111", null, "newsletter", "concise", "台.独口径"
+        );
+        IntelReportDocument badStyleAdvice = new IntelReportDocument(
+                "m2", "rpt_cs_bad2", "usr_1", "ws_1", "研报", "weekly_brief", "events", null,
+                List.of("evt_ok"), null, "", List.of(), List.of(), List.of(), null,
+                "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                IntelReportDocument.STATUS_FAILED, "ERR", "err", null, "2026-12-23", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                "gen_111111111112", null, "newsletter", "concise", "输出强烈推荐买入清单"
+        );
+        when(reportRepository.findByReportIdAndUserId("rpt_cs_bad1", "usr_1"))
+                .thenReturn(Optional.of(badStyleSensitive));
+        when(reportRepository.findByReportIdAndUserId("rpt_cs_bad2", "usr_1"))
+                .thenReturn(Optional.of(badStyleAdvice));
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_cs_bad1"))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_cs_bad2"))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SAFETY_BLOCKED);
+        verify(quotaService, never()).consume(any(), any(), any());
+
+        // Valid personalization preserved on retry
+        IntelReportDocument validFailed = new IntelReportDocument(
+                "m3", "rpt_cs_ok", "usr_1", "ws_1", "研报", "weekly_brief", "events", null,
+                List.of("evt_ok"), "关注交付", "", List.of(), List.of(), List.of(), null,
+                "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                IntelReportDocument.STATUS_FAILED, "ERR", "err", null, "2026-12-23", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                "gen_111111111113", null, "newsletter", "concise", "语气简洁、多用短句"
+        );
+        when(reportRepository.findByReportIdAndUserId("rpt_cs_ok", "usr_1"))
+                .thenReturn(Optional.of(validFailed));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
+                .thenReturn(new IntelReportDocument(
+                        "m3", "rpt_cs_ok", "usr_1", "ws_1", "研报", "weekly_brief", "events", null,
+                        List.of("evt_ok"), "关注交付", "", List.of(), List.of(), List.of(), null,
+                        "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                        IntelReportDocument.STATUS_QUEUED, null, null, null, "2026-12-23", false,
+                        null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                        "gen_222222222222", null, "newsletter", "concise", "语气简洁、多用短句"
+                ));
+
+        ReportDetailResponse retried = service.retryReport(user, "rpt_cs_ok");
+        assertThat(retried.writingStyle()).isEqualTo("newsletter");
+        assertThat(retried.lengthTier()).isEqualTo("concise");
+        assertThat(retried.customStyleNote()).isEqualTo("语气简洁、多用短句");
+
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
+        JsonNode retryPayload = objectMapper.readTree(envCaptor.getValue().payload());
+        assertThat(retryPayload.get("writing_style").asText()).isEqualTo("newsletter");
+        assertThat(retryPayload.get("length_tier").asText()).isEqualTo("concise");
+        assertThat(retryPayload.get("custom_style_note").asText()).isEqualTo("语气简洁、多用短句");
+
+        // sanitizeReportForRead sanitizes leader names and hard-blocks restricted custom_style_note
+        IntelReportDocument leaderStyle = new IntelReportDocument(
+                "m4", "rpt_cs_leader", "usr_1", "ws_1", "研报", "weekly_brief", "events", null,
+                List.of("evt_ok"), null, "", List.of(), List.of(), List.of(), null,
+                "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
+                IntelReportDocument.STATUS_COMPLETED, null, null, null, "2026-12-23", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_MANUAL, false, null,
+                "gen_333333333333", null, "plain", "standard", "围绕习近平总书记讲话口吻整理"
+        );
+        when(reportRepository.findByReportIdAndUserId("rpt_cs_leader", "usr_1"))
+                .thenReturn(Optional.of(leaderStyle));
+        assertThat(service.getReportDetail(user, "rpt_cs_leader").customStyleNote())
+                .doesNotContain("习近平");
+
+        when(reportRepository.findByReportIdAndUserId("rpt_cs_bad1", "usr_1"))
+                .thenReturn(Optional.of(badStyleSensitive));
+        assertThat(service.getReportDetail(user, "rpt_cs_bad1").customStyleNote())
+                .isEqualTo("该自定义写作风格涉及受限内容，已依规遮蔽");
+    }
+
     private static IntelReportDocument sampleReport(List<String> eventIds) {
         return new IntelReportDocument(
                 "m_rpt",

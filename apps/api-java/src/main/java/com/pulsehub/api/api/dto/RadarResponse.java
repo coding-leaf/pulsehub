@@ -40,8 +40,63 @@ public record RadarResponse(
         @JsonProperty("report_schedule_template_type") String reportScheduleTemplateType,
         @JsonProperty("report_schedule_custom_template_id") String reportScheduleCustomTemplateId,
         @JsonProperty("report_schedule_notify_external") boolean reportScheduleNotifyExternal,
-        @JsonProperty("last_scheduled_report_day") String lastScheduledReportDay
+        @JsonProperty("last_scheduled_report_day") String lastScheduledReportDay,
+        @JsonProperty("report_schedule_writing_style") String reportScheduleWritingStyle,
+        @JsonProperty("report_schedule_length_tier") String reportScheduleLengthTier,
+        @JsonProperty("report_schedule_custom_style_note") String reportScheduleCustomStyleNote
 ) {
+
+    /**
+     * Backward-compatible 33-arg constructor for pre-report-personalization callers and tests.
+     */
+    public RadarResponse(
+            String radarId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> excludeKeywords,
+            List<String> includeSources,
+            List<String> excludeSources,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            int unreadCount,
+            int totalMatchedCount,
+            String latestDigestSummary,
+            Instant latestDigestAt,
+            List<String> notificationChannelIds,
+            String syncStatus,
+            Instant lastSyncedAt,
+            boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            Instant createdAt,
+            Instant updatedAt,
+            boolean reportScheduleEnabled,
+            String reportScheduleFrequency,
+            String reportScheduleTime,
+            String reportScheduleTemplateType,
+            String reportScheduleCustomTemplateId,
+            boolean reportScheduleNotifyExternal,
+            String lastScheduledReportDay
+    ) {
+        this(
+                radarId, name, semanticQuery, keywords, entities,
+                excludeKeywords, includeSources, excludeSources,
+                channelKeys, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                unreadCount, totalMatchedCount, latestDigestSummary, latestDigestAt,
+                notificationChannelIds, syncStatus, lastSyncedAt, digestScheduleEnabled,
+                digestScheduleTime, lastScheduledDigestDay, createdAt, updatedAt,
+                reportScheduleEnabled, reportScheduleFrequency, reportScheduleTime,
+                reportScheduleTemplateType, reportScheduleCustomTemplateId,
+                reportScheduleNotifyExternal, lastScheduledReportDay,
+                null, "standard", null
+        );
+    }
 
     /**
      * Backward-compatible 26-arg constructor for pre-report-schedule callers and tests.

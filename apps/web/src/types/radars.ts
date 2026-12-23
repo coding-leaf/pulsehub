@@ -1,5 +1,5 @@
 import type { CitationItem } from '@/types/events';
-import type { ReportTemplateType } from '@/types/reports';
+import type { ReportLengthTier, ReportTemplateType, ReportWritingStyle } from '@/types/reports';
 
 export type RadarSyncStatus = 'synced' | 'lexical_only' | 'pending';
 
@@ -24,6 +24,9 @@ export interface RadarUpsertRequest {
   report_schedule_time?: string;
   report_schedule_template_type?: ReportTemplateType;
   report_schedule_custom_template_id?: string | null;
+  report_schedule_writing_style?: ReportWritingStyle | null;
+  report_schedule_length_tier?: ReportLengthTier | null;
+  report_schedule_custom_style_note?: string | null;
   report_schedule_notify_external?: boolean;
 }
 
@@ -46,6 +49,9 @@ export interface RadarPatchRequest {
   report_schedule_time?: string;
   report_schedule_template_type?: ReportTemplateType;
   report_schedule_custom_template_id?: string | null;
+  report_schedule_writing_style?: ReportWritingStyle | null;
+  report_schedule_length_tier?: ReportLengthTier | null;
+  report_schedule_custom_style_note?: string | null;
   report_schedule_notify_external?: boolean;
 }
 
@@ -72,6 +78,9 @@ export interface RadarItem {
   report_schedule_time?: string;
   report_schedule_template_type?: ReportTemplateType;
   report_schedule_custom_template_id?: string | null;
+  report_schedule_writing_style?: ReportWritingStyle | null;
+  report_schedule_length_tier?: ReportLengthTier | null;
+  report_schedule_custom_style_note?: string | null;
   report_schedule_notify_external?: boolean;
   origin_cluster_id?: string | null;
   last_viewed_at?: string | null;

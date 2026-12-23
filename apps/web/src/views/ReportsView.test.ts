@@ -642,4 +642,185 @@ describe('ReportsView async lifecycle', () => {
     expect(capturedPayload?.custom_template_id).toBe('tpl_strategy');
     expect(onCreated).toHaveBeenCalledTimes(1);
   });
+
+  it('submits personalization fields and enforces 400/200 limits in ReportCreateDialog with clean reopen reset', async () => {
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope({ items: [{ key: 'ai_tech', label: 'AI 科技' }] });
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '架构演进', channel_key: 'ai_tech', source_count: 3 },
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') return jsonEnvelope([]);
+      if (url === '/api/v1/reports/templates') return jsonEnvelope({ items: [] });
+      if (url === '/api/v1/reports/generate' && init?.method === 'POST') {
+        capturedPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonEnvelope(makeDetail({ report_id: 'rpt_p', status: 'queued' }), 202);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    let setOpen: ((val: boolean) => void) | null = null;
+    app = createApp(
+      defineComponent({
+        components: { ReportCreateDialog },
+        data() {
+          return { open: true };
+        },
+        mounted() {
+          setOpen = (val: boolean) => {
+            this.open = val;
+          };
+        },
+        template: '<ReportCreateDialog :open="open" @close="open = false" @created="open = false" />',
+      }),
+    );
+    app.use(pinia);
+    app.mount(container);
+    await flushMicrotasks();
+
+    const focusInput = document.body.querySelector<HTMLTextAreaElement>('#report-focus-note')!;
+    expect(focusInput.getAttribute('maxlength')).toBe('400');
+    const customStyleInput = document.body.querySelector<HTMLTextAreaElement>(
+      '[data-testid="report-custom-style-note"]',
+    )!;
+    expect(customStyleInput.getAttribute('maxlength')).toBe('200');
+
+    // Default active states
+    expect(
+      document.body
+        .querySelector('[data-testid="report-writing-style-executive"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      document.body
+        .querySelector('[data-testid="report-length-tier-standard"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    // Select event, fill 320-char focus note, choose analyst + deep + custom style note
+    const cb = document.body.querySelector<HTMLInputElement>('[data-testid="report-source-event-evt_1"]')!;
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change'));
+
+    const longFocus = '重'.repeat(320);
+    focusInput.value = longFocus;
+    focusInput.dispatchEvent(new Event('input'));
+
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="report-writing-style-analyst"]')
+      ?.click();
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="report-length-tier-deep"]')
+      ?.click();
+
+    customStyleInput.value = '  面向技术负责人，多谈架构取舍与落地成本  ';
+    customStyleInput.dispatchEvent(new Event('input'));
+    await nextTick();
+
+    expect(document.body.querySelector('[data-testid="report-focus-note-count"]')?.textContent?.trim()).toBe(
+      '320 / 400',
+    );
+    expect(
+      document.body.querySelector('[data-testid="report-custom-style-note-count"]')?.textContent?.trim(),
+    ).toBe('23 / 200');
+
+    document.body.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+
+    expect(capturedPayloads[0]).toMatchObject({
+      focus_note: longFocus,
+      writing_style: 'analyst',
+      length_tier: 'deep',
+      custom_style_note: '面向技术负责人，多谈架构取舍与落地成本',
+    });
+
+    // Reopen dialog -> personalization state resets cleanly
+    setOpen!(true);
+    await flushMicrotasks();
+    expect(document.body.querySelector<HTMLTextAreaElement>('#report-focus-note')?.value).toBe('');
+    expect(
+      document.body.querySelector<HTMLTextAreaElement>('[data-testid="report-custom-style-note"]')?.value,
+    ).toBe('');
+    expect(
+      document.body
+        .querySelector('[data-testid="report-writing-style-executive"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      document.body
+        .querySelector('[data-testid="report-length-tier-standard"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  it('displays writing style and length tier badges in ReportReaderPane only when present', async () => {
+    const styledReport = makeSummary({
+      report_id: 'rpt_styled',
+      title: '深度研报示例',
+      writing_style: 'analyst',
+      length_tier: 'deep',
+    });
+    const plainLegacyReport = makeSummary({
+      report_id: 'rpt_plain_legacy',
+      title: '旧版研报示例',
+      writing_style: null,
+      length_tier: null,
+    });
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [styledReport, plainLegacyReport], page: 1, size: 20, total: 2 });
+      }
+      if (url === '/api/v1/reports/rpt_styled') {
+        return jsonEnvelope(
+          makeDetail({
+            ...styledReport,
+            writing_style: 'analyst',
+            length_tier: 'deep',
+          }),
+        );
+      }
+      if (url === '/api/v1/reports/rpt_plain_legacy') {
+        return jsonEnvelope(
+          makeDetail({
+            ...plainLegacyReport,
+            writing_style: null,
+            length_tier: null,
+          }),
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountReports();
+    expect(el.querySelector('[data-testid="report-writing-style-badge"]')?.textContent?.trim()).toBe(
+      '深度研究版',
+    );
+    expect(el.querySelector('[data-testid="report-length-tier-badge"]')?.textContent?.trim()).toBe(
+      '深度长文',
+    );
+
+    el.querySelector<HTMLButtonElement>('[data-testid="report-item-rpt_plain_legacy"]')?.click();
+    await flushMicrotasks();
+    expect(el.querySelector('[data-testid="report-writing-style-badge"]')).toBeNull();
+    expect(el.querySelector('[data-testid="report-length-tier-badge"]')).toBeNull();
+  });
 });

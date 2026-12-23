@@ -24,7 +24,13 @@ import type {
   RadarReportScheduleFrequency,
   RadarTemplate,
 } from '@/types/radars';
-import type { ReportTemplateItem, ReportTemplateType } from '@/types/reports';
+import {
+  MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH,
+  type ReportLengthTier,
+  type ReportTemplateItem,
+  type ReportTemplateType,
+  type ReportWritingStyle,
+} from '@/types/reports';
 import { RADAR_SCORE_PRESETS, resolveMatchStrategyLabel } from '@/utils/radarStrategy';
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -106,6 +112,9 @@ const form = reactive({
   report_schedule_time: '09:00',
   report_schedule_template_type: 'weekly_brief' as ReportTemplateType,
   report_schedule_custom_template_id: null as string | null,
+  report_schedule_writing_style: 'executive' as ReportWritingStyle,
+  report_schedule_length_tier: 'standard' as ReportLengthTier,
+  report_schedule_custom_style_note: '',
   report_schedule_notify_external: false,
 });
 
@@ -244,6 +253,9 @@ function syncFromProps(): void {
     form.report_schedule_time = r.report_schedule_time || '09:00';
     form.report_schedule_template_type = r.report_schedule_template_type || 'weekly_brief';
     form.report_schedule_custom_template_id = r.report_schedule_custom_template_id ?? null;
+    form.report_schedule_writing_style = r.report_schedule_writing_style || 'executive';
+    form.report_schedule_length_tier = r.report_schedule_length_tier || 'standard';
+    form.report_schedule_custom_style_note = r.report_schedule_custom_style_note ?? '';
     form.report_schedule_notify_external = Boolean(r.report_schedule_notify_external);
   } else if (props.initialTemplate) {
     form.notification_channel_ids = [];
@@ -254,6 +266,9 @@ function syncFromProps(): void {
     form.report_schedule_time = '09:00';
     form.report_schedule_template_type = 'weekly_brief';
     form.report_schedule_custom_template_id = null;
+    form.report_schedule_writing_style = 'executive';
+    form.report_schedule_length_tier = 'standard';
+    form.report_schedule_custom_style_note = '';
     form.report_schedule_notify_external = false;
     applyTemplate(props.initialTemplate, true);
   } else {
@@ -280,6 +295,9 @@ function syncFromProps(): void {
     form.report_schedule_time = '09:00';
     form.report_schedule_template_type = 'weekly_brief';
     form.report_schedule_custom_template_id = null;
+    form.report_schedule_writing_style = 'executive';
+    form.report_schedule_length_tier = 'standard';
+    form.report_schedule_custom_style_note = '';
     form.report_schedule_notify_external = false;
   }
 }
@@ -440,6 +458,14 @@ async function handleSave(): Promise<void> {
     formError.value = '请选择定时研报使用的自定义模板';
     return;
   }
+  const reportScheduleCustomStyleNote = form.report_schedule_custom_style_note.trim();
+  if (
+    form.report_schedule_enabled &&
+    reportScheduleCustomStyleNote.length > MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH
+  ) {
+    formError.value = `补充风格要求不能超过 ${MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH} 个字符`;
+    return;
+  }
 
   saving.value = true;
   try {
@@ -465,6 +491,9 @@ async function handleSave(): Promise<void> {
         form.report_schedule_template_type === 'custom'
           ? form.report_schedule_custom_template_id
           : null,
+      report_schedule_writing_style: form.report_schedule_writing_style,
+      report_schedule_length_tier: form.report_schedule_length_tier,
+      report_schedule_custom_style_note: reportScheduleCustomStyleNote || null,
       report_schedule_notify_external: form.report_schedule_notify_external,
     };
 
@@ -895,6 +924,9 @@ async function handleDelete(): Promise<void> {
             v-model:schedule-time="form.report_schedule_time"
             v-model:template-type="form.report_schedule_template_type"
             v-model:custom-template-id="form.report_schedule_custom_template_id"
+            v-model:writing-style="form.report_schedule_writing_style"
+            v-model:length-tier="form.report_schedule_length_tier"
+            v-model:custom-style-note="form.report_schedule_custom_style_note"
             v-model:notify-external="form.report_schedule_notify_external"
             :id-prefix="idPrefix"
             :custom-templates="customReportTemplates"

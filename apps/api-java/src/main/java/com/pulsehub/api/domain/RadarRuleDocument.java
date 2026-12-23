@@ -47,7 +47,10 @@ public record RadarRuleDocument(
         @Field("report_schedule_template_type") String reportScheduleTemplateType,
         @Field("report_schedule_custom_template_id") String reportScheduleCustomTemplateId,
         @Field("report_schedule_notify_external") Boolean reportScheduleNotifyExternal,
-        @Field("last_scheduled_report_day") String lastScheduledReportDay
+        @Field("last_scheduled_report_day") String lastScheduledReportDay,
+        @Field("report_schedule_writing_style") String reportScheduleWritingStyle,
+        @Field("report_schedule_length_tier") String reportScheduleLengthTier,
+        @Field("report_schedule_custom_style_note") String reportScheduleCustomStyleNote
 ) {
 
     public static final String CURRENT_SCHEMA_VERSION = "1.0";
@@ -87,6 +90,66 @@ public record RadarRuleDocument(
         return (reportScheduleTemplateType != null && !reportScheduleTemplateType.isBlank())
                 ? reportScheduleTemplateType.trim()
                 : DEFAULT_REPORT_TEMPLATE_TYPE;
+    }
+
+    public String effectiveReportScheduleLengthTier() {
+        return (reportScheduleLengthTier != null && !reportScheduleLengthTier.isBlank())
+                ? reportScheduleLengthTier.trim()
+                : IntelReportDocument.DEFAULT_LENGTH_TIER;
+    }
+
+    /**
+     * Backward-compatible 35-arg constructor for pre-report-personalization callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            List<String> excludeKeywords,
+            List<String> includeSources,
+            List<String> excludeSources,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            RadarDigestSnapshot latestDigest,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            List<String> notificationChannelIds,
+            String lastSyncStatus,
+            Instant lastSyncedAt,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion,
+            Boolean reportScheduleEnabled,
+            String reportScheduleFrequency,
+            String reportScheduleTime,
+            String reportScheduleTemplateType,
+            String reportScheduleCustomTemplateId,
+            Boolean reportScheduleNotifyExternal,
+            String lastScheduledReportDay
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities,
+                excludeKeywords, includeSources, excludeSources,
+                semanticQuery, channelKeys, qdrantPointId, minMatchScore, enabled,
+                originClusterId, lastViewedAt, lastMatchedAt, latestDigest,
+                digestScheduleEnabled, digestScheduleTime, lastScheduledDigestDay,
+                notificationChannelIds, lastSyncStatus, lastSyncedAt, createdAt, updatedAt, schemaVersion,
+                reportScheduleEnabled, reportScheduleFrequency, reportScheduleTime,
+                reportScheduleTemplateType, reportScheduleCustomTemplateId,
+                reportScheduleNotifyExternal, lastScheduledReportDay,
+                null, IntelReportDocument.DEFAULT_LENGTH_TIER, null
+        );
     }
 
     /**

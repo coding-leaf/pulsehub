@@ -31,8 +31,40 @@ public record RadarUpsertRequest(
         String reportScheduleTime,
         @JsonProperty("report_schedule_template_type") String reportScheduleTemplateType,
         @JsonProperty("report_schedule_custom_template_id") @Size(max = 64) String reportScheduleCustomTemplateId,
-        @JsonProperty("report_schedule_notify_external") Boolean reportScheduleNotifyExternal
+        @JsonProperty("report_schedule_notify_external") Boolean reportScheduleNotifyExternal,
+        @JsonProperty("report_schedule_writing_style") String reportScheduleWritingStyle,
+        @JsonProperty("report_schedule_length_tier") String reportScheduleLengthTier,
+        @JsonProperty("report_schedule_custom_style_note") @Size(max = 200) String reportScheduleCustomStyleNote
 ) {
+
+    public RadarUpsertRequest(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            Double minMatchScore,
+            Boolean enabled,
+            List<String> notificationChannelIds,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            List<String> excludeKeywords,
+            List<String> includeSources,
+            List<String> excludeSources,
+            Boolean reportScheduleEnabled,
+            String reportScheduleFrequency,
+            String reportScheduleTime,
+            String reportScheduleTemplateType,
+            String reportScheduleCustomTemplateId,
+            Boolean reportScheduleNotifyExternal
+    ) {
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled,
+                notificationChannelIds, digestScheduleEnabled, digestScheduleTime,
+                excludeKeywords, includeSources, excludeSources,
+                reportScheduleEnabled, reportScheduleFrequency, reportScheduleTime,
+                reportScheduleTemplateType, reportScheduleCustomTemplateId, reportScheduleNotifyExternal,
+                null, null, null);
+    }
 
     public RadarUpsertRequest(
             String name,

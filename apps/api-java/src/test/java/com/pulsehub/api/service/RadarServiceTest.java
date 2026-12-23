@@ -256,4 +256,137 @@ class RadarServiceTest {
         assertThat(patched.reportScheduleTemplateType()).isEqualTo("competitor_watch");
         assertThat(patched.reportScheduleNotifyExternal()).isTrue();
     }
+
+    @Test
+    void reportSchedulePersonalizationValidationComplianceAndSanitization() {
+        RadarRuleRepository repo = mock(RadarRuleRepository.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        RadarSyncPublisher publisher = mock(RadarSyncPublisher.class);
+        RadarService service = new RadarService(repo, quotaService, limiter, publisher, objectMapper);
+        AuthenticatedUser user = new AuthenticatedUser("usr_1", "a@b.com", "user", "pro");
+
+        when(quotaService.getRadarLimit("pro")).thenReturn(50);
+        when(repo.countByUserId("usr_1")).thenReturn(0L);
+        when(repo.save(any(RadarRuleDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Invalid writing_style
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "invalid_style", "standard", null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Invalid length_tier
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "analyst", "huge", null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Custom style note > 200 chars
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "analyst", "deep", "x".repeat(201)
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Sensitive custom style note
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "analyst", "deep", "采用台.独表述"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+
+        // Investment advice in custom style note
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "analyst", "deep", "请直接给出建议买入标的"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SAFETY_BLOCKED);
+
+        // Valid create + patch preserves sync_status=synced + clear via blank string
+        var created = service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "weekly_brief", null, false,
+                "ANALYST", "DEEP", "侧重数据对比"
+        ));
+        assertThat(created.reportScheduleWritingStyle()).isEqualTo("analyst");
+        assertThat(created.reportScheduleLengthTier()).isEqualTo("deep");
+        assertThat(created.reportScheduleCustomStyleNote()).isEqualTo("侧重数据对比");
+
+        Instant syncedAt = Instant.now();
+        RadarRuleDocument synced = new RadarRuleDocument(
+                "id1", "rad_p1", "usr_1", "usr_1", "定时雷达",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片动态", List.of(), 100L, 0.62, true, null, null, null, null,
+                false, "08:00", null, List.of(), "synced", syncedAt, syncedAt, syncedAt, "1.0",
+                true, "weekly_monday", "09:00", "weekly_brief", null, false, null,
+                "analyst", "deep", "侧重数据对比"
+        );
+        when(repo.findByRadarIdAndUserId("rad_p1", "usr_1")).thenReturn(Optional.of(synced));
+        var patched = service.updateRadar("usr_1", "rad_p1", new RadarPatchRequest(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                " ", "concise", "  "
+        ));
+        assertThat(patched.syncStatus()).isEqualTo("synced");
+        assertThat(patched.reportScheduleWritingStyle()).isNull();
+        assertThat(patched.reportScheduleLengthTier()).isEqualTo("concise");
+        assertThat(patched.reportScheduleCustomStyleNote()).isNull();
+
+        // Patch rejects investment advice
+        assertThatThrownBy(() -> service.updateRadar("usr_1", "rad_p1", new RadarPatchRequest(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                null, null, "强烈推荐买入半导体"
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SAFETY_BLOCKED);
+
+        // toResponse sanitizes legacy custom style note
+        RadarRuleDocument legacyLeader = new RadarRuleDocument(
+                "id2", "rad_leg", "usr_1", "usr_1", "定时雷达",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片动态", List.of(), 100L, 0.62, true, null, null, null, null,
+                false, "08:00", null, List.of(), "synced", syncedAt, syncedAt, syncedAt, "1.0",
+                true, "weekly_monday", "09:00", "weekly_brief", null, false, null,
+                "plain", "standard", "按习近平讲话精神总结"
+        );
+        assertThat(RadarService.toResponse(legacyLeader).reportScheduleCustomStyleNote())
+                .doesNotContain("习近平");
+
+        RadarRuleDocument legacyBlocked = new RadarRuleDocument(
+                "id3", "rad_blk", "usr_1", "usr_1", "定时雷达",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片动态", List.of(), 100L, 0.62, true, null, null, null, null,
+                false, "08:00", null, List.of(), "synced", syncedAt, syncedAt, syncedAt, "1.0",
+                true, "weekly_monday", "09:00", "weekly_brief", null, false, null,
+                "plain", "standard", "台.独口径"
+        );
+        assertThat(RadarService.toResponse(legacyBlocked).reportScheduleCustomStyleNote())
+                .isEqualTo("该自定义写作风格涉及受限内容，已依规遮蔽");
+    }
 }

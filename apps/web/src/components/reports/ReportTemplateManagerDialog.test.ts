@@ -256,4 +256,70 @@ describe('ReportTemplateManagerDialog', () => {
     expect(item?.textContent).toContain('季度战略复盘');
     expect(item?.textContent).toContain('3 个章节');
   });
+
+  it('enforces unified 400-char limit for default_focus_note', async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/v1/reports/templates' && method === 'GET') {
+        return jsonEnvelope({ items: [] });
+      }
+      if (url === '/api/v1/reports/templates' && method === 'POST') {
+        capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonEnvelope(
+          {
+            ...TEMPLATE_FIXTURE,
+            template_id: 'tpl_400',
+            name: String(capturedBody.name),
+            sections: capturedBody.sections as string[],
+            default_focus_note: capturedBody.default_focus_note as string,
+          },
+          201,
+        );
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    mountDialog();
+    await flushPromises();
+
+    const focusInput = document.body.querySelector<HTMLTextAreaElement>(
+      '[data-testid="template-focus-input"]',
+    )!;
+    expect(focusInput.getAttribute('maxlength')).toBe('400');
+
+    const nameInput = document.body.querySelector<HTMLInputElement>('[data-testid="template-name-input"]')!;
+    nameInput.value = '长重点模板';
+    nameInput.dispatchEvent(new Event('input'));
+    const sec0 = document.body.querySelector<HTMLInputElement>('[data-testid="template-section-input-0"]')!;
+    sec0.value = '核心动态';
+    sec0.dispatchEvent(new Event('input'));
+    const sec1 = document.body.querySelector<HTMLInputElement>('[data-testid="template-section-input-1"]')!;
+    sec1.value = '后续观察';
+    sec1.dispatchEvent(new Event('input'));
+
+    // 401 chars blocked client-side
+    focusInput.value = '要'.repeat(401);
+    focusInput.dispatchEvent(new Event('input'));
+    await nextTick();
+    document.body.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+    expect(capturedBody).toBeUndefined();
+    expect(document.body.querySelector('[data-testid="template-form-error"]')?.textContent).toContain(
+      '400 个字符',
+    );
+
+    // Exactly 400 chars succeeds
+    const validFocus = '要'.repeat(400);
+    focusInput.value = validFocus;
+    focusInput.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(document.body.querySelector('[data-testid="template-focus-count"]')?.textContent?.trim()).toBe(
+      '400 / 400',
+    );
+    document.body.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+    expect(capturedBody?.default_focus_note).toBe(validFocus);
+  });
 });

@@ -445,6 +445,77 @@ class IntelReportScheduleServiceTest {
         assertThat(logCaptor.getValue().status()).isEqualTo("skipped");
     }
 
+    @Test
+    void scheduledReportInheritsPersonalizationAndDegradesUnsafeCustomStyleNote() throws Exception {
+        RadarRuleDocument personalized = new RadarRuleDocument(
+                "m_pers", "rad_pers", "usr_1", "ws_1", "深度跟踪雷达",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片产业链", List.of("ai_tech"), null, 0.62, true,
+                null, null, null, null, false, "08:00", null, List.of(),
+                "synced", MONDAY_0930_CST, MONDAY_0930_CST, MONDAY_0930_CST, "1.0",
+                true, "daily", "09:00", "weekly_brief", null, false, null,
+                "analyst", "deep", "优先列举客观财务指标与时间线"
+        );
+        when(mongoTemplate.find(any(Query.class), eq(RadarRuleDocument.class))).thenReturn(List.of(personalized));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(RadarRuleDocument.class)))
+                .thenReturn(personalized);
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
+                .thenReturn(List.of(new Document("event_id", "evt_1")));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
+
+        serviceAt(TUESDAY_0930_CST).pollAndEnqueueDueScheduledReports();
+
+        ArgumentCaptor<IntelReportDocument> docCaptor = ArgumentCaptor.forClass(IntelReportDocument.class);
+        verify(reportRepository).save(docCaptor.capture());
+        IntelReportDocument saved = docCaptor.getValue();
+        assertThat(saved.writingStyle()).isEqualTo("analyst");
+        assertThat(saved.lengthTier()).isEqualTo("deep");
+        assertThat(saved.customStyleNote()).isEqualTo("优先列举客观财务指标与时间线");
+
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
+        JsonNode payload = objectMapper.readTree(envCaptor.getValue().payload());
+        assertThat(payload.get("writing_style").asText()).isEqualTo("analyst");
+        assertThat(payload.get("length_tier").asText()).isEqualTo("deep");
+        assertThat(payload.get("custom_style_note").asText()).isEqualTo("优先列举客观财务指标与时间线");
+
+        // Unsafe custom_style_note degrades to null safely without blocking report generation
+        RadarRuleDocument unsafeStyle = new RadarRuleDocument(
+                "m_unsafe", "rad_unsafe_style", "usr_1", "ws_1", "雷达",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片产业链", List.of("ai_tech"), null, 0.62, true,
+                null, null, null, null, false, "08:00", null, List.of(),
+                "synced", MONDAY_0930_CST, MONDAY_0930_CST, MONDAY_0930_CST, "1.0",
+                true, "daily", "09:00", "weekly_brief", null, false, null,
+                "newsletter", null, "输出建议买入名单"
+        );
+        when(mongoTemplate.find(any(Query.class), eq(RadarRuleDocument.class))).thenReturn(List.of(unsafeStyle));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(RadarRuleDocument.class)))
+                .thenReturn(unsafeStyle);
+
+        serviceAt(TUESDAY_0930_CST).pollAndEnqueueDueScheduledReports();
+
+        ArgumentCaptor<IntelReportDocument> docCaptor2 = ArgumentCaptor.forClass(IntelReportDocument.class);
+        verify(reportRepository, org.mockito.Mockito.times(2)).save(docCaptor2.capture());
+        IntelReportDocument degraded = docCaptor2.getAllValues().get(1);
+        assertThat(degraded.writingStyle()).isEqualTo("newsletter");
+        assertThat(degraded.lengthTier()).isEqualTo("standard");
+        assertThat(degraded.customStyleNote()).isNull();
+
+        ArgumentCaptor<StreamEnvelope> envCaptor2 = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher, org.mockito.Mockito.times(2))
+                .publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor2.capture());
+        JsonNode payload2 = objectMapper.readTree(envCaptor2.getAllValues().get(1).payload());
+        assertThat(payload2.get("writing_style").asText()).isEqualTo("newsletter");
+        assertThat(payload2.get("length_tier").asText()).isEqualTo("standard");
+        assertThat(payload2.has("custom_style_note")).isFalse();
+    }
+
     private static RadarRuleDocument scheduledRadar(
             String radarId,
             String frequency,

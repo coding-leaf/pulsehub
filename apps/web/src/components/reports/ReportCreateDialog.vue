@@ -11,11 +11,17 @@ import { useChannelsStore } from '@/stores/channels';
 import type { SavedEventItem } from '@/types/library';
 import type { RadarItem } from '@/types/radars';
 import {
+  MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH,
+  MAX_REPORT_FOCUS_NOTE_LENGTH,
+  REPORT_LENGTH_TIER_OPTIONS,
   REPORT_TEMPLATE_OPTIONS,
+  REPORT_WRITING_STYLE_OPTIONS,
   type ReportDetailResponse,
+  type ReportLengthTier,
   type ReportSourceMode,
   type ReportTemplateItem,
   type ReportTemplateType,
+  type ReportWritingStyle,
 } from '@/types/reports';
 
 const MAX_SELECTED_EVENTS = 12;
@@ -56,6 +62,9 @@ const templateType = ref<ReportTemplateType>('weekly_brief');
 const customTemplateId = ref<string | null>(null);
 const customTemplates = ref<ReportTemplateItem[]>([]);
 const focusNote = ref('');
+const writingStyle = ref<ReportWritingStyle>('executive');
+const lengthTier = ref<ReportLengthTier>('standard');
+const customStyleNote = ref('');
 
 const loadingSources = ref(false);
 const sourcesError = ref<string | null>(null);
@@ -145,6 +154,9 @@ watch(
       templateType.value = 'weekly_brief';
       customTemplateId.value = null;
       focusNote.value = '';
+      writingStyle.value = 'executive';
+      lengthTier.value = 'standard';
+      customStyleNote.value = '';
       selectedEventIds.value = new Set();
       selectedRadarId.value = '';
       submitError.value = null;
@@ -181,6 +193,7 @@ async function handleSubmit(): Promise<void> {
   submitError.value = null;
   try {
     const trimmedFocus = focusNote.value.trim();
+    const trimmedCustomStyle = customStyleNote.value.trim();
     const report = await generateReport({
       template_type: templateType.value,
       ...(templateType.value === 'custom' && customTemplateId.value
@@ -190,6 +203,9 @@ async function handleSubmit(): Promise<void> {
       event_ids: sourceMode.value === 'events' ? Array.from(selectedEventIds.value) : [],
       radar_id: sourceMode.value === 'radar' ? selectedRadarId.value : null,
       focus_note: trimmedFocus || null,
+      writing_style: writingStyle.value,
+      length_tier: lengthTier.value,
+      custom_style_note: trimmedCustomStyle || null,
     });
     emit('created', report);
   } catch (err) {
@@ -433,20 +449,113 @@ async function handleSubmit(): Promise<void> {
         </div>
       </section>
 
-      <!-- 3. Focus Note -->
-      <section class="space-y-1.5">
-        <label for="report-focus-note" class="block text-xs font-semibold text-[var(--ph-text)]">
-          关注侧重点（可选）
-        </label>
-        <textarea
-          id="report-focus-note"
-          v-model="focusNote"
-          rows="2"
-          maxlength="200"
-          :disabled="generating"
-          :placeholder="focusNotePlaceholder"
-          class="ph-input w-full rounded-xl px-3.5 py-2 text-xs"
-        />
+      <!-- 3. Focus Note & Personalization -->
+      <section class="space-y-4">
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="report-focus-note" class="block text-xs font-semibold text-[var(--ph-text)]">
+              关注侧重点（可选）
+            </label>
+            <span
+              data-testid="report-focus-note-count"
+              class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+            >
+              {{ focusNote.length }} / {{ MAX_REPORT_FOCUS_NOTE_LENGTH }}
+            </span>
+          </div>
+          <textarea
+            id="report-focus-note"
+            v-model="focusNote"
+            rows="2"
+            :maxlength="MAX_REPORT_FOCUS_NOTE_LENGTH"
+            :disabled="generating"
+            :placeholder="focusNotePlaceholder"
+            class="ph-input w-full rounded-xl px-3.5 py-2 text-xs"
+          />
+        </div>
+
+        <!-- Writing Style -->
+        <div class="space-y-2">
+          <span class="block text-xs font-semibold text-[var(--ph-text)]">写作风格</span>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <button
+              v-for="opt in REPORT_WRITING_STYLE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              :disabled="generating"
+              :aria-pressed="writingStyle === opt.value"
+              :data-testid="`report-writing-style-${opt.value}`"
+              :class="[
+                'rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50',
+                writingStyle === opt.value
+                  ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)]'
+                  : 'border-[var(--ph-border)] bg-[var(--ph-bg)] hover:border-[var(--ph-border-strong)]',
+              ]"
+              @click="writingStyle = opt.value"
+            >
+              <p class="text-xs font-semibold text-[var(--ph-text)]">{{ opt.label }}</p>
+              <p class="mt-0.5 text-[11px] leading-snug text-[var(--ph-text-muted)]">
+                {{ opt.hint }}
+              </p>
+            </button>
+          </div>
+        </div>
+
+        <!-- Length Tier -->
+        <div class="space-y-2">
+          <span class="block text-xs font-semibold text-[var(--ph-text)]">篇幅深度</span>
+          <div
+            class="grid grid-cols-3 gap-1 rounded-xl bg-[var(--ph-surface-recessed)] p-1"
+            role="group"
+            aria-label="篇幅深度"
+          >
+            <button
+              v-for="tier in REPORT_LENGTH_TIER_OPTIONS"
+              :key="tier.value"
+              type="button"
+              :disabled="generating"
+              :aria-pressed="lengthTier === tier.value"
+              :data-testid="`report-length-tier-${tier.value}`"
+              :class="[
+                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50',
+                lengthTier === tier.value
+                  ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-accent)] shadow-xs'
+                  : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+              ]"
+              @click="lengthTier = tier.value"
+            >
+              {{ tier.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Custom Style Note -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label
+              for="report-custom-style-note"
+              class="block text-xs font-semibold text-[var(--ph-text)]"
+            >
+              补充风格要求（可选）
+            </label>
+            <span
+              data-testid="report-custom-style-note-count"
+              class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+            >
+              {{ customStyleNote.length }} / {{ MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH }}
+            </span>
+          </div>
+          <textarea
+            id="report-custom-style-note"
+            v-model="customStyleNote"
+            rows="2"
+            :maxlength="MAX_REPORT_CUSTOM_STYLE_NOTE_LENGTH"
+            :disabled="generating"
+            data-testid="report-custom-style-note"
+            placeholder="例如：面向技术负责人，多谈架构取舍与落地成本"
+            class="ph-input w-full rounded-xl px-3.5 py-2 text-xs"
+          />
+        </div>
       </section>
 
       <!-- Footer Actions -->

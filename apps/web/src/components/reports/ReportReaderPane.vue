@@ -6,8 +6,10 @@ import ReportBody from '@/components/reports/ReportBody.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { deleteReport, exportReportMarkdown, updateReport } from '@/services/reports';
 import {
+  resolveLengthTierLabel,
   resolveReportStatus,
   resolveReportTemplateLabel,
+  resolveWritingStyleLabel,
   type ReportDetailResponse,
 } from '@/types/reports';
 import { formatDateTime } from '@/utils/format';
@@ -48,6 +50,8 @@ const isInProgress = computed(
 );
 const isFailed = computed(() => effectiveStatus.value === 'failed');
 const isCompleted = computed(() => effectiveStatus.value === 'completed');
+const writingStyleLabel = computed(() => resolveWritingStyleLabel(props.report.writing_style));
+const lengthTierLabel = computed(() => resolveLengthTierLabel(props.report.length_tier));
 
 watch(
   () => props.report.report_id,
@@ -218,6 +222,20 @@ async function confirmDelete(): Promise<void> {
           class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
         >
           {{ report.source_mode === 'radar' ? '雷达生成' : '情报库选篇' }}
+        </span>
+        <span
+          v-if="writingStyleLabel"
+          data-testid="report-writing-style-badge"
+          class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
+        >
+          {{ writingStyleLabel }}
+        </span>
+        <span
+          v-if="lengthTierLabel"
+          data-testid="report-length-tier-badge"
+          class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
+        >
+          {{ lengthTierLabel }}
         </span>
         <span
           v-if="effectiveStatus === 'queued'"

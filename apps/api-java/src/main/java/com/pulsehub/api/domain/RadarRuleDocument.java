@@ -40,13 +40,24 @@ public record RadarRuleDocument(
         @Field("last_synced_at") Instant lastSyncedAt,
         @Field("created_at") Instant createdAt,
         @Field("updated_at") Instant updatedAt,
-        @Field("schema_version") String schemaVersion
+        @Field("schema_version") String schemaVersion,
+        @Field("report_schedule_enabled") Boolean reportScheduleEnabled,
+        @Field("report_schedule_frequency") String reportScheduleFrequency,
+        @Field("report_schedule_time") String reportScheduleTime,
+        @Field("report_schedule_template_type") String reportScheduleTemplateType,
+        @Field("report_schedule_custom_template_id") String reportScheduleCustomTemplateId,
+        @Field("report_schedule_notify_external") Boolean reportScheduleNotifyExternal,
+        @Field("last_scheduled_report_day") String lastScheduledReportDay
 ) {
 
     public static final String CURRENT_SCHEMA_VERSION = "1.0";
     public static final String SYNC_STATUS_SYNCED = "synced";
     public static final String SYNC_STATUS_LEXICAL_ONLY = "lexical_only";
     public static final String SYNC_STATUS_PENDING = "pending";
+    public static final String REPORT_FREQ_WEEKLY_MONDAY = "weekly_monday";
+    public static final String REPORT_FREQ_DAILY = "daily";
+    public static final String DEFAULT_REPORT_SCHEDULE_TIME = "09:00";
+    public static final String DEFAULT_REPORT_TEMPLATE_TYPE = "weekly_brief";
 
     @PersistenceCreator
     public RadarRuleDocument {
@@ -57,6 +68,70 @@ public record RadarRuleDocument(
             return lastSyncStatus;
         }
         return qdrantPointId != null ? SYNC_STATUS_SYNCED : SYNC_STATUS_PENDING;
+    }
+
+    public String effectiveReportScheduleFrequency() {
+        if (REPORT_FREQ_DAILY.equals(reportScheduleFrequency)) {
+            return REPORT_FREQ_DAILY;
+        }
+        return REPORT_FREQ_WEEKLY_MONDAY;
+    }
+
+    public String effectiveReportScheduleTime() {
+        return (reportScheduleTime != null && !reportScheduleTime.isBlank())
+                ? reportScheduleTime.trim()
+                : DEFAULT_REPORT_SCHEDULE_TIME;
+    }
+
+    public String effectiveReportScheduleTemplateType() {
+        return (reportScheduleTemplateType != null && !reportScheduleTemplateType.isBlank())
+                ? reportScheduleTemplateType.trim()
+                : DEFAULT_REPORT_TEMPLATE_TYPE;
+    }
+
+    /**
+     * Backward-compatible 28-arg constructor for pre-report-schedule callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            List<String> excludeKeywords,
+            List<String> includeSources,
+            List<String> excludeSources,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            RadarDigestSnapshot latestDigest,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            List<String> notificationChannelIds,
+            String lastSyncStatus,
+            Instant lastSyncedAt,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities,
+                excludeKeywords, includeSources, excludeSources,
+                semanticQuery, channelKeys, qdrantPointId, minMatchScore, enabled,
+                originClusterId, lastViewedAt, lastMatchedAt, latestDigest,
+                digestScheduleEnabled, digestScheduleTime, lastScheduledDigestDay,
+                notificationChannelIds, lastSyncStatus, lastSyncedAt, createdAt, updatedAt, schemaVersion,
+                false, REPORT_FREQ_WEEKLY_MONDAY, DEFAULT_REPORT_SCHEDULE_TIME,
+                DEFAULT_REPORT_TEMPLATE_TYPE, null, false, null
+        );
     }
 
     /**

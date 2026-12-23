@@ -205,7 +205,14 @@ async function confirmDelete(): Promise<void> {
         <span
           class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-semibold text-[var(--ph-accent)]"
         >
-          {{ resolveReportTemplateLabel(report.template_type) }}
+          {{ resolveReportTemplateLabel(report.template_type, report.template_name) }}
+        </span>
+        <span
+          v-if="report.trigger_type === 'scheduled'"
+          data-testid="report-trigger-badge"
+          class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
+        >
+          定时生成
         </span>
         <span
           class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"
@@ -367,7 +374,7 @@ async function confirmDelete(): Promise<void> {
 
       <div class="flex flex-wrap items-center justify-center gap-2 text-[11px] text-[var(--ph-text-muted)]">
         <span class="rounded-md bg-[var(--ph-surface)] px-2 py-0.5 font-medium text-[var(--ph-accent)]">
-          {{ resolveReportTemplateLabel(report.template_type) }}
+          {{ resolveReportTemplateLabel(report.template_type, report.template_name) }}
         </span>
         <span class="ph-tabular rounded-md bg-[var(--ph-surface)] px-2 py-0.5">
           {{ report.source_event_ids.length }} 起关联事件

@@ -1,6 +1,9 @@
 import type { CitationItem } from '@/types/events';
+import type { ReportTemplateType } from '@/types/reports';
 
 export type RadarSyncStatus = 'synced' | 'lexical_only' | 'pending';
+
+export type RadarReportScheduleFrequency = 'weekly_monday' | 'daily';
 
 export interface RadarUpsertRequest {
   name: string;
@@ -16,6 +19,12 @@ export interface RadarUpsertRequest {
   enabled?: boolean;
   digest_schedule_enabled?: boolean;
   digest_schedule_time?: string;
+  report_schedule_enabled?: boolean;
+  report_schedule_frequency?: RadarReportScheduleFrequency;
+  report_schedule_time?: string;
+  report_schedule_template_type?: ReportTemplateType;
+  report_schedule_custom_template_id?: string | null;
+  report_schedule_notify_external?: boolean;
 }
 
 export interface RadarPatchRequest {
@@ -32,6 +41,12 @@ export interface RadarPatchRequest {
   enabled?: boolean;
   digest_schedule_enabled?: boolean;
   digest_schedule_time?: string;
+  report_schedule_enabled?: boolean;
+  report_schedule_frequency?: RadarReportScheduleFrequency;
+  report_schedule_time?: string;
+  report_schedule_template_type?: ReportTemplateType;
+  report_schedule_custom_template_id?: string | null;
+  report_schedule_notify_external?: boolean;
 }
 
 export interface RadarItem {
@@ -52,6 +67,12 @@ export interface RadarItem {
   digest_schedule_enabled?: boolean;
   digest_schedule_time?: string;
   last_scheduled_digest_day?: string | null;
+  report_schedule_enabled?: boolean;
+  report_schedule_frequency?: RadarReportScheduleFrequency;
+  report_schedule_time?: string;
+  report_schedule_template_type?: ReportTemplateType;
+  report_schedule_custom_template_id?: string | null;
+  report_schedule_notify_external?: boolean;
   origin_cluster_id?: string | null;
   last_viewed_at?: string | null;
   last_matched_at?: string | null;

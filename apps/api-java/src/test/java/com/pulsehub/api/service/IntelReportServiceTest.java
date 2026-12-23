@@ -451,6 +451,48 @@ class IntelReportServiceTest {
         verify(reportRepository).delete(stored);
     }
 
+    @Test
+    void generateReportWithCustomTemplateSnapshotsMetadataAndFallsBackDefaultFocusNote() throws Exception {
+        com.pulsehub.api.repository.ReportTemplateRepository templateRepo =
+                mock(com.pulsehub.api.repository.ReportTemplateRepository.class);
+        IntelReportService serviceWithTpl = new IntelReportService(
+                reportRepository, shareRepository, eventRepository, eventClusterRepository,
+                radarRuleRepository, radarDigestService, userRepository, effectivePlanService,
+                quotaService, rateLimiter, streamPublisher, objectMapper, markdownBriefRenderer,
+                (ComplianceLexiconService) null, mongoTemplate, templateRepo
+        );
+
+        EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+        when(templateRepo.findByTemplateIdAndUserId("tpl_1", "usr_1"))
+                .thenReturn(Optional.of(new com.pulsehub.api.domain.ReportTemplateDocument(
+                        "mt1", "tpl_1", "usr_1", "ws_1", "我的半导体框架", "说明",
+                        List.of("产能跟踪", "交付观察"), "保持客观中立", "默认关注先进封装",
+                        Instant.now(), Instant.now(), "1.0"
+                )));
+
+        ReportDetailResponse res = serviceWithTpl.generateReport(user, new GenerateReportRequest(
+                "custom", "events", List.of("evt_1"), null, "  ", "tpl_1"
+        ));
+
+        assertThat(res.templateType()).isEqualTo("custom");
+        assertThat(res.customTemplateId()).isEqualTo("tpl_1");
+        assertThat(res.templateName()).isEqualTo("我的半导体框架");
+        assertThat(res.focusNote()).isEqualTo("默认关注先进封装");
+        assertThat(res.triggerType()).isEqualTo("manual");
+
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
+        JsonNode payload = objectMapper.readTree(envCaptor.getValue().payload());
+        assertThat(payload.get("custom_template_id").asText()).isEqualTo("tpl_1");
+        assertThat(payload.get("template_name").asText()).isEqualTo("我的半导体框架");
+        assertThat(payload.get("custom_sections").get(0).asText()).isEqualTo("产能跟踪");
+        assertThat(payload.get("custom_tone").asText()).isEqualTo("保持客观中立");
+        assertThat(payload.get("focus_note").asText()).isEqualTo("默认关注先进封装");
+    }
+
     private static IntelReportDocument sampleReport(List<String> eventIds) {
         return new IntelReportDocument(
                 "m_rpt",

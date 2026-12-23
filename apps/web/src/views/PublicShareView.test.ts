@@ -173,4 +173,25 @@ describe('PublicShareView', () => {
     expect(card?.getAttribute('data-variant')).toBe('blocked');
     expect(card?.textContent).toContain('该分享链接已失效或无法访问');
   });
+
+  it('displays custom template_name on public shared reports when provided', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonEnvelope({
+        ...UNLOCKED_FIXTURE,
+        report: {
+          ...UNLOCKED_FIXTURE.report!,
+          template_type: 'custom',
+          custom_template_id: 'tpl_ext_1',
+          template_name: '专属行业策略',
+        },
+      }),
+    );
+
+    const el = await mountAt('/share/custom-tpl-token');
+    await flushPromises();
+
+    expect(el.querySelector('[data-testid="public-share-report"]')?.textContent).toContain(
+      '专属行业策略',
+    );
+  });
 });

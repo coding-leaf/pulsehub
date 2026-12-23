@@ -18,6 +18,7 @@ import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
+import com.pulsehub.api.repository.ReportTemplateRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
@@ -40,6 +41,13 @@ public class RadarService {
 
     private static final double DEFAULT_MIN_SCORE = 0.62;
     public static final String DEFAULT_DIGEST_SCHEDULE_TIME = "08:00";
+    public static final String DEFAULT_REPORT_SCHEDULE_FREQUENCY = RadarRuleDocument.REPORT_FREQ_WEEKLY_MONDAY;
+    public static final String DEFAULT_REPORT_SCHEDULE_TIME = RadarRuleDocument.DEFAULT_REPORT_SCHEDULE_TIME;
+    public static final String DEFAULT_REPORT_SCHEDULE_TEMPLATE_TYPE = RadarRuleDocument.DEFAULT_REPORT_TEMPLATE_TYPE;
+    public static final Set<String> VALID_REPORT_SCHEDULE_FREQUENCIES = Set.of(
+            RadarRuleDocument.REPORT_FREQ_WEEKLY_MONDAY,
+            RadarRuleDocument.REPORT_FREQ_DAILY
+    );
     private static final int MAX_EXCLUDE_KEYWORDS = 20;
     private static final int MAX_EXCLUDE_KEYWORD_LEN = 40;
     private static final int MAX_SOURCE_LIST_SIZE = 30;
@@ -55,6 +63,7 @@ public class RadarService {
     private final NotificationChannelRepository notificationChannelRepository;
     private final MongoTemplate mongoTemplate;
     private final EffectivePlanService effectivePlanService;
+    private final ReportTemplateRepository reportTemplateRepository;
 
     @Autowired
     public RadarService(
@@ -66,7 +75,8 @@ public class RadarService {
             ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
             ObjectProvider<NotificationChannelRepository> notificationChannelRepositoryProvider,
             ObjectProvider<MongoTemplate> mongoTemplateProvider,
-            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider,
+            ObjectProvider<ReportTemplateRepository> reportTemplateRepositoryProvider
     ) {
         this(
                 radarRuleRepository,
@@ -77,7 +87,8 @@ public class RadarService {
                 complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
                 notificationChannelRepositoryProvider != null ? notificationChannelRepositoryProvider.getIfAvailable() : null,
                 mongoTemplateProvider != null ? mongoTemplateProvider.getIfAvailable() : null,
-                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null,
+                reportTemplateRepositoryProvider != null ? reportTemplateRepositoryProvider.getIfAvailable() : null
         );
     }
 
@@ -129,6 +140,22 @@ public class RadarService {
             MongoTemplate mongoTemplate,
             EffectivePlanService effectivePlanService
     ) {
+        this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
+                complianceLexiconService, notificationChannelRepository, mongoTemplate, effectivePlanService, null);
+    }
+
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService,
+            NotificationChannelRepository notificationChannelRepository,
+            MongoTemplate mongoTemplate,
+            EffectivePlanService effectivePlanService,
+            ReportTemplateRepository reportTemplateRepository
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
@@ -138,6 +165,7 @@ public class RadarService {
         this.notificationChannelRepository = notificationChannelRepository;
         this.mongoTemplate = mongoTemplate;
         this.effectivePlanService = effectivePlanService;
+        this.reportTemplateRepository = reportTemplateRepository;
     }
 
     public RadarResponse createRadar(AuthenticatedUser user, RadarUpsertRequest request) {
@@ -178,6 +206,20 @@ public class RadarService {
         Instant now = Instant.now();
         boolean scheduleEnabled = Boolean.TRUE.equals(request.digestScheduleEnabled());
         String scheduleTime = normalizeDigestScheduleTime(request.digestScheduleTime(), DEFAULT_DIGEST_SCHEDULE_TIME);
+        boolean reportScheduleEnabled = Boolean.TRUE.equals(request.reportScheduleEnabled());
+        String reportScheduleFrequency = normalizeReportScheduleFrequency(
+                request.reportScheduleFrequency(), DEFAULT_REPORT_SCHEDULE_FREQUENCY);
+        String reportScheduleTime = normalizeScheduleTimeField(
+                request.reportScheduleTime(), DEFAULT_REPORT_SCHEDULE_TIME, "report_schedule_time");
+        String reportScheduleTemplateType = normalizeReportScheduleTemplateType(
+                request.reportScheduleTemplateType(), DEFAULT_REPORT_SCHEDULE_TEMPLATE_TYPE);
+        String reportScheduleCustomTemplateId = normalizeCustomTemplateId(
+                user.userId(),
+                reportScheduleEnabled,
+                reportScheduleTemplateType,
+                request.reportScheduleCustomTemplateId()
+        );
+        boolean reportScheduleNotifyExternal = Boolean.TRUE.equals(request.reportScheduleNotifyExternal());
         RadarRuleDocument doc = new RadarRuleDocument(
                 null,
                 "rad_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
@@ -206,7 +248,14 @@ public class RadarService {
                 null,
                 now,
                 now,
-                RadarRuleDocument.CURRENT_SCHEMA_VERSION
+                RadarRuleDocument.CURRENT_SCHEMA_VERSION,
+                reportScheduleEnabled,
+                reportScheduleFrequency,
+                reportScheduleTime,
+                reportScheduleTemplateType,
+                reportScheduleCustomTemplateId,
+                reportScheduleNotifyExternal,
+                null
         );
         RadarRuleDocument saved = radarRuleRepository.save(doc);
         publishSyncEvent("radar.upserted", saved);
@@ -262,6 +311,33 @@ public class RadarService {
         String scheduleTime = request.digestScheduleTime() != null
                 ? normalizeDigestScheduleTime(request.digestScheduleTime(), existingScheduleTime)
                 : existingScheduleTime;
+        boolean reportScheduleEnabled = request.reportScheduleEnabled() != null
+                ? request.reportScheduleEnabled()
+                : Boolean.TRUE.equals(existing.reportScheduleEnabled());
+        String reportScheduleFrequency = request.reportScheduleFrequency() != null
+                ? normalizeReportScheduleFrequency(
+                        request.reportScheduleFrequency(), existing.effectiveReportScheduleFrequency())
+                : existing.effectiveReportScheduleFrequency();
+        String reportScheduleTime = request.reportScheduleTime() != null
+                ? normalizeScheduleTimeField(
+                        request.reportScheduleTime(), existing.effectiveReportScheduleTime(), "report_schedule_time")
+                : existing.effectiveReportScheduleTime();
+        String reportScheduleTemplateType = request.reportScheduleTemplateType() != null
+                ? normalizeReportScheduleTemplateType(
+                        request.reportScheduleTemplateType(), existing.effectiveReportScheduleTemplateType())
+                : existing.effectiveReportScheduleTemplateType();
+        String candidateCustomTemplateId = request.reportScheduleCustomTemplateId() != null
+                ? request.reportScheduleCustomTemplateId()
+                : existing.reportScheduleCustomTemplateId();
+        String reportScheduleCustomTemplateId = normalizeCustomTemplateId(
+                userId,
+                reportScheduleEnabled,
+                reportScheduleTemplateType,
+                candidateCustomTemplateId
+        );
+        boolean reportScheduleNotifyExternal = request.reportScheduleNotifyExternal() != null
+                ? request.reportScheduleNotifyExternal()
+                : Boolean.TRUE.equals(existing.reportScheduleNotifyExternal());
 
         boolean matchingCriteriaChanged = request.semanticQuery() != null
                 || request.keywords() != null
@@ -304,7 +380,14 @@ public class RadarService {
                 matchingCriteriaChanged ? null : existing.lastSyncedAt(),
                 existing.createdAt(),
                 Instant.now(),
-                existing.schemaVersion() != null ? existing.schemaVersion() : RadarRuleDocument.CURRENT_SCHEMA_VERSION
+                existing.schemaVersion() != null ? existing.schemaVersion() : RadarRuleDocument.CURRENT_SCHEMA_VERSION,
+                reportScheduleEnabled,
+                reportScheduleFrequency,
+                reportScheduleTime,
+                reportScheduleTemplateType,
+                reportScheduleCustomTemplateId,
+                reportScheduleNotifyExternal,
+                existing.lastScheduledReportDay()
         );
         RadarRuleDocument saved = radarRuleRepository.save(updated);
         publishSyncEvent("radar.upserted", saved);
@@ -464,12 +547,73 @@ public class RadarService {
     }
 
     private static String normalizeDigestScheduleTime(String raw, String fallback) {
+        return normalizeScheduleTimeField(raw, fallback, "digest_schedule_time");
+    }
+
+    private static String normalizeScheduleTimeField(String raw, String fallback, String fieldName) {
         if (raw == null || raw.isBlank()) {
             return fallback;
         }
         String trimmed = raw.trim();
         if (!DIGEST_TIME_PATTERN.matcher(trimmed).matches()) {
-            throw new PulseHubException(ErrorCode.BAD_REQUEST, "digest_schedule_time must be HH:mm (00:00-23:59)");
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, fieldName + " must be HH:mm (00:00-23:59)");
+        }
+        return trimmed;
+    }
+
+    private static String normalizeReportScheduleFrequency(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String trimmed = raw.trim();
+        if (!VALID_REPORT_SCHEDULE_FREQUENCIES.contains(trimmed)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "report_schedule_frequency must be weekly_monday or daily"
+            );
+        }
+        return trimmed;
+    }
+
+    private static String normalizeReportScheduleTemplateType(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String trimmed = raw.trim();
+        if (!IntelReportService.VALID_TEMPLATES.contains(trimmed)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "report_schedule_template_type must be one of weekly_brief, competitor_watch, event_retrospective, policy_compliance, custom"
+            );
+        }
+        return trimmed;
+    }
+
+    private String normalizeCustomTemplateId(
+            String userId,
+            boolean reportScheduleEnabled,
+            String templateType,
+            String rawCustomTemplateId
+    ) {
+        if (!IntelReportService.TEMPLATE_CUSTOM.equals(templateType)) {
+            return null;
+        }
+        String trimmed = rawCustomTemplateId != null ? rawCustomTemplateId.trim() : "";
+        if (trimmed.isEmpty()) {
+            if (reportScheduleEnabled) {
+                throw new PulseHubException(
+                        ErrorCode.BAD_REQUEST,
+                        "report_schedule_custom_template_id is required when report_schedule_template_type is custom"
+                );
+            }
+            return null;
+        }
+        if (reportTemplateRepository != null) {
+            reportTemplateRepository.findByTemplateIdAndUserId(trimmed, userId)
+                    .orElseThrow(() -> new PulseHubException(
+                            ErrorCode.BAD_REQUEST,
+                            "无效或不属于当前用户的自定义研报模板 ID: " + trimmed
+                    ));
         }
         return trimmed;
     }
@@ -522,7 +666,14 @@ public class RadarService {
                 scheduleTime,
                 doc.lastScheduledDigestDay(),
                 doc.createdAt(),
-                doc.updatedAt()
+                doc.updatedAt(),
+                Boolean.TRUE.equals(doc.reportScheduleEnabled()),
+                doc.effectiveReportScheduleFrequency(),
+                doc.effectiveReportScheduleTime(),
+                doc.effectiveReportScheduleTemplateType(),
+                doc.reportScheduleCustomTemplateId(),
+                Boolean.TRUE.equals(doc.reportScheduleNotifyExternal()),
+                doc.lastScheduledReportDay()
         );
     }
 }

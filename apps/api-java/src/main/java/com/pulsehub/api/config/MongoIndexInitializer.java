@@ -283,5 +283,12 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("report_id", Sort.Direction.ASC)
                 .on("created_at", Sort.Direction.DESC)
                 .named("idx_report_created"));
+
+        IndexOperations reportTemplates = mongoTemplate.indexOps("report_templates");
+        reportTemplates.ensureIndex(new Index().on("template_id", Sort.Direction.ASC).named("uk_template_id").unique());
+        reportTemplates.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("updated_at", Sort.Direction.DESC)
+                .named("idx_user_updated"));
     }
 }

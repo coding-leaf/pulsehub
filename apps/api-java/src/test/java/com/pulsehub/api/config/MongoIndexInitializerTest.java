@@ -204,4 +204,30 @@ class MongoIndexInitializerTest {
             assertTrue(Boolean.TRUE.equals(uniqueIdx.getIndexOptions().getBoolean("unique")));
         }
     }
+
+    @Test
+    void ensuresReportTemplatesIndexes() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        IndexOperations genericOps = mock(IndexOperations.class);
+        IndexOperations templatesOps = mock(IndexOperations.class);
+
+        when(mongoTemplate.indexOps(anyString())).thenReturn(genericOps);
+        when(mongoTemplate.indexOps("report_templates")).thenReturn(templatesOps);
+
+        MongoIndexInitializer initializer = new MongoIndexInitializer(mongoTemplate);
+        initializer.ensureIndexes();
+
+        ArgumentCaptor<IndexDefinition> captor = ArgumentCaptor.forClass(IndexDefinition.class);
+        verify(templatesOps, atLeastOnce()).ensureIndex(captor.capture());
+        List<IndexDefinition> defs = captor.getAllValues();
+        Set<String> names = defs.stream()
+                .map(def -> def.getIndexOptions().getString("name"))
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("uk_template_id", "idx_user_updated"), names);
+
+        IndexDefinition ukTemplateId = defs.stream()
+                .filter(def -> "uk_template_id".equals(def.getIndexOptions().getString("name")))
+                .findFirst().orElseThrow();
+        assertTrue(Boolean.TRUE.equals(ukTemplateId.getIndexOptions().getBoolean("unique")));
+    }
 }

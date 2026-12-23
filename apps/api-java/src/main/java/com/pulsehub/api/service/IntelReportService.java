@@ -30,6 +30,7 @@ import com.pulsehub.api.domain.IntelReportDocument.ReportSection;
 import com.pulsehub.api.domain.QuotaUsageDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.ReportShareDocument;
+import com.pulsehub.api.domain.ReportTemplateDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.messaging.RedisStreamPublisher;
@@ -44,6 +45,7 @@ import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.IntelReportRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.ReportShareRepository;
+import com.pulsehub.api.repository.ReportTemplateRepository;
 import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.nio.charset.StandardCharsets;
@@ -85,8 +87,10 @@ public class IntelReportService {
             "weekly_brief",
             "competitor_watch",
             "event_retrospective",
-            "policy_compliance"
+            "policy_compliance",
+            "custom"
     );
+    public static final String TEMPLATE_CUSTOM = "custom";
     public static final Set<String> VALID_SOURCE_MODES = Set.of("events", "radar");
     public static final String REDACTED_PLACEHOLDER = "该关联事件已下线，相关内容已依规遮蔽";
     public static final String REDACTED_SECTION_CONTENT = "该段落涉及已下线或受限内容，已依规遮蔽";
@@ -116,6 +120,7 @@ public class IntelReportService {
     private final MarkdownBriefRenderer markdownBriefRenderer;
     private final ComplianceLexiconService complianceLexiconService;
     private final MongoTemplate mongoTemplate;
+    private final ReportTemplateRepository reportTemplateRepository;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Autowired
@@ -134,7 +139,8 @@ public class IntelReportService {
             ObjectMapper objectMapper,
             MarkdownBriefRenderer markdownBriefRenderer,
             ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
-            MongoTemplate mongoTemplate
+            MongoTemplate mongoTemplate,
+            ObjectProvider<ReportTemplateRepository> reportTemplateRepositoryProvider
     ) {
         this(
                 reportRepository,
@@ -151,7 +157,8 @@ public class IntelReportService {
                 objectMapper,
                 markdownBriefRenderer,
                 complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
-                mongoTemplate
+                mongoTemplate,
+                reportTemplateRepositoryProvider != null ? reportTemplateRepositoryProvider.getIfAvailable() : null
         );
     }
 
@@ -172,6 +179,44 @@ public class IntelReportService {
             ComplianceLexiconService complianceLexiconService,
             MongoTemplate mongoTemplate
     ) {
+        this(
+                reportRepository,
+                shareRepository,
+                eventRepository,
+                eventClusterRepository,
+                radarRuleRepository,
+                radarDigestService,
+                userRepository,
+                effectivePlanService,
+                quotaService,
+                rateLimiter,
+                streamPublisher,
+                objectMapper,
+                markdownBriefRenderer,
+                complianceLexiconService,
+                mongoTemplate,
+                null
+        );
+    }
+
+    public IntelReportService(
+            IntelReportRepository reportRepository,
+            ReportShareRepository shareRepository,
+            EventRepository eventRepository,
+            EventClusterRepository eventClusterRepository,
+            RadarRuleRepository radarRuleRepository,
+            RadarDigestService radarDigestService,
+            UserRepository userRepository,
+            EffectivePlanService effectivePlanService,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RedisStreamPublisher streamPublisher,
+            ObjectMapper objectMapper,
+            MarkdownBriefRenderer markdownBriefRenderer,
+            ComplianceLexiconService complianceLexiconService,
+            MongoTemplate mongoTemplate,
+            ReportTemplateRepository reportTemplateRepository
+    ) {
         this.reportRepository = reportRepository;
         this.shareRepository = shareRepository;
         this.eventRepository = eventRepository;
@@ -187,6 +232,7 @@ public class IntelReportService {
         this.markdownBriefRenderer = markdownBriefRenderer;
         this.complianceLexiconService = complianceLexiconService;
         this.mongoTemplate = mongoTemplate;
+        this.reportTemplateRepository = reportTemplateRepository;
     }
 
     public ReportListResponse listReports(AuthenticatedUser user, int page, int size) {
@@ -225,7 +271,10 @@ public class IntelReportService {
                             doc.errorCode(),
                             sanitizeErrorMessage(doc.errorMessage(), rules),
                             doc.createdAt(),
-                            doc.updatedAt()
+                            doc.updatedAt(),
+                            doc.customTemplateId(),
+                            sanitizeOptionalTemplateName(doc.templateName(), rules),
+                            doc.effectiveTriggerType()
                     );
                 })
                 .toList();
@@ -240,9 +289,41 @@ public class IntelReportService {
         String templateType = requireTemplateType(request.templateType());
         String sourceMode = requireSourceMode(request.sourceMode());
         String focusNote = normalizeOptionalText(request.focusNote(), MAX_FOCUS_NOTE_LENGTH, "focus_note");
+        DynamicRulesSnapshot rules = dynamicRules();
+
+        String customTemplateId = null;
+        String templateName = null;
+        List<String> customSections = List.of();
+        String customTone = null;
+        if (TEMPLATE_CUSTOM.equals(templateType)) {
+            String rawTplId = request.customTemplateId() != null ? request.customTemplateId().trim() : "";
+            if (rawTplId.isEmpty()) {
+                throw new PulseHubException(
+                        ErrorCode.BAD_REQUEST,
+                        "custom_template_id is required when template_type is custom"
+                );
+            }
+            if (reportTemplateRepository == null) {
+                throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "模板仓库暂不可用");
+            }
+            ReportTemplateDocument tpl = reportTemplateRepository.findByTemplateIdAndUserId(rawTplId, user.userId())
+                    .orElseThrow(() -> new PulseHubException(ErrorCode.NOT_FOUND, "report template not found"));
+            if (tpl.sections() == null || tpl.sections().size() < ReportTemplateService.MIN_SECTIONS) {
+                throw new PulseHubException(ErrorCode.BAD_REQUEST, "自定义模板章节配置无效，请至少配置 2 个章节");
+            }
+            ReportTemplateService.validateTemplateSafety(
+                    tpl.name(), tpl.description(), tpl.sections(), tpl.toneGuide(), tpl.defaultFocusNote(), rules
+            );
+            customTemplateId = tpl.templateId();
+            templateName = tpl.name();
+            customSections = List.copyOf(tpl.sections());
+            customTone = tpl.toneGuide();
+            if (focusNote == null && tpl.defaultFocusNote() != null && !tpl.defaultFocusNote().isBlank()) {
+                focusNote = tpl.defaultFocusNote().trim();
+            }
+        }
 
         // Sensitive check BEFORE rate-limit, quota, and queue enqueue.
-        DynamicRulesSnapshot rules = dynamicRules();
         if (focusNote != null && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(focusNote, rules)) {
             throw new PulseHubException(
                     ErrorCode.CONTENT_MODERATION_BLOCKED,
@@ -298,7 +379,7 @@ public class IntelReportService {
         Instant now = Instant.now();
         String reportId = "rpt_" + randomHex(6);
         String workspaceId = resolveWorkspaceId(user);
-        String placeholderTitle = buildPlaceholderTitle(radarName, templateType);
+        String placeholderTitle = buildPlaceholderTitle(radarName, templateType, templateName);
 
         IntelReportDocument doc = new IntelReportDocument(
                 null,
@@ -330,7 +411,14 @@ public class IntelReportService {
                 null,
                 radarName,
                 quotaDay,
-                false
+                false,
+                customTemplateId,
+                templateName,
+                customSections,
+                customTone,
+                IntelReportDocument.TRIGGER_MANUAL,
+                false,
+                null
         );
         IntelReportDocument saved = reportRepository.save(doc);
         publishReportRequestOrRollback(saved, user.userId(), quotaDay);
@@ -655,7 +743,9 @@ public class IntelReportService {
                 detail.redactedEventCount(),
                 detail.redactedNotice(),
                 detail.createdAt(),
-                detail.updatedAt()
+                detail.updatedAt(),
+                detail.customTemplateId(),
+                detail.templateName()
         );
         return new PublicShareResponse(
                 false,
@@ -781,7 +871,10 @@ public class IntelReportService {
                 doc.errorCode(),
                 sanitizeErrorMessage(doc.errorMessage(), rules),
                 doc.createdAt(),
-                doc.updatedAt()
+                doc.updatedAt(),
+                doc.customTemplateId(),
+                sanitizeOptionalTemplateName(doc.templateName(), rules),
+                doc.effectiveTriggerType()
         );
         return new SanitizedReportResult(detail, allSourceEventsBlocked);
     }
@@ -1061,7 +1154,7 @@ public class IntelReportService {
         if (!VALID_TEMPLATES.contains(normalized)) {
             throw new PulseHubException(
                     ErrorCode.BAD_REQUEST,
-                    "template_type must be one of weekly_brief, competitor_watch, event_retrospective, policy_compliance"
+                    "template_type must be one of weekly_brief, competitor_watch, event_retrospective, policy_compliance, custom"
             );
         }
         return normalized;
@@ -1102,19 +1195,36 @@ public class IntelReportService {
         return trimmed;
     }
 
-    private void publishReportRequestOrRollback(IntelReportDocument doc, String userId, String quotaDay) {
+    static Map<String, Object> buildReportRequestPayload(IntelReportDocument doc, String userId, String quotaDay) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("report_id", doc.reportId());
+        payload.put("user_id", userId);
+        payload.put("template_type", doc.templateType());
+        payload.put("event_ids", doc.sourceEventIds() != null ? doc.sourceEventIds() : List.of());
+        payload.put("radar_name", doc.radarName());
+        payload.put("focus_note", doc.focusNote());
+        payload.put("quota_day", quotaDay);
+        if (doc.customTemplateId() != null && !doc.customTemplateId().isBlank()) {
+            payload.put("custom_template_id", doc.customTemplateId());
+        }
+        if (doc.templateName() != null && !doc.templateName().isBlank()) {
+            payload.put("template_name", doc.templateName());
+        }
+        if (doc.customSections() != null && !doc.customSections().isEmpty()) {
+            payload.put("custom_sections", doc.customSections());
+        }
+        if (doc.customTone() != null && !doc.customTone().isBlank()) {
+            payload.put("custom_tone", doc.customTone());
+        }
+        return payload;
+    }
+
+    void publishReportRequestOrRollback(IntelReportDocument doc, String userId, String quotaDay) {
         try {
             if (streamPublisher == null) {
                 throw new IllegalStateException("RedisStreamPublisher is not configured");
             }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("report_id", doc.reportId());
-            payload.put("user_id", userId);
-            payload.put("template_type", doc.templateType());
-            payload.put("event_ids", doc.sourceEventIds() != null ? doc.sourceEventIds() : List.of());
-            payload.put("radar_name", doc.radarName());
-            payload.put("focus_note", doc.focusNote());
-            payload.put("quota_day", quotaDay);
+            Map<String, Object> payload = buildReportRequestPayload(doc, userId, quotaDay);
             String payloadJson = objectMapper.writeValueAsString(payload);
             StreamEnvelope envelope = StreamEnvelope.aiRequest("report.generate", null, payloadJson);
             streamPublisher.publish(StreamTopics.REPORT_REQUESTS, envelope);
@@ -1172,10 +1282,15 @@ public class IntelReportService {
         }
     }
 
-    private static String buildPlaceholderTitle(String radarName, String templateType) {
-        String labelSource = (radarName != null && !radarName.isBlank())
-                ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(radarName.trim())
-                : templateLabel(templateType);
+    static String buildPlaceholderTitle(String radarName, String templateType, String templateName) {
+        String labelSource;
+        if (radarName != null && !radarName.isBlank()) {
+            labelSource = BuiltInSensitiveWordGuard.sanitizeLeaderNames(radarName.trim());
+        } else if (templateName != null && !templateName.isBlank()) {
+            labelSource = BuiltInSensitiveWordGuard.sanitizeLeaderNames(templateName.trim());
+        } else {
+            labelSource = templateLabel(templateType);
+        }
         return labelSource + "（生成中…）";
     }
 
@@ -1188,8 +1303,19 @@ public class IntelReportService {
             case "competitor_watch" -> "竞品观察";
             case "event_retrospective" -> "事件复盘";
             case "policy_compliance" -> "政策合规";
+            case "custom" -> "自定义研报";
             default -> "专题研报";
         };
+    }
+
+    private static String sanitizeOptionalTemplateName(String raw, DynamicRulesSnapshot rules) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(raw, rules)) {
+            return "自定义研报";
+        }
+        return BuiltInSensitiveWordGuard.sanitizeLeaderNames(raw.trim());
     }
 
     private static String sanitizeOptionalSummary(String raw, DynamicRulesSnapshot rules) {

@@ -496,4 +496,150 @@ describe('ReportsView async lifecycle', () => {
     ).toBe(false);
     expect(document.body.textContent).toContain('已选 0 / 12');
   });
+
+  it('displays custom template_name and scheduled trigger badge, and opens template manager', async () => {
+    const scheduledCustomItem = makeSummary({
+      report_id: 'rpt_sched',
+      title: '自动化周度简报',
+      template_type: 'custom',
+      custom_template_id: 'tpl_custom_1',
+      template_name: '季度战略模板',
+      trigger_type: 'scheduled',
+    });
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [scheduledCustomItem], page: 1, size: 20, total: 1 });
+      }
+      if (url === '/api/v1/reports/rpt_sched') {
+        return jsonEnvelope(
+          makeDetail({
+            ...scheduledCustomItem,
+            template_type: 'custom',
+            custom_template_id: 'tpl_custom_1',
+            template_name: '季度战略模板',
+            trigger_type: 'scheduled',
+          }),
+        );
+      }
+      if (url === '/api/v1/reports/templates') {
+        return jsonEnvelope({ items: [] });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountReports();
+
+    const listCard = el.querySelector('[data-testid="report-item-rpt_sched"]');
+    expect(listCard?.textContent).toContain('季度战略模板');
+    expect(listCard?.querySelector('[data-testid="report-list-trigger-badge"]')?.textContent).toContain(
+      '定时生成',
+    );
+    expect(el.textContent).toContain('季度战略模板');
+    expect(el.querySelector('[data-testid="report-trigger-badge"]')?.textContent).toContain('定时生成');
+
+    // Open template manager dialog from header button
+    el.querySelector<HTMLButtonElement>('[data-testid="open-template-manager-btn"]')?.click();
+    await flushMicrotasks();
+    expect(document.body.querySelector('[data-testid="template-manager-dialog"]')).not.toBeNull();
+  });
+
+  it('sends template_type=custom and custom_template_id from ReportCreateDialog with default focus placeholder', async () => {
+    let capturedPayload: Record<string, unknown> | undefined;
+    const onCreated = vi.fn();
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope({ items: [{ key: 'ai_tech', label: 'AI 科技' }] });
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '算力新进展', channel_key: 'ai_tech', source_count: 4 },
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') {
+        return jsonEnvelope([]);
+      }
+      if (url === '/api/v1/reports/templates') {
+        return jsonEnvelope({
+          items: [
+            {
+              template_id: 'tpl_strategy',
+              name: '产业策略框架',
+              description: '含供给与监管章节',
+              sections: ['供给变化', '监管节奏'],
+              tone_guide: '客观',
+              default_focus_note: '重点追踪供应链国产替代进度',
+              created_at: '2026-12-24T00:00:00Z',
+              updated_at: '2026-12-24T00:00:00Z',
+            },
+          ],
+        });
+      }
+      if (url === '/api/v1/reports/generate' && init?.method === 'POST') {
+        capturedPayload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonEnvelope(
+          makeDetail({
+            report_id: 'rpt_custom',
+            template_type: 'custom',
+            custom_template_id: 'tpl_strategy',
+            template_name: '产业策略框架',
+            status: 'queued',
+          }),
+          202,
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    app = createApp(
+      defineComponent({
+        components: { ReportCreateDialog },
+        data() {
+          return { open: true };
+        },
+        methods: { onCreated },
+        template: '<ReportCreateDialog :open="open" @close="open = false" @created="onCreated" />',
+      }),
+    );
+    app.use(pinia);
+    app.mount(container);
+    await flushMicrotasks();
+
+    const checkbox = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-source-event-evt_1"]',
+    )!;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change'));
+    await nextTick();
+
+    const customBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="report-custom-template-option-tpl_strategy"]',
+    )!;
+    customBtn.click();
+    await nextTick();
+
+    const focusTextarea = document.body.querySelector<HTMLTextAreaElement>('#report-focus-note')!;
+    expect(focusTextarea.placeholder).toBe('重点追踪供应链国产替代进度');
+
+    document.body.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+
+    expect(capturedPayload?.template_type).toBe('custom');
+    expect(capturedPayload?.custom_template_id).toBe('tpl_strategy');
+    expect(onCreated).toHaveBeenCalledTimes(1);
+  });
 });

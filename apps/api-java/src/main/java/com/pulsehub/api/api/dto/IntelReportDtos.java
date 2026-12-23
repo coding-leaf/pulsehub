@@ -60,8 +60,37 @@ public final class IntelReportDtos {
             @JsonProperty("error_code") String errorCode,
             @JsonProperty("error_message") String errorMessage,
             @JsonProperty("created_at") Instant createdAt,
-            @JsonProperty("updated_at") Instant updatedAt
+            @JsonProperty("updated_at") Instant updatedAt,
+            @JsonProperty("custom_template_id") String customTemplateId,
+            @JsonProperty("template_name") String templateName,
+            @JsonProperty("trigger_type") String triggerType
     ) {
+        public ReportSummaryItem(
+                String reportId,
+                String title,
+                String templateType,
+                String sourceMode,
+                String sourceRadarId,
+                int sourceEventCount,
+                String executiveSummary,
+                String model,
+                int totalTokens,
+                double costUsd,
+                double costCny,
+                long activeShareCount,
+                String status,
+                String errorCode,
+                String errorMessage,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(
+                    reportId, title, templateType, sourceMode, sourceRadarId, sourceEventCount,
+                    executiveSummary, model, totalTokens, costUsd, costCny, activeShareCount,
+                    status, errorCode, errorMessage, createdAt, updatedAt,
+                    null, null, "manual"
+            );
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -79,8 +108,18 @@ public final class IntelReportDtos {
             @JsonProperty("source_mode") String sourceMode,
             @JsonProperty("event_ids") List<String> eventIds,
             @JsonProperty("radar_id") String radarId,
-            @JsonProperty("focus_note") String focusNote
+            @JsonProperty("focus_note") String focusNote,
+            @JsonProperty("custom_template_id") String customTemplateId
     ) {
+        public GenerateReportRequest(
+                String templateType,
+                String sourceMode,
+                List<String> eventIds,
+                String radarId,
+                String focusNote
+        ) {
+            this(templateType, sourceMode, eventIds, radarId, focusNote, null);
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -116,8 +155,46 @@ public final class IntelReportDtos {
             @JsonProperty("error_code") String errorCode,
             @JsonProperty("error_message") String errorMessage,
             @JsonProperty("created_at") Instant createdAt,
-            @JsonProperty("updated_at") Instant updatedAt
+            @JsonProperty("updated_at") Instant updatedAt,
+            @JsonProperty("custom_template_id") String customTemplateId,
+            @JsonProperty("template_name") String templateName,
+            @JsonProperty("trigger_type") String triggerType
     ) {
+        public ReportDetailResponse(
+                String reportId,
+                String title,
+                String templateType,
+                String sourceMode,
+                String sourceRadarId,
+                List<String> sourceEventIds,
+                String focusNote,
+                String executiveSummary,
+                List<ReportSectionDto> sections,
+                List<ReportBulletPointDto> keyTakeaways,
+                List<ReportCitationDto> citations,
+                String userNotes,
+                String model,
+                int promptTokens,
+                int completionTokens,
+                int totalTokens,
+                double costUsd,
+                double costCny,
+                int redactedEventCount,
+                String redactedNotice,
+                String status,
+                String errorCode,
+                String errorMessage,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(
+                    reportId, title, templateType, sourceMode, sourceRadarId, sourceEventIds,
+                    focusNote, executiveSummary, sections, keyTakeaways, citations, userNotes,
+                    model, promptTokens, completionTokens, totalTokens, costUsd, costCny,
+                    redactedEventCount, redactedNotice, status, errorCode, errorMessage,
+                    createdAt, updatedAt, null, null, "manual"
+            );
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -175,8 +252,29 @@ public final class IntelReportDtos {
             @JsonProperty("redacted_event_count") int redactedEventCount,
             @JsonProperty("redacted_notice") String redactedNotice,
             @JsonProperty("created_at") Instant createdAt,
-            @JsonProperty("updated_at") Instant updatedAt
+            @JsonProperty("updated_at") Instant updatedAt,
+            @JsonProperty("custom_template_id") String customTemplateId,
+            @JsonProperty("template_name") String templateName
     ) {
+        public PublicSharedReportDto(
+                String title,
+                String templateType,
+                String executiveSummary,
+                List<ReportSectionDto> sections,
+                List<ReportBulletPointDto> keyTakeaways,
+                List<ReportCitationDto> citations,
+                int sourceEventCount,
+                int redactedEventCount,
+                String redactedNotice,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(
+                    title, templateType, executiveSummary, sections, keyTakeaways, citations,
+                    sourceEventCount, redactedEventCount, redactedNotice, createdAt, updatedAt,
+                    null, null
+            );
+        }
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

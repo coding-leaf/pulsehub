@@ -321,8 +321,12 @@ def test_all_four_templates_produce_distinct_prompts() -> None:
     now = datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
     _seed_report_corpus(stores, now)
 
+    assert "custom" in VALID_TEMPLATE_TYPES
+    builtin_templates = [tpl for tpl in VALID_TEMPLATE_TYPES if tpl != "custom"]
+    assert len(builtin_templates) == 4
+
     prompts = set()
-    for tpl in VALID_TEMPLATE_TYPES:
+    for tpl in builtin_templates:
         llm = _SpyLlm(_valid_llm_response())
         res = generate_intel_report(
             stores,
@@ -1033,3 +1037,209 @@ def test_consume_report_requests_and_worker_streams_integration() -> None:
         )["used"]
         == 0
     )
+
+
+def test_custom_template_prompt_fallback_title_and_leader_sanitization() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    payload = _valid_llm_response()
+    payload["title"] = ""  # trigger fallback_title using custom template name
+    llm = _SpyLlm(payload)
+    res = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="custom",
+            custom_template_id="tpl_abc123456789",
+            template_name="半导体供应链周报",
+            custom_sections=["供应链动态", "产能与交付变化", "风险观察"],
+            custom_tone="面向供应链负责人，语言克制直接。",
+            event_ids=["evt_ok_1", "evt_ok_2"],
+        ),
+        llm=llm,
+        now=now,
+    )
+    assert res["ok"] is True
+    assert llm.calls == 1
+    assert "半导体供应链周报（custom）" in llm.last_system_prompt
+    assert "按以下 3 个章节组织：\n1. 供应链动态\n2. 产能与交付变化\n3. 风险观察" in llm.last_system_prompt
+    assert "面向供应链负责人，语言克制直接。" in llm.last_system_prompt
+    assert res["data"]["title"] == "半导体供应链周报"
+
+    # When radar_name is given, fallback_title joins radar_name and template_name
+    llm_radar = _SpyLlm(payload)
+    res_radar = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="custom",
+            template_name="产业政策跟踪简报",
+            custom_sections=["核心动态", "  ", "后续跟踪"],
+            event_ids=["evt_ok_1"],
+            radar_name="重点雷达",
+        ),
+        llm=llm_radar,
+        now=now,
+    )
+    assert res_radar["ok"] is True
+    assert res_radar["data"]["title"] == "重点雷达 - 产业政策跟踪简报"
+    assert "按以下 2 个章节组织：\n1. 核心动态\n2. 后续跟踪" in llm_radar.last_system_prompt
+
+    # Invalid section count fails closed before LLM
+    llm_invalid = _SpyLlm(_valid_llm_response())
+    res_one = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="custom",
+            template_name="单节模板",
+            custom_sections=["仅有一个章节", "   "],
+            event_ids=["evt_ok_1"],
+        ),
+        llm=llm_invalid,
+        now=now,
+    )
+    assert res_one["ok"] is False
+    assert res_one["error_code"] == "INVALID_TEMPLATE"
+    assert res_one["message"] == "自定义研报模板至少需要 2 个章节标题。"
+    assert llm_invalid.calls == 0
+
+    res_seven = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="custom",
+            template_name="超长模板",
+            custom_sections=[f"章节{i}" for i in range(1, 8)],
+            event_ids=["evt_ok_1"],
+        ),
+        llm=llm_invalid,
+        now=now,
+    )
+    assert res_seven["ok"] is False
+    assert res_seven["error_code"] == "INVALID_TEMPLATE"
+    assert llm_invalid.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("template_name", "custom_sections", "custom_tone"),
+    [
+        ("法轮功专题周报", ["动态总览", "后续跟踪"], "客观陈述"),
+        ("习近平政务动态简报", ["动态总览", "后续跟踪"], "客观陈述"),
+        ("行业观察", ["动态总览", "法轮功活动"], "客观陈述"),
+        ("行业观察", ["动态总览", "后续跟踪"], "分析法轮功组织动向"),
+        ("推荐买入周报", ["动态总览", "后续跟踪"], "客观陈述"),
+        ("行业观察", ["动态总览", "个股目标价预测"], "客观陈述"),
+        ("行业观察", ["动态总览", "后续跟踪"], "强烈推荐买入并给出买卖评级"),
+    ],
+)
+def test_custom_template_blocked_fields_fail_closed_before_llm(
+    template_name: str,
+    custom_sections: list[str],
+    custom_tone: str,
+) -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 24, 1, 30, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    llm = _SpyLlm(_valid_llm_response())
+    res = generate_intel_report(
+        stores,
+        IntelReportRequest(
+            user_id="usr_1",
+            template_type="custom",
+            template_name=template_name,
+            custom_sections=custom_sections,
+            custom_tone=custom_tone,
+            event_ids=["evt_ok_1"],
+        ),
+        llm=llm,
+        now=now,
+    )
+    assert res["ok"] is False
+    assert res["error_code"] == "SENSITIVE_CONTENT_BLOCKED"
+    assert llm.calls == 0
+
+
+def test_process_async_intel_report_custom_preserves_metadata_and_indexes() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 24, 2, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    # Confirm report_templates indexes mirrored in MongoStore.ensure_indexes()
+    tpl_indexes = {
+        idx["name"]: idx for idx in stores.mongo_db["report_templates"].indexes
+    }
+    assert "uk_template_id" in tpl_indexes
+    assert tpl_indexes["uk_template_id"]["keys"] == [("template_id", 1)]
+    assert tpl_indexes["uk_template_id"]["unique"] is True
+    assert "idx_user_updated" in tpl_indexes
+    assert tpl_indexes["idx_user_updated"]["keys"] == [("user_id", 1), ("updated_at", -1)]
+
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_custom_async1",
+            "user_id": "usr_1",
+            "status": "queued",
+            "title": "待生成自定义研报",
+            "template_type": "custom",
+            "custom_template_id": "tpl_999888777666",
+            "template_name": "监管合规月报",
+            "custom_sections": ["政策要点", "影响梳理", "行动项"],
+            "custom_tone": "面向法务团队，保持审慎客观。",
+            "trigger_type": "scheduled",
+            "notify_external_on_complete": True,
+            "external_notified_at": None,
+            "source_radar_id": "rad_sched_1",
+            "source_event_ids": ["evt_ok_1", "evt_ok_2"],
+            "quota_day": "2026-12-24",
+            "quota_refunded": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    llm = _SpyLlm(_valid_llm_response(), prompt_tokens=800, completion_tokens=400)
+    req = IntelReportRequest(
+        report_id="rpt_custom_async1",
+        quota_day="2026-12-24",
+        user_id="usr_1",
+        template_type="custom",
+        custom_template_id="tpl_999888777666",
+        template_name="监管合规月报",
+        custom_sections=["政策要点", "影响梳理", "行动项"],
+        custom_tone="面向法务团队，保持审慎客观。",
+        event_ids=["evt_ok_1", "evt_ok_2"],
+        radar_name="合规监控",
+    )
+    res = process_async_intel_report(stores, req, llm=llm, now=now)
+    assert res["ok"] is True
+    assert llm.calls == 1
+    assert "监管合规月报（custom）" in llm.last_system_prompt
+    assert "按以下 3 个章节组织：\n1. 政策要点\n2. 影响梳理\n3. 行动项" in llm.last_system_prompt
+
+    saved = stores.intel_reports.find_one({"report_id": "rpt_custom_async1"})
+    assert saved is not None
+    assert saved["status"] == "completed"
+    assert saved["template_type"] == "custom"
+    assert saved["custom_template_id"] == "tpl_999888777666"
+    assert saved["template_name"] == "监管合规月报"
+    assert saved["custom_sections"] == ["政策要点", "影响梳理", "行动项"]
+    assert saved["custom_tone"] == "面向法务团队，保持审慎客观。"
+    assert saved["trigger_type"] == "scheduled"
+    assert saved["notify_external_on_complete"] is True
+    assert saved["external_notified_at"] is None
+
+    logs = stores.delivery_logs.find({"user_id": "usr_1"})
+    assert len(logs) == 1
+    assert logs[0]["alert_type"] == "report_ready"
+    assert logs[0]["event_id"] == "rpt_custom_async1"
+    assert logs[0]["radar_id"] == "rad_sched_1"

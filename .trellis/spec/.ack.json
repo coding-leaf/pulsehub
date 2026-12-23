@@ -2,10 +2,10 @@
   ".trellis/spec/backend/database-guidelines.md": {
     "specHash": "0236d07d96b444ab2e432c8f147611ec",
     "files": {
-      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "221e81da03f6f0dc3ee9ed182584664f",
+      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "fcf5c5f125ac46ebbf93ce1cc1592c91",
       "apps/worker-py/src/pulsehub_worker/storage/stores.py": "eec32b7f44296e5198a9c2471247a586",
-      "contracts/mongodb-schema.md": "33489ab793689aceb242bd035645b962",
-      "contracts/redis-streams.md": "dfa717914ecb057ab194bdba4e0dde0d"
+      "contracts/mongodb-schema.md": "2dc813afaa4db3a3e24bc88672955fb9",
+      "contracts/redis-streams.md": "15f2cf906727b4fd191174e93ae07616"
     }
   },
   ".trellis/spec/frontend/design-system.md": {

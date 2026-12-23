@@ -42,7 +42,14 @@ public record IntelReportDocument(
         @Field("error_message") String errorMessage,
         @Field("radar_name") String radarName,
         @Field("quota_day") String quotaDay,
-        @Field("quota_refunded") boolean quotaRefunded
+        @Field("quota_refunded") boolean quotaRefunded,
+        @Field("custom_template_id") String customTemplateId,
+        @Field("template_name") String templateName,
+        @Field("custom_sections") List<String> customSections,
+        @Field("custom_tone") String customTone,
+        @Field("trigger_type") String triggerType,
+        @Field("notify_external_on_complete") boolean notifyExternalOnComplete,
+        @Field("external_notified_at") Instant externalNotifiedAt
 ) {
 
     public static final String COLLECTION = "intel_reports";
@@ -51,9 +58,87 @@ public record IntelReportDocument(
     public static final String STATUS_GENERATING = "generating";
     public static final String STATUS_COMPLETED = "completed";
     public static final String STATUS_FAILED = "failed";
+    public static final String TRIGGER_MANUAL = "manual";
+    public static final String TRIGGER_SCHEDULED = "scheduled";
 
     @PersistenceCreator
     public IntelReportDocument {
+    }
+
+    /**
+     * Backward-compatible 30-arg constructor for pre-custom-template callers and tests.
+     */
+    public IntelReportDocument(
+            String id,
+            String reportId,
+            String userId,
+            String workspaceId,
+            String title,
+            String templateType,
+            String sourceMode,
+            String sourceRadarId,
+            List<String> sourceEventIds,
+            String focusNote,
+            String executiveSummary,
+            List<ReportSection> sections,
+            List<ReportBulletPoint> keyTakeaways,
+            List<ReportCitation> citations,
+            String userNotes,
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            double costUsd,
+            double costCny,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion,
+            String status,
+            String errorCode,
+            String errorMessage,
+            String radarName,
+            String quotaDay,
+            boolean quotaRefunded
+    ) {
+        this(
+                id,
+                reportId,
+                userId,
+                workspaceId,
+                title,
+                templateType,
+                sourceMode,
+                sourceRadarId,
+                sourceEventIds,
+                focusNote,
+                executiveSummary,
+                sections,
+                keyTakeaways,
+                citations,
+                userNotes,
+                model,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                costUsd,
+                costCny,
+                createdAt,
+                updatedAt,
+                schemaVersion,
+                status,
+                errorCode,
+                errorMessage,
+                radarName,
+                quotaDay,
+                quotaRefunded,
+                null,
+                null,
+                List.of(),
+                null,
+                TRIGGER_MANUAL,
+                false,
+                null
+        );
     }
 
     /**
@@ -115,12 +200,23 @@ public record IntelReportDocument(
                 null,
                 null,
                 null,
-                false
+                false,
+                null,
+                null,
+                List.of(),
+                null,
+                TRIGGER_MANUAL,
+                false,
+                null
         );
     }
 
     public String effectiveStatus() {
         return (status == null || status.isBlank()) ? STATUS_COMPLETED : status.trim();
+    }
+
+    public String effectiveTriggerType() {
+        return (triggerType == null || triggerType.isBlank()) ? TRIGGER_MANUAL : triggerType.trim();
     }
 
     public IntelReportDocument withEdits(String nextTitle, String nextUserNotes, Instant nextUpdatedAt) {
@@ -154,7 +250,14 @@ public record IntelReportDocument(
                 errorMessage,
                 radarName,
                 quotaDay,
-                quotaRefunded
+                quotaRefunded,
+                customTemplateId,
+                templateName,
+                customSections,
+                customTone,
+                triggerType,
+                notifyExternalOnComplete,
+                externalNotifiedAt
         );
     }
 

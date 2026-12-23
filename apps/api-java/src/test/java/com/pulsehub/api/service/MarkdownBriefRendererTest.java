@@ -116,4 +116,20 @@ class MarkdownBriefRendererTest {
         assertThat(md).doesNotContain("`pending`");
         assertThat(md).doesNotContain("`policy_macro`");
     }
+
+    @Test
+    void renderReportPrefersCustomTemplateNameOverBuiltInLabel() {
+        com.pulsehub.api.api.dto.IntelReportDtos.ReportDetailResponse customReport =
+                new com.pulsehub.api.api.dto.IntelReportDtos.ReportDetailResponse(
+                        "rpt_c1", "芯片供应链周报", "custom", "events", null, List.of("evt_1"),
+                        null, "摘要内容", List.of(), List.of(), List.of(), null,
+                        "deepseek-chat", 100, 50, 150, 0.001, 0.007, 0, null,
+                        "completed", null, null,
+                        Instant.parse("2026-12-24T01:00:00Z"),
+                        Instant.parse("2026-12-24T01:00:00Z"),
+                        "tpl_1", "我的半导体观察框架", "scheduled"
+                );
+        String md = renderer.renderReport(customReport);
+        assertThat(md).contains("- **模板类型**：我的半导体观察框架");
+    }
 }

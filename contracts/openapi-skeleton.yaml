@@ -2719,6 +2719,92 @@ paths:
         "429":
           description: 超出滑窗限流（code=42901）
 
+  /api/v1/reports/templates:
+    get:
+      tags: [Reports]
+      summary: 获取当前用户的自定义研报框架模板列表
+      operationId: listReportTemplates
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 自定义研报模板列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportTemplateListApiResponse" }
+        "401":
+          description: 未登录（code=40101）
+    post:
+      tags: [Reports]
+      summary: 新建自定义研报框架模板（单用户最多 20 套）
+      operationId: createReportTemplate
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportTemplateCreateRequest" }
+      responses:
+        "200":
+          description: 已创建的自定义模板
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportTemplateItemApiResponse" }
+        "400":
+          description: 参数无效或触发敏感词拦截（40001 / 40006）
+        "403":
+          description: 达到模板上限或触发投顾合规拦截（40302 / 40303）
+
+  /api/v1/reports/templates/{template_id}:
+    patch:
+      tags: [Reports]
+      summary: 更新自定义研报框架模板
+      operationId: updateReportTemplate
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportTemplatePatchRequest" }
+      responses:
+        "200":
+          description: 更新后的自定义模板
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportTemplateItemApiResponse" }
+        "400":
+          description: 参数无效或触发敏感词拦截（40001 / 40006）
+        "403":
+          description: 触发投顾合规拦截（40303）
+        "404":
+          description: 模板不存在（40401）
+    delete:
+      tags: [Reports]
+      summary: 删除自定义研报框架模板
+      operationId: deleteReportTemplate
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 删除结果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeleteReportTemplateApiResponse" }
+        "404":
+          description: 模板不存在（40401）
+
   /api/v1/reports:
     get:
       tags: [Reports]
@@ -3454,6 +3540,20 @@ components:
           type: string
           pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
           default: "08:00"
+        report_schedule_enabled: { type: boolean, default: false }
+        report_schedule_frequency:
+          type: string
+          enum: [weekly_monday, daily]
+          default: weekly_monday
+        report_schedule_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          default: "09:00"
+        report_schedule_template_type:
+          $ref: "#/components/schemas/ReportTemplateType"
+          default: weekly_brief
+        report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_notify_external: { type: boolean, default: false }
 
     RadarPatchRequest:
       type: object
@@ -3490,6 +3590,17 @@ components:
         digest_schedule_time:
           type: string
           pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+        report_schedule_enabled: { type: boolean }
+        report_schedule_frequency:
+          type: string
+          enum: [weekly_monday, daily]
+        report_schedule_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+        report_schedule_template_type:
+          $ref: "#/components/schemas/ReportTemplateType"
+        report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_notify_external: { type: boolean }
 
     RadarItem:
       type: object
@@ -3533,6 +3644,18 @@ components:
         digest_schedule_enabled: { type: boolean, default: false }
         digest_schedule_time: { type: string, default: "08:00" }
         last_scheduled_digest_day: { type: string, nullable: true }
+        report_schedule_enabled: { type: boolean, default: false }
+        report_schedule_frequency:
+          type: string
+          enum: [weekly_monday, daily]
+          default: weekly_monday
+        report_schedule_time: { type: string, default: "09:00" }
+        report_schedule_template_type:
+          $ref: "#/components/schemas/ReportTemplateType"
+          default: weekly_brief
+        report_schedule_custom_template_id: { type: string, nullable: true }
+        report_schedule_notify_external: { type: boolean, default: false }
+        last_scheduled_report_day: { type: string, nullable: true }
         last_viewed_at: { type: string, format: date-time, nullable: true }
         last_matched_at: { type: string, format: date-time, nullable: true }
         unread_count: { type: integer, default: 0 }
@@ -5993,7 +6116,87 @@ components:
 
     ReportTemplateType:
       type: string
-      enum: [weekly_brief, competitor_watch, event_retrospective, policy_compliance]
+      enum: [weekly_brief, competitor_watch, event_retrospective, policy_compliance, custom]
+
+    ReportTemplateItem:
+      type: object
+      required: [template_id, name, sections, created_at, updated_at]
+      properties:
+        template_id: { type: string }
+        name: { type: string, minLength: 2, maxLength: 40 }
+        description: { type: string, nullable: true, maxLength: 120 }
+        sections:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items: { type: string, minLength: 2, maxLength: 30 }
+        tone_guide: { type: string, nullable: true, maxLength: 200 }
+        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ReportTemplateListPayload:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReportTemplateItem" }
+
+    ReportTemplateListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportTemplateListPayload" }
+
+    ReportTemplateItemApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportTemplateItem" }
+
+    ReportTemplateCreateRequest:
+      type: object
+      required: [name, sections]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 40 }
+        description: { type: string, nullable: true, maxLength: 120 }
+        sections:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items: { type: string, minLength: 2, maxLength: 30 }
+        tone_guide: { type: string, nullable: true, maxLength: 200 }
+        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+
+    ReportTemplatePatchRequest:
+      type: object
+      properties:
+        name: { type: string, nullable: true, minLength: 2, maxLength: 40 }
+        description: { type: string, nullable: true, maxLength: 120 }
+        sections:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items: { type: string, minLength: 2, maxLength: 30 }
+        tone_guide: { type: string, nullable: true, maxLength: 200 }
+        default_focus_note: { type: string, nullable: true, maxLength: 300 }
+
+    DeleteReportTemplatePayload:
+      type: object
+      required: [deleted, template_id]
+      properties:
+        deleted: { type: boolean }
+        template_id: { type: string }
+
+    DeleteReportTemplateApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/DeleteReportTemplatePayload" }
 
     ReportBulletPoint:
       type: object
@@ -6046,6 +6249,9 @@ components:
         report_id: { type: string }
         title: { type: string }
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        custom_template_id: { type: string, nullable: true }
+        template_name: { type: string, nullable: true }
+        trigger_type: { type: string, enum: [manual, scheduled], default: manual }
         source_mode: { type: string, enum: [events, radar] }
         source_radar_id: { type: string, nullable: true }
         source_event_count: { type: integer }
@@ -6084,6 +6290,7 @@ components:
       required: [template_type, source_mode]
       properties:
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        custom_template_id: { type: string, nullable: true }
         source_mode: { type: string, enum: [events, radar] }
         event_ids:
           type: array
@@ -6124,6 +6331,9 @@ components:
         report_id: { type: string }
         title: { type: string }
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        custom_template_id: { type: string, nullable: true }
+        template_name: { type: string, nullable: true }
+        trigger_type: { type: string, enum: [manual, scheduled], default: manual }
         source_mode: { type: string, enum: [events, radar] }
         source_radar_id: { type: string, nullable: true }
         source_event_ids:
@@ -6257,6 +6467,8 @@ components:
       properties:
         title: { type: string }
         template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        custom_template_id: { type: string, nullable: true }
+        template_name: { type: string, nullable: true }
         executive_summary: { type: string }
         sections:
           type: array

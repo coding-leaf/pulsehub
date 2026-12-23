@@ -201,4 +201,59 @@ class RadarServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.BAD_REQUEST);
     }
+
+    @Test
+    void reportScheduleValidationAndScheduleOnlyPatchDoesNotResetSyncStatus() {
+        RadarRuleRepository repo = mock(RadarRuleRepository.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        RadarSyncPublisher publisher = mock(RadarSyncPublisher.class);
+        RadarService service = new RadarService(repo, quotaService, limiter, publisher, objectMapper);
+        AuthenticatedUser user = new AuthenticatedUser("usr_1", "a@b.com", "user", "pro");
+
+        when(quotaService.getRadarLimit("pro")).thenReturn(50);
+        when(repo.countByUserId("usr_1")).thenReturn(0L);
+        when(repo.save(any(RadarRuleDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Invalid frequency rejected
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "monthly", "09:00", "weekly_brief", null, false
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Custom template without template_id when schedule enabled rejected
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "定时雷达", "芯片动态", List.of("芯片"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of(), List.of(), List.of(),
+                true, "weekly_monday", "09:00", "custom", null, false
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+
+        // Schedule-only patch preserves sync_status=synced
+        Instant syncedAt = Instant.now();
+        RadarRuleDocument synced = new RadarRuleDocument(
+                "id1", "rad_1", "usr_1", "usr_1", "芯片追踪",
+                List.of("芯片"), List.of(), List.of(), List.of(), List.of(),
+                "芯片动态", List.of("ai_tech"), 100L, 0.62, true, null, null, null, null,
+                false, "08:00", null, List.of(), "synced", syncedAt, syncedAt, syncedAt, "1.0"
+        );
+        when(repo.findByRadarIdAndUserId("rad_1", "usr_1")).thenReturn(Optional.of(synced));
+        var patched = service.updateRadar("usr_1", "rad_1", new RadarPatchRequest(
+                null, null, null, null, null, null, null, null, null, null,
+                null, null, null, true, "daily", "09:30", "competitor_watch", null, true
+        ));
+        assertThat(patched.syncStatus()).isEqualTo("synced");
+        assertThat(patched.lastSyncedAt()).isEqualTo(syncedAt);
+        assertThat(patched.reportScheduleEnabled()).isTrue();
+        assertThat(patched.reportScheduleFrequency()).isEqualTo("daily");
+        assertThat(patched.reportScheduleTime()).isEqualTo("09:30");
+        assertThat(patched.reportScheduleTemplateType()).isEqualTo("competitor_watch");
+        assertThat(patched.reportScheduleNotifyExternal()).isTrue();
+    }
 }

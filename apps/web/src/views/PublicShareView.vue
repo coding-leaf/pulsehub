@@ -242,7 +242,12 @@ watch(
             <span
               class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-semibold text-[var(--ph-accent)]"
             >
-              {{ resolveReportTemplateLabel(shareData.report.template_type) }}
+              {{
+                resolveReportTemplateLabel(
+                  shareData.report.template_type,
+                  shareData.report.template_name,
+                )
+              }}
             </span>
             <span
               class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 font-medium text-[var(--ph-text-secondary)]"

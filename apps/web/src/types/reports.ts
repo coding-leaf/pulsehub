@@ -4,7 +4,10 @@ export type ReportTemplateType =
   | 'weekly_brief'
   | 'competitor_watch'
   | 'event_retrospective'
-  | 'policy_compliance';
+  | 'policy_compliance'
+  | 'custom';
+
+export type ReportTriggerType = 'manual' | 'scheduled';
 
 export type ReportSourceMode = 'events' | 'radar';
 
@@ -41,9 +44,52 @@ export const REPORT_TEMPLATE_OPTIONS: ReportTemplateMeta[] = [
   },
 ];
 
-export function resolveReportTemplateLabel(type: ReportTemplateType | string): string {
+export function resolveReportTemplateLabel(
+  type: ReportTemplateType | string,
+  customName?: string | null,
+): string {
+  const trimmedName = customName?.trim();
+  if (trimmedName) return trimmedName;
   const found = REPORT_TEMPLATE_OPTIONS.find((item) => item.value === type);
-  return found ? found.label : type;
+  if (found) return found.label;
+  if (type === 'custom') return '自定义模板';
+  return type;
+}
+
+export interface ReportTemplateItem {
+  template_id: string;
+  name: string;
+  description?: string | null;
+  sections: string[];
+  tone_guide?: string | null;
+  default_focus_note?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReportTemplateListResponse {
+  items: ReportTemplateItem[];
+}
+
+export interface CreateReportTemplateRequest {
+  name: string;
+  description?: string | null;
+  sections: string[];
+  tone_guide?: string | null;
+  default_focus_note?: string | null;
+}
+
+export interface UpdateReportTemplateRequest {
+  name?: string;
+  description?: string | null;
+  sections?: string[];
+  tone_guide?: string | null;
+  default_focus_note?: string | null;
+}
+
+export interface DeleteReportTemplateResponse {
+  deleted: boolean;
+  template_id: string;
 }
 
 export function resolveReportStatus(status?: ReportStatus | null): ReportStatus {
@@ -66,6 +112,9 @@ export interface ReportSummaryItem {
   report_id: string;
   title: string;
   template_type: ReportTemplateType;
+  custom_template_id?: string | null;
+  template_name?: string | null;
+  trigger_type?: ReportTriggerType;
   source_mode: ReportSourceMode;
   source_radar_id?: string | null;
   source_event_count: number;
@@ -93,6 +142,9 @@ export interface ReportDetailResponse {
   report_id: string;
   title: string;
   template_type: ReportTemplateType;
+  custom_template_id?: string | null;
+  template_name?: string | null;
+  trigger_type?: ReportTriggerType;
   source_mode: ReportSourceMode;
   source_radar_id?: string | null;
   source_event_ids: string[];
@@ -119,6 +171,7 @@ export interface ReportDetailResponse {
 
 export interface GenerateReportRequest {
   template_type: ReportTemplateType;
+  custom_template_id?: string | null;
   source_mode: ReportSourceMode;
   event_ids?: string[];
   radar_id?: string | null;
@@ -167,6 +220,8 @@ export interface PublicSharedReportDto {
   report_id?: string | null;
   title: string;
   template_type: ReportTemplateType;
+  custom_template_id?: string | null;
+  template_name?: string | null;
   executive_summary: string;
   sections: ReportSection[];
   key_takeaways: ReportBulletPoint[];

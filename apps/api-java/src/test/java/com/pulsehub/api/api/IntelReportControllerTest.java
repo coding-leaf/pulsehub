@@ -86,7 +86,8 @@ class IntelReportControllerTest {
                 .andExpect(jsonPath("$.data.items[0].report_id").value("rpt_1"))
                 .andExpect(jsonPath("$.data.items[0].cost_cny").value(0.0072))
                 .andExpect(jsonPath("$.data.items[0].active_share_count").value(1))
-                .andExpect(jsonPath("$.data.items[0].status").value("completed"));
+                .andExpect(jsonPath("$.data.items[0].status").value("completed"))
+                .andExpect(jsonPath("$.data.items[0].trigger_type").value("manual"));
 
         ReportDetailResponse detail = new ReportDetailResponse(
                 "rpt_1", "周报标题", "weekly_brief", "events", null, List.of("evt_1"),

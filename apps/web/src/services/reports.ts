@@ -2,15 +2,57 @@ import { ApiError, requestApi, requestText, type ApiResponse } from '@/services/
 import type {
   CreateReportShareRequest,
   CreateReportShareResponse,
+  CreateReportTemplateRequest,
   DeleteReportResponse,
+  DeleteReportTemplateResponse,
   GenerateReportRequest,
   PublicShareResponse,
   ReportDetailResponse,
   ReportListResponse,
   ReportShareItem,
   ReportShareListResponse,
+  ReportTemplateItem,
+  ReportTemplateListResponse,
   UpdateReportRequest,
+  UpdateReportTemplateRequest,
 } from '@/types/reports';
+
+export async function fetchReportTemplates(): Promise<ReportTemplateListResponse> {
+  return requestApi<ReportTemplateListResponse>('/api/v1/reports/templates');
+}
+
+export async function createReportTemplate(
+  payload: CreateReportTemplateRequest,
+): Promise<ReportTemplateItem> {
+  return requestApi<ReportTemplateItem>('/api/v1/reports/templates', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateReportTemplate(
+  templateId: string,
+  payload: UpdateReportTemplateRequest,
+): Promise<ReportTemplateItem> {
+  return requestApi<ReportTemplateItem>(
+    `/api/v1/reports/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteReportTemplate(
+  templateId: string,
+): Promise<DeleteReportTemplateResponse> {
+  return requestApi<DeleteReportTemplateResponse>(
+    `/api/v1/reports/templates/${encodeURIComponent(templateId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
 
 export async function fetchReports(page = 1, size = 20): Promise<ReportListResponse> {
   const params = new URLSearchParams({

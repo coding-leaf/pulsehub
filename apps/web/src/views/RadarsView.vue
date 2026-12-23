@@ -51,6 +51,12 @@ const radarCountDisplay = computed(() => Math.max(radars.value.length, authStore
 const radarLimitDisplay = computed(() => authStore.radarLimit || 10);
 const atRadarLimit = computed(() => radarCountDisplay.value >= radarLimitDisplay.value);
 
+function formatReportScheduleBadge(radar: RadarItem): string {
+  const freqLabel = radar.report_schedule_frequency === 'daily' ? '每日' : '每周一';
+  const timeLabel = radar.report_schedule_time || '09:00';
+  return `${freqLabel} ${timeLabel} 自动研报`;
+}
+
 function showFeedback(type: 'success' | 'error', text: string): void {
   feedback.value = { type, text };
 }
@@ -394,6 +400,13 @@ onMounted(() => {
                 class="ph-tabular inline-flex items-center rounded-md border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
               >
                 每日 {{ radar.digest_schedule_time || '08:00' }} 简报
+              </span>
+              <span
+                v-if="radar.report_schedule_enabled"
+                :data-testid="`radar-report-schedule-badge-${radar.radar_id}`"
+                class="ph-tabular inline-flex items-center rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]"
+              >
+                {{ formatReportScheduleBadge(radar) }}
               </span>
               <span
                 v-if="(radar.unread_count ?? 0) > 0"

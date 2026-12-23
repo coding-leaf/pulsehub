@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import PhDialog from '@/components/common/PhDialog.vue';
 import RadarNoiseFilterSection from '@/components/radars/RadarNoiseFilterSection.vue';
 import RadarPreviewPanel from '@/components/radars/RadarPreviewPanel.vue';
+import RadarReportScheduleSection from '@/components/radars/RadarReportScheduleSection.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchSourcesDirectory } from '@/services/discovery';
 import { fetchNotificationChannels } from '@/services/notifications';
@@ -13,10 +14,17 @@ import {
   previewRadarRule,
   updateRadar,
 } from '@/services/radars';
+import { fetchReportTemplates } from '@/services/reports';
 import { useChannelsStore } from '@/stores/channels';
 import type { SourceDirectoryItem } from '@/types/discovery';
 import type { NotificationChannelItem } from '@/types/notifications';
-import type { RadarItem, RadarPreviewPayload, RadarTemplate } from '@/types/radars';
+import type {
+  RadarItem,
+  RadarPreviewPayload,
+  RadarReportScheduleFrequency,
+  RadarTemplate,
+} from '@/types/radars';
+import type { ReportTemplateItem, ReportTemplateType } from '@/types/reports';
 import { RADAR_SCORE_PRESETS, resolveMatchStrategyLabel } from '@/utils/radarStrategy';
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -63,6 +71,9 @@ const templates = ref<RadarTemplate[]>([]);
 const templatesLoaded = ref(false);
 const activeTemplateId = ref<string | null>(null);
 
+const customReportTemplates = ref<ReportTemplateItem[]>([]);
+const customReportTemplatesLoaded = ref(false);
+
 const notificationChannels = ref<NotificationChannelItem[]>([]);
 const channelsLoaded = ref(false);
 const allChannelsMode = ref(true);
@@ -90,6 +101,12 @@ const form = reactive({
   enabled: true,
   digest_schedule_enabled: false,
   digest_schedule_time: '08:00',
+  report_schedule_enabled: false,
+  report_schedule_frequency: 'weekly_monday' as RadarReportScheduleFrequency,
+  report_schedule_time: '09:00',
+  report_schedule_template_type: 'weekly_brief' as ReportTemplateType,
+  report_schedule_custom_template_id: null as string | null,
+  report_schedule_notify_external: false,
 });
 
 const isEditing = computed(() => Boolean(props.radar));
@@ -222,10 +239,22 @@ function syncFromProps(): void {
     form.enabled = r.enabled;
     form.digest_schedule_enabled = Boolean(r.digest_schedule_enabled);
     form.digest_schedule_time = r.digest_schedule_time || '08:00';
+    form.report_schedule_enabled = Boolean(r.report_schedule_enabled);
+    form.report_schedule_frequency = r.report_schedule_frequency || 'weekly_monday';
+    form.report_schedule_time = r.report_schedule_time || '09:00';
+    form.report_schedule_template_type = r.report_schedule_template_type || 'weekly_brief';
+    form.report_schedule_custom_template_id = r.report_schedule_custom_template_id ?? null;
+    form.report_schedule_notify_external = Boolean(r.report_schedule_notify_external);
   } else if (props.initialTemplate) {
     form.notification_channel_ids = [];
     allChannelsMode.value = true;
     form.enabled = true;
+    form.report_schedule_enabled = false;
+    form.report_schedule_frequency = 'weekly_monday';
+    form.report_schedule_time = '09:00';
+    form.report_schedule_template_type = 'weekly_brief';
+    form.report_schedule_custom_template_id = null;
+    form.report_schedule_notify_external = false;
     applyTemplate(props.initialTemplate, true);
   } else {
     const topic = props.initialTopic?.trim() || '';
@@ -246,6 +275,12 @@ function syncFromProps(): void {
     form.enabled = true;
     form.digest_schedule_enabled = false;
     form.digest_schedule_time = '08:00';
+    form.report_schedule_enabled = false;
+    form.report_schedule_frequency = 'weekly_monday';
+    form.report_schedule_time = '09:00';
+    form.report_schedule_template_type = 'weekly_brief';
+    form.report_schedule_custom_template_id = null;
+    form.report_schedule_notify_external = false;
   }
 }
 
@@ -272,6 +307,18 @@ async function loadDrawerExtras(): Promise<void> {
         })
         .catch(() => {
           notificationChannels.value = [];
+        }),
+    );
+  }
+  if (!customReportTemplatesLoaded.value) {
+    tasks.push(
+      fetchReportTemplates()
+        .then((res) => {
+          customReportTemplates.value = res.items ?? [];
+          customReportTemplatesLoaded.value = true;
+        })
+        .catch(() => {
+          customReportTemplates.value = [];
         }),
     );
   }
@@ -380,6 +427,19 @@ async function handleSave(): Promise<void> {
     formError.value = '请输入有效的每日简报时间（HH:mm）';
     return;
   }
+  const reportScheduleTime = form.report_schedule_time.trim() || '09:00';
+  if (form.report_schedule_enabled && !TIME_PATTERN.test(reportScheduleTime)) {
+    formError.value = '请输入有效的定时研报时间（HH:mm）';
+    return;
+  }
+  if (
+    form.report_schedule_enabled &&
+    form.report_schedule_template_type === 'custom' &&
+    !form.report_schedule_custom_template_id
+  ) {
+    formError.value = '请选择定时研报使用的自定义模板';
+    return;
+  }
 
   saving.value = true;
   try {
@@ -397,6 +457,15 @@ async function handleSave(): Promise<void> {
       enabled: form.enabled,
       digest_schedule_enabled: form.digest_schedule_enabled,
       digest_schedule_time: scheduleTime,
+      report_schedule_enabled: form.report_schedule_enabled,
+      report_schedule_frequency: form.report_schedule_frequency,
+      report_schedule_time: reportScheduleTime,
+      report_schedule_template_type: form.report_schedule_template_type,
+      report_schedule_custom_template_id:
+        form.report_schedule_template_type === 'custom'
+          ? form.report_schedule_custom_template_id
+          : null,
+      report_schedule_notify_external: form.report_schedule_notify_external,
     };
 
     if (props.radar) {
@@ -819,6 +888,17 @@ async function handleDelete(): Promise<void> {
               <span class="text-[11px] text-[var(--ph-text-muted)]">北京时间</span>
             </div>
           </div>
+
+          <RadarReportScheduleSection
+            v-model:enabled="form.report_schedule_enabled"
+            v-model:frequency="form.report_schedule_frequency"
+            v-model:schedule-time="form.report_schedule_time"
+            v-model:template-type="form.report_schedule_template_type"
+            v-model:custom-template-id="form.report_schedule_custom_template_id"
+            v-model:notify-external="form.report_schedule_notify_external"
+            :id-prefix="idPrefix"
+            :custom-templates="customReportTemplates"
+          />
         </section>
 
         <!-- Enable Toggle -->

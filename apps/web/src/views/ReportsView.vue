@@ -7,6 +7,7 @@ import PhStateCard from '@/components/common/PhStateCard.vue';
 import ReportCreateDialog from '@/components/reports/ReportCreateDialog.vue';
 import ReportReaderPane from '@/components/reports/ReportReaderPane.vue';
 import ReportShareDialog from '@/components/reports/ReportShareDialog.vue';
+import ReportTemplateManagerDialog from '@/components/reports/ReportTemplateManagerDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchReportDetail, fetchReports, retryReport } from '@/services/reports';
 import {
@@ -39,6 +40,7 @@ const detailError = ref<string | null>(null);
 const mobileShowReader = ref(false);
 
 const createDialogOpen = ref(false);
+const templateManagerOpen = ref(false);
 const initialEventIds = ref<string[]>([]);
 const shareDialogOpen = ref(false);
 const retryingReportId = ref<string | null>(null);
@@ -357,14 +359,24 @@ onUnmounted(() => {
     <header class="ph-no-print flex flex-wrap items-center justify-between gap-4">
       <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">研报工坊</h1>
 
-      <button
-        type="button"
-        data-testid="open-create-report-btn"
-        class="ph-btn ph-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
-        @click="createDialogOpen = true"
-      >
-        + 新建研报
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="open-template-manager-btn"
+          class="ph-btn ph-btn-secondary rounded-xl px-3.5 py-2 text-xs font-medium"
+          @click="templateManagerOpen = true"
+        >
+          管理模板
+        </button>
+        <button
+          type="button"
+          data-testid="open-create-report-btn"
+          class="ph-btn ph-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
+          @click="createDialogOpen = true"
+        >
+          + 新建研报
+        </button>
+      </div>
     </header>
 
     <!-- Initial Loading -->
@@ -433,7 +445,14 @@ onUnmounted(() => {
               <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="rounded-md bg-[var(--ph-surface)] px-1.5 py-0.5 font-medium text-[var(--ph-accent)]">
-                    {{ resolveReportTemplateLabel(item.template_type) }}
+                    {{ resolveReportTemplateLabel(item.template_type, item.template_name) }}
+                  </span>
+                  <span
+                    v-if="item.trigger_type === 'scheduled'"
+                    data-testid="report-list-trigger-badge"
+                    class="rounded-md bg-[var(--ph-surface-subtle)] px-1.5 py-0.5 font-medium text-[var(--ph-text-secondary)]"
+                  >
+                    定时生成
                   </span>
                   <span
                     v-if="resolveReportStatus(item.status) === 'queued'"
@@ -570,6 +589,11 @@ onUnmounted(() => {
       :initial-event-ids="initialEventIds"
       @close="handleCloseCreateDialog"
       @created="handleReportCreated"
+    />
+
+    <ReportTemplateManagerDialog
+      :open="templateManagerOpen"
+      @close="templateManagerOpen = false"
     />
 
     <ReportShareDialog

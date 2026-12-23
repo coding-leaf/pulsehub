@@ -37,6 +37,9 @@ const RADARS_FIXTURE: RadarItem[] = [
     sync_status: 'synced',
     digest_schedule_enabled: true,
     digest_schedule_time: '08:30',
+    report_schedule_enabled: true,
+    report_schedule_frequency: 'weekly_monday',
+    report_schedule_time: '09:00',
     unread_count: 2,
     total_matched_count: 5,
     created_at: '2026-12-20T00:00:00Z',
@@ -226,6 +229,9 @@ describe('RadarsView', () => {
     expect(
       el.querySelector('[data-testid="radar-schedule-badge-rdr_1"]')?.textContent?.trim(),
     ).toBe('每日 08:30 简报');
+    expect(
+      el.querySelector('[data-testid="radar-report-schedule-badge-rdr_1"]')?.textContent?.trim(),
+    ).toBe('每周一 09:00 自动研报');
     expect(el.querySelector('[data-testid="radar-channel-summary-rdr_1"]')?.textContent).toContain(
       '指定 2 个渠道',
     );
@@ -234,6 +240,7 @@ describe('RadarsView', () => {
       '仅关键词',
     );
     expect(el.querySelector('[data-testid="radar-schedule-badge-rdr_2"]')).toBeNull();
+    expect(el.querySelector('[data-testid="radar-report-schedule-badge-rdr_2"]')).toBeNull();
     expect(el.querySelector('[data-testid="radar-channel-summary-rdr_2"]')?.textContent).toContain(
       '全部外部渠道',
     );

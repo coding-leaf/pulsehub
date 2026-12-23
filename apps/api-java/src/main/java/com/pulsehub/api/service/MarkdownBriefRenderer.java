@@ -82,7 +82,10 @@ public class MarkdownBriefRenderer {
 
         StringBuilder md = new StringBuilder();
         md.append("# ").append(safeText(report.title())).append("\n\n");
-        md.append("- **模板类型**：").append(reportTemplateLabel(report.templateType())).append("\n");
+        String templateLabel = (report.templateName() != null && !report.templateName().isBlank())
+                ? report.templateName().trim()
+                : reportTemplateLabel(report.templateType());
+        md.append("- **模板类型**：").append(templateLabel).append("\n");
         md.append("- **关联事件数**：").append(report.sourceEventIds() != null ? report.sourceEventIds().size() : 0).append("\n");
         if (report.updatedAt() != null) {
             md.append("- **更新时间**：").append(SHANGHAI_FMT.format(report.updatedAt())).append("\n");

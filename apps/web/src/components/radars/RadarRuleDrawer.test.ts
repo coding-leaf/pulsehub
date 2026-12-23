@@ -490,4 +490,105 @@ describe('RadarRuleDrawer', () => {
     expect(captured.posted?.include_sources).toEqual(['src_caixin']);
     expect(captured.posted?.exclude_sources).toEqual(['src_tabloid']);
   });
+
+  it('saves scheduled AI report fields including custom template and external notify option', async () => {
+    const captured: { posted?: Record<string, unknown> } = {};
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
+      if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
+      if (url === '/api/v1/reports/templates') {
+        return jsonResponse({
+          items: [
+            {
+              template_id: 'tpl_rpt_custom',
+              name: '周度竞品跟踪',
+              description: '自定义竞品骨架',
+              sections: ['核心动作', '影响评估'],
+              tone_guide: '克制',
+              default_focus_note: '聚焦价格变动',
+              created_at: '2026-12-24T00:00:00Z',
+              updated_at: '2026-12-24T00:00:00Z',
+            },
+          ],
+        });
+      }
+      if (url === '/api/v1/radars' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        captured.posted = body;
+        return jsonResponse({
+          radar_id: 'rdr_sched',
+          name: body.name,
+          semantic_query: body.semantic_query,
+          keywords: body.keywords,
+          entities: body.entities,
+          channel_keys: body.channel_keys,
+          notification_channel_ids: body.notification_channel_ids,
+          min_match_score: body.min_match_score,
+          enabled: true,
+          sync_status: 'synced',
+          report_schedule_enabled: body.report_schedule_enabled,
+          report_schedule_frequency: body.report_schedule_frequency,
+          report_schedule_time: body.report_schedule_time,
+          report_schedule_template_type: body.report_schedule_template_type,
+          report_schedule_custom_template_id: body.report_schedule_custom_template_id,
+          report_schedule_notify_external: body.report_schedule_notify_external,
+          created_at: '2026-12-24T00:00:00Z',
+          updated_at: '2026-12-24T00:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    mountDrawer({ initialTopic: '大模型' });
+    await flushPromises();
+
+    // Toggle scheduled AI report on
+    const toggle = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-schedule-toggle"]',
+    )!;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    await nextTick();
+
+    // Change frequency to daily, time to 10:30, template to custom:tpl_rpt_custom, notify external on
+    const freqSelect = document.body.querySelector<HTMLSelectElement>(
+      '[data-testid="report-schedule-frequency"]',
+    )!;
+    freqSelect.value = 'daily';
+    freqSelect.dispatchEvent(new Event('change'));
+
+    const timeInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-schedule-time"]',
+    )!;
+    timeInput.value = '10:30';
+    timeInput.dispatchEvent(new Event('input'));
+
+    const tplSelect = document.body.querySelector<HTMLSelectElement>(
+      '[data-testid="report-schedule-template"]',
+    )!;
+    tplSelect.value = 'custom:tpl_rpt_custom';
+    tplSelect.dispatchEvent(new Event('change'));
+
+    const notifyCheckbox = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-schedule-notify-external"]',
+    )!;
+    notifyCheckbox.checked = true;
+    notifyCheckbox.dispatchEvent(new Event('change'));
+    await nextTick();
+
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    expect(captured.posted?.report_schedule_enabled).toBe(true);
+    expect(captured.posted?.report_schedule_frequency).toBe('daily');
+    expect(captured.posted?.report_schedule_time).toBe('10:30');
+    expect(captured.posted?.report_schedule_template_type).toBe('custom');
+    expect(captured.posted?.report_schedule_custom_template_id).toBe('tpl_rpt_custom');
+    expect(captured.posted?.report_schedule_notify_external).toBe(true);
+  });
 });

@@ -33,8 +33,57 @@ public record RadarResponse(
         @JsonProperty("digest_schedule_time") String digestScheduleTime,
         @JsonProperty("last_scheduled_digest_day") String lastScheduledDigestDay,
         @JsonProperty("created_at") Instant createdAt,
-        @JsonProperty("updated_at") Instant updatedAt
+        @JsonProperty("updated_at") Instant updatedAt,
+        @JsonProperty("report_schedule_enabled") boolean reportScheduleEnabled,
+        @JsonProperty("report_schedule_frequency") String reportScheduleFrequency,
+        @JsonProperty("report_schedule_time") String reportScheduleTime,
+        @JsonProperty("report_schedule_template_type") String reportScheduleTemplateType,
+        @JsonProperty("report_schedule_custom_template_id") String reportScheduleCustomTemplateId,
+        @JsonProperty("report_schedule_notify_external") boolean reportScheduleNotifyExternal,
+        @JsonProperty("last_scheduled_report_day") String lastScheduledReportDay
 ) {
+
+    /**
+     * Backward-compatible 26-arg constructor for pre-report-schedule callers and tests.
+     */
+    public RadarResponse(
+            String radarId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> excludeKeywords,
+            List<String> includeSources,
+            List<String> excludeSources,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            int unreadCount,
+            int totalMatchedCount,
+            String latestDigestSummary,
+            Instant latestDigestAt,
+            List<String> notificationChannelIds,
+            String syncStatus,
+            Instant lastSyncedAt,
+            boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(
+                radarId, name, semanticQuery, keywords, entities,
+                excludeKeywords, includeSources, excludeSources,
+                channelKeys, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                unreadCount, totalMatchedCount, latestDigestSummary, latestDigestAt,
+                notificationChannelIds, syncStatus, lastSyncedAt, digestScheduleEnabled,
+                digestScheduleTime, lastScheduledDigestDay, createdAt, updatedAt,
+                false, "weekly_monday", "09:00", "weekly_brief", null, false, null
+        );
+    }
 
     /**
      * Backward-compatible 23-arg constructor for pre-noise-filter callers and tests.

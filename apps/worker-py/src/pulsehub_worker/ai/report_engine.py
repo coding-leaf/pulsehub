@@ -45,7 +45,13 @@ VALID_TEMPLATE_TYPES = (
     "competitor_watch",
     "event_retrospective",
     "policy_compliance",
+    "custom",
 )
+
+CUSTOM_TEMPLATE_DEFAULT_LABEL = "自定义专题研报"
+CUSTOM_TEMPLATE_DEFAULT_TONE = "面向业务与决策团队，基于已放行报道素材保持客观、克制、结构化陈述。"
+MIN_CUSTOM_SECTIONS = 2
+MAX_CUSTOM_SECTIONS = 6
 
 SENSITIVE_BLOCKED_MESSAGE = "补充关注点或主题包含受限敏感内容，无法生成研报。"
 INSUFFICIENT_EVIDENCE_MESSAGE = "所选事件暂无可核验的已放行报道素材，无法生成研报。"
@@ -152,9 +158,32 @@ class IntelReportRequest(BaseModel):
     event_ids: list[str] = Field(default_factory=list)
     radar_name: str | None = None
     focus_note: str | None = None
+    custom_template_id: str | None = None
+    template_name: str | None = None
+    custom_sections: list[str] = Field(default_factory=list)
+    custom_tone: str | None = None
 
 
-def _build_system_prompt(template_type: str) -> str:
+def _build_system_prompt(
+    template_type: str,
+    *,
+    template_name: str | None = None,
+    custom_sections: list[str] | None = None,
+    custom_tone: str | None = None,
+) -> str:
+    if template_type == "custom":
+        label = (template_name or "").strip() or CUSTOM_TEMPLATE_DEFAULT_LABEL
+        sections = [str(s).strip() for s in (custom_sections or []) if str(s).strip()]
+        numbered = "\n".join(f"{idx}. {heading}" for idx, heading in enumerate(sections, start=1))
+        structure_guide = f"按以下 {len(sections)} 个章节组织：\n{numbered}"
+        tone_guide = (custom_tone or "").strip() or CUSTOM_TEMPLATE_DEFAULT_TONE
+        return (
+            f"{_COMMON_SYSTEM_RULES}\n\n"
+            f"当前模板：{label}（{template_type}）\n"
+            f"{tone_guide}\n"
+            f"{structure_guide}"
+        )
+
     spec = _TEMPLATE_SPECS[template_type]
     return (
         f"{_COMMON_SYSTEM_RULES}\n\n"
@@ -424,17 +453,52 @@ def generate_intel_report(
 
     focus_note = str(request.focus_note or "").strip()[:400]
     radar_name = str(request.radar_name or "").strip()[:120]
+    raw_template_name = str(request.template_name or "").strip()[:80]
+    raw_custom_tone = str(request.custom_tone or "").strip()[:300]
+    raw_custom_sections = [
+        str(item or "").strip()[:60]
+        for item in (request.custom_sections or [])
+        if str(item or "").strip()
+    ]
 
-    if (
-        (focus_note and has_user_input_blocked_signal(focus_note, db=db))
-        or (focus_note and _safety_mod.has_investment_advice_signal(focus_note, db=db))
-        or (radar_name and has_user_input_blocked_signal(radar_name, db=db))
-    ):
+    user_texts_to_check = [focus_note, radar_name]
+    advice_texts_to_check = [focus_note]
+    if template_type == "custom":
+        user_texts_to_check.extend([raw_template_name, raw_custom_tone, *raw_custom_sections])
+        advice_texts_to_check.extend([raw_template_name, raw_custom_tone, *raw_custom_sections])
+
+    if any(t and has_user_input_blocked_signal(t, db=db) for t in user_texts_to_check):
         return {
             "ok": False,
             "error_code": "SENSITIVE_CONTENT_BLOCKED",
             "message": SENSITIVE_BLOCKED_MESSAGE,
         }
+    if any(t and _safety_mod.has_investment_advice_signal(t, db=db) for t in advice_texts_to_check):
+        return {
+            "ok": False,
+            "error_code": "SENSITIVE_CONTENT_BLOCKED",
+            "message": SAFETY_BLOCKED_MESSAGE,
+        }
+
+    sanitized_template_name = ""
+    sanitized_custom_tone = ""
+    sanitized_custom_sections: list[str] = []
+    if template_type == "custom":
+        if len(raw_custom_sections) < MIN_CUSTOM_SECTIONS:
+            return {
+                "ok": False,
+                "error_code": "INVALID_TEMPLATE",
+                "message": "自定义研报模板至少需要 2 个章节标题。",
+            }
+        if len(raw_custom_sections) > MAX_CUSTOM_SECTIONS:
+            return {
+                "ok": False,
+                "error_code": "INVALID_TEMPLATE",
+                "message": "自定义研报模板最多支持 6 个章节标题。",
+            }
+        sanitized_template_name = sanitize_leader_names(raw_template_name)
+        sanitized_custom_tone = sanitize_leader_names(raw_custom_tone)
+        sanitized_custom_sections = [sanitize_leader_names(h) for h in raw_custom_sections]
 
     selected_event_ids, selected_articles, _meta_by_event = _select_verified_events_and_articles(
         stores, request.event_ids, db=db
@@ -484,8 +548,18 @@ def generate_intel_report(
         if cid in cluster_to_selected:
             article_cluster_map[aid] = cluster_to_selected[cid]
 
-    system_prompt = _build_system_prompt(template_type)
-    topic_label = sanitize_leader_names(radar_name) if radar_name else _TEMPLATE_SPECS[template_type]["label"]
+    if template_type == "custom":
+        template_label = sanitized_template_name or CUSTOM_TEMPLATE_DEFAULT_LABEL
+        system_prompt = _build_system_prompt(
+            template_type,
+            template_name=template_label,
+            custom_sections=sanitized_custom_sections,
+            custom_tone=sanitized_custom_tone,
+        )
+    else:
+        template_label = _TEMPLATE_SPECS[template_type]["label"]
+        system_prompt = _build_system_prompt(template_type)
+    topic_label = sanitize_leader_names(radar_name) if radar_name else template_label
     focus_line = f"补充关注点：{sanitize_leader_names(focus_note)}\n" if focus_note else ""
     user_prompt = (
         f"研报主题：{topic_label}\n"
@@ -613,7 +687,7 @@ def generate_intel_report(
             "message": SAFETY_BLOCKED_MESSAGE,
         }
 
-    fallback_title = f"{topic_label} - {_TEMPLATE_SPECS[template_type]['label']}"
+    fallback_title = f"{topic_label} - {template_label}" if topic_label != template_label else template_label
     title, audited_summary, audited_sections, audited_takeaways, citations = _audit_report_payload(
         parsed,
         lookup,

@@ -104,7 +104,12 @@ class RadarAndNotificationControllerTest {
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.radar_id").value("rad_001"))
-                .andExpect(jsonPath("$.data.min_match_score").value(0.62));
+                .andExpect(jsonPath("$.data.min_match_score").value(0.62))
+                .andExpect(jsonPath("$.data.report_schedule_enabled").value(false))
+                .andExpect(jsonPath("$.data.report_schedule_frequency").value("weekly_monday"))
+                .andExpect(jsonPath("$.data.report_schedule_time").value("09:00"))
+                .andExpect(jsonPath("$.data.report_schedule_template_type").value("weekly_brief"))
+                .andExpect(jsonPath("$.data.report_schedule_notify_external").value(false));
 
         when(channelService.createChannel(eq("usr_001"), any())).thenReturn(
                 new NotificationChannelResponse(

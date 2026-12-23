@@ -6,7 +6,7 @@ import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchLibraryItems } from '@/services/library';
 import { fetchRadars } from '@/services/radars';
-import { generateReport } from '@/services/reports';
+import { fetchReportTemplates, generateReport } from '@/services/reports';
 import { useChannelsStore } from '@/stores/channels';
 import type { SavedEventItem } from '@/types/library';
 import type { RadarItem } from '@/types/radars';
@@ -14,6 +14,7 @@ import {
   REPORT_TEMPLATE_OPTIONS,
   type ReportDetailResponse,
   type ReportSourceMode,
+  type ReportTemplateItem,
   type ReportTemplateType,
 } from '@/types/reports';
 
@@ -52,6 +53,8 @@ const channelsStore = useChannelsStore();
 
 const sourceMode = ref<ReportSourceMode>('events');
 const templateType = ref<ReportTemplateType>('weekly_brief');
+const customTemplateId = ref<string | null>(null);
+const customTemplates = ref<ReportTemplateItem[]>([]);
 const focusNote = ref('');
 
 const loadingSources = ref(false);
@@ -72,25 +75,49 @@ const sourceTabs: PhTabItem[] = [
 
 const selectedCount = computed(() => selectedEventIds.value.size);
 
+const selectedCustomTemplate = computed(() => {
+  if (templateType.value !== 'custom' || !customTemplateId.value) return null;
+  return customTemplates.value.find((tpl) => tpl.template_id === customTemplateId.value) ?? null;
+});
+
+const focusNotePlaceholder = computed(() => {
+  const tplDefault = selectedCustomTemplate.value?.default_focus_note?.trim();
+  if (tplDefault) return tplDefault;
+  return '例如：重点关注产业链供给端变化与监管时间节点';
+});
+
 const canSubmit = computed(() => {
   if (generating.value) return false;
+  if (templateType.value === 'custom' && !customTemplateId.value) return false;
   if (sourceMode.value === 'events') {
     return selectedCount.value >= 1 && selectedCount.value <= MAX_SELECTED_EVENTS;
   }
   return Boolean(selectedRadarId.value);
 });
 
+function selectBuiltInTemplate(type: ReportTemplateType): void {
+  templateType.value = type;
+  customTemplateId.value = null;
+}
+
+function selectCustomTemplate(tpl: ReportTemplateItem): void {
+  templateType.value = 'custom';
+  customTemplateId.value = tpl.template_id;
+}
+
 async function loadSources(): Promise<void> {
   loadingSources.value = true;
   sourcesError.value = null;
   try {
     await channelsStore.ensureLoaded();
-    const [libraryRes, radarList] = await Promise.all([
+    const [libraryRes, radarList, templateRes] = await Promise.all([
       fetchLibraryItems({ page: 1, page_size: 50 }),
       fetchRadars(),
+      fetchReportTemplates().catch(() => ({ items: [] as ReportTemplateItem[] })),
     ]);
     savedEvents.value = libraryRes.items;
     radars.value = radarList;
+    customTemplates.value = templateRes.items ?? [];
     if (!selectedRadarId.value && radarList.length > 0) {
       selectedRadarId.value = radarList[0]!.radar_id;
     }
@@ -116,6 +143,7 @@ watch(
     if (isOpen) {
       sourceMode.value = 'events';
       templateType.value = 'weekly_brief';
+      customTemplateId.value = null;
       focusNote.value = '';
       selectedEventIds.value = new Set();
       selectedRadarId.value = '';
@@ -155,6 +183,9 @@ async function handleSubmit(): Promise<void> {
     const trimmedFocus = focusNote.value.trim();
     const report = await generateReport({
       template_type: templateType.value,
+      ...(templateType.value === 'custom' && customTemplateId.value
+        ? { custom_template_id: customTemplateId.value }
+        : {}),
       source_mode: sourceMode.value,
       event_ids: sourceMode.value === 'events' ? Array.from(selectedEventIds.value) : [],
       radar_id: sourceMode.value === 'radar' ? selectedRadarId.value : null,
@@ -359,18 +390,44 @@ async function handleSubmit(): Promise<void> {
             :key="tpl.value"
             type="button"
             :disabled="generating"
-            :aria-pressed="templateType === tpl.value"
+            :aria-pressed="templateType === tpl.value && !customTemplateId"
+            :data-testid="`report-template-option-${tpl.value}`"
             :class="[
               'rounded-xl border p-3 text-left transition-colors',
-              templateType === tpl.value
+              templateType === tpl.value && !customTemplateId
                 ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)]'
                 : 'border-[var(--ph-border)] bg-[var(--ph-bg)] hover:border-[var(--ph-border-strong)]',
             ]"
-            @click="templateType = tpl.value"
+            @click="selectBuiltInTemplate(tpl.value)"
           >
             <p class="text-xs font-semibold text-[var(--ph-text)]">{{ tpl.label }}</p>
             <p class="mt-1 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
               {{ tpl.description }}
+            </p>
+          </button>
+          <button
+            v-for="tpl in customTemplates"
+            :key="tpl.template_id"
+            type="button"
+            :disabled="generating"
+            :aria-pressed="templateType === 'custom' && customTemplateId === tpl.template_id"
+            :data-testid="`report-custom-template-option-${tpl.template_id}`"
+            :class="[
+              'rounded-xl border p-3 text-left transition-colors',
+              templateType === 'custom' && customTemplateId === tpl.template_id
+                ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-bg)] hover:border-[var(--ph-border-strong)]',
+            ]"
+            @click="selectCustomTemplate(tpl)"
+          >
+            <div class="flex items-center gap-1.5">
+              <p class="truncate text-xs font-semibold text-[var(--ph-text)]">{{ tpl.name }}</p>
+              <span class="shrink-0 rounded bg-[var(--ph-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ph-text-secondary)]">
+                自定义
+              </span>
+            </div>
+            <p class="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--ph-text-muted)]">
+              {{ tpl.description || tpl.sections.join(' · ') }}
             </p>
           </button>
         </div>
@@ -387,7 +444,7 @@ async function handleSubmit(): Promise<void> {
           rows="2"
           maxlength="200"
           :disabled="generating"
-          placeholder="例如：重点关注产业链供给端变化与监管时间节点"
+          :placeholder="focusNotePlaceholder"
           class="ph-input w-full rounded-xl px-3.5 py-2 text-xs"
         />
       </section>

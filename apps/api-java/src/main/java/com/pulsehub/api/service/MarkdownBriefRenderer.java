@@ -2,6 +2,10 @@ package com.pulsehub.api.service;
 
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.EventDetailResponse;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportBulletPointDto;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportCitationDto;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportDetailResponse;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportSectionDto;
 import com.pulsehub.api.api.dto.KeyMetricDto;
 import com.pulsehub.api.api.dto.SourceMosaicDto;
 import com.pulsehub.api.api.dto.TimelineNodeDto;
@@ -65,6 +69,94 @@ public class MarkdownBriefRenderer {
         md.append("---\n");
         md.append("_由 PulseHub 脉络智汇生成 · 基于公开多源报道整理并附原文出处，仅供参考，不构成投资建议。_\n");
         return md.toString();
+    }
+
+    public String renderReport(ReportDetailResponse report) {
+        List<CitationDto> mappedCitations = report.citations() == null
+                ? List.of()
+                : report.citations().stream()
+                        .map(c -> new CitationDto(
+                                c.citeId(), c.articleId(), c.url(), c.sourceName(), c.title(), c.verbatimQuote(), c.eventId()))
+                        .toList();
+        Map<String, IndexedCitation> citeMap = indexCitations(mappedCitations);
+
+        StringBuilder md = new StringBuilder();
+        md.append("# ").append(safeText(report.title())).append("\n\n");
+        md.append("- **模板类型**：").append(reportTemplateLabel(report.templateType())).append("\n");
+        md.append("- **关联事件数**：").append(report.sourceEventIds() != null ? report.sourceEventIds().size() : 0).append("\n");
+        if (report.updatedAt() != null) {
+            md.append("- **更新时间**：").append(SHANGHAI_FMT.format(report.updatedAt())).append("\n");
+        }
+        md.append("\n");
+
+        if (report.redactedEventCount() > 0 && report.redactedNotice() != null && !report.redactedNotice().isBlank()) {
+            md.append("> **合规提示**：").append(report.redactedNotice().trim()).append("\n\n");
+        }
+
+        md.append("## 执行摘要\n\n");
+        md.append(replaceInlineCitations(safeText(report.executiveSummary()), citeMap)).append("\n\n");
+
+        if (report.sections() != null && !report.sections().isEmpty()) {
+            for (ReportSectionDto section : report.sections()) {
+                if (section == null) {
+                    continue;
+                }
+                md.append("## ").append(safeText(section.heading())).append("\n\n");
+                if (section.content() != null && !section.content().isBlank()) {
+                    md.append(replaceInlineCitations(section.content().trim(), citeMap)).append("\n\n");
+                }
+                if (section.bulletPoints() != null && !section.bulletPoints().isEmpty()) {
+                    for (ReportBulletPointDto bullet : section.bulletPoints()) {
+                        if (bullet == null || bullet.text() == null || bullet.text().isBlank()) {
+                            continue;
+                        }
+                        StringBuilder line = new StringBuilder("- ")
+                                .append(replaceInlineCitations(bullet.text().trim(), citeMap));
+                        appendCiteLinkIfMissing(line, bullet.citeId(), citeMap);
+                        md.append(line).append("\n");
+                    }
+                    md.append("\n");
+                }
+            }
+        }
+
+        if (report.keyTakeaways() != null && !report.keyTakeaways().isEmpty()) {
+            md.append("## 核心要点\n\n");
+            for (ReportBulletPointDto takeaway : report.keyTakeaways()) {
+                if (takeaway == null || takeaway.text() == null || takeaway.text().isBlank()) {
+                    continue;
+                }
+                StringBuilder line = new StringBuilder("- ")
+                        .append(replaceInlineCitations(takeaway.text().trim(), citeMap));
+                appendCiteLinkIfMissing(line, takeaway.citeId(), citeMap);
+                md.append(line).append("\n");
+            }
+            md.append("\n");
+        }
+
+        if (report.userNotes() != null && !report.userNotes().isBlank()) {
+            md.append("## 个人批注\n\n");
+            md.append(replaceInlineCitations(report.userNotes().trim(), citeMap)).append("\n\n");
+        }
+
+        appendCitations(md, citeMap);
+
+        md.append("---\n");
+        md.append("_由 PulseHub 脉络智汇生成 · 基于公开多源报道整理并附原文出处，仅供参考，不构成投资建议。_\n");
+        return md.toString();
+    }
+
+    private static String reportTemplateLabel(String templateType) {
+        if (templateType == null) {
+            return "专题研报";
+        }
+        return switch (templateType) {
+            case "weekly_brief" -> "行业周报";
+            case "competitor_watch" -> "竞品动态监测";
+            case "event_retrospective" -> "热点事件复盘";
+            case "policy_compliance" -> "政策合规简报";
+            default -> "专题研报";
+        };
     }
 
     private static Map<String, IndexedCitation> indexCitations(List<CitationDto> citations) {

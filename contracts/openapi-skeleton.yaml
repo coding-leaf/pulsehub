@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: PulseHub Control Plane API
-  version: 1.5.0
+  version: 1.6.0
   description: |
-    PulseHub REST API 完整契约（v1.5.0 — Slice 1–16b：公共广场、账号/雷达追踪台与定时每日简报/阶段综述、28+ 源含求是网、趋势/预算、Admin AI Token 计费与动态上限/一键急停、库内有据 AI 追问与按作用域历史、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心、外部推送失败可见性与自助重试、B2B 席位兑换码、Scoped OpenAPI Key 开放平台）。
+    PulseHub REST API 完整契约（v1.6.0 — Slice 1–17：公共广场、账号/雷达追踪台与定时每日简报/阶段综述、28+ 源含求是网、趋势/预算、Admin AI Token 计费与动态上限/一键急停、库内有据 AI 追问与按作用域历史、邮箱 OTP 验证/密码找回与修改/会话吊销与账号中心、外部推送失败可见性与自助重试、B2B 席位兑换码、Scoped OpenAPI Key 开放平台、AI 情报研报工坊与动态 Fail-Closed 外部分享链接）。
     所有 JSON 键强制使用 snake_case，统一封装在 ApiResponseEnvelope 中（导出 Markdown 与 RSS 除外）。
     合规红线：仅提供客观多源事件综述、主题雷达追踪与站内已审校语料追问，严禁辟谣/真伪裁定、外网野源检索与任何证券投顾/个股推荐；
     公开接口、趋势聚合、雷达追踪台、AI 追问与个人 RSS 仅使用 safety_status=passed 的语料；Admin 安全统计严格脱敏，绝不暴露被拦截标题或链接。
@@ -26,6 +26,10 @@ tags:
     description: 个人主题雷达 CRUD、一键追踪事件、专属追踪台与 AI 阶段综述（Slice 2 & Slice 5）
   - name: QA
     description: 库内有据 AI 追问（仅检索 safety_status=passed 语料，带原文引文溯源，Slice 5）
+  - name: Reports
+    description: AI 情报研报工坊（4 套业务模板、实测 Token/成本落库、在线批注、Markdown 导出与外链管理，Slice 17）
+  - name: PublicShares
+    description: 研报外部只读分享链接（免登录、IP 限流、口令保护与动态 Fail-Closed 联查脱敏，Slice 17）
   - name: Notifications
     description: 站内消息、推送渠道配置与个人专属 RSS（Slice 2）
   - name: Library
@@ -2693,6 +2697,263 @@ paths:
         "429":
           description: 超出滑窗限流（code=42901）
 
+  /api/v1/reports:
+    get:
+      tags: [Reports]
+      summary: 获取当前用户的情报研报归档列表
+      operationId: listReports
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 研报归档分页列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportListApiResponse" }
+        "401":
+          description: 未登录（code=40101）
+
+  /api/v1/reports/generate:
+    post:
+      tags: [Reports]
+      summary: 生成跨事件或跨雷达 AI 情报研报
+      operationId: generateReport
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GenerateReportRequest" }
+      responses:
+        "200":
+          description: 研报生成成功并落库
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportDetailApiResponse" }
+        "400":
+          description: 参数无效、关联事件不可用或触发敏感词拦截（40001 / 40005 / 40006）
+        "403":
+          description: 今日研报/简报配额耗尽（40302）或内容安全拦截（40303）
+        "429":
+          description: 超出生成频率限制（5 / 60s，code=42901）
+        "503":
+          description: 今日 AI 预算已熔断（code=50302）
+
+  /api/v1/reports/{report_id}:
+    get:
+      tags: [Reports]
+      summary: 获取研报详情（每次读取动态 Fail-Closed 联查脱敏）
+      operationId: getReportDetail
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 研报详情（含动态脱敏计数与提示）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportDetailApiResponse" }
+        "404":
+          description: 研报不存在（code=40401）
+    patch:
+      tags: [Reports]
+      summary: 更新研报标题或用户批注
+      operationId: updateReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateReportRequest" }
+      responses:
+        "200":
+          description: 更新后的研报详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportDetailApiResponse" }
+        "400":
+          description: 参数无效或触发敏感词拦截（40001 / 40006）
+        "404":
+          description: 研报不存在（code=40401）
+    delete:
+      tags: [Reports]
+      summary: 删除研报并级联撤销所有活跃外链
+      operationId: deleteReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 删除结果
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeleteReportApiResponse" }
+        "404":
+          description: 研报不存在（code=40401）
+
+  /api/v1/reports/{report_id}/export:
+    get:
+      tags: [Reports]
+      summary: 导出脱敏后的研报 Markdown 文档
+      operationId: exportReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: format
+          in: query
+          schema: { type: string, enum: [markdown], default: markdown }
+      responses:
+        "200":
+          description: UTF-8 Markdown 附件（无原始 [Ax-Sy] 内部编码）
+          content:
+            text/markdown:
+              schema: { type: string }
+        "403":
+          description: 今日导出配额耗尽（code=40302）
+        "404":
+          description: 研报不存在（code=40401）
+
+  /api/v1/reports/{report_id}/shares:
+    get:
+      tags: [Reports]
+      summary: 查询研报的分享外链列表
+      operationId: listReportShares
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 外链列表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportShareListApiResponse" }
+    post:
+      tags: [Reports]
+      summary: 创建研报外部只读分享链接（明文 Token 仅返回一次）
+      operationId: createReportShare
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateReportShareRequest" }
+      responses:
+        "200":
+          description: 新创建的分享外链
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateReportShareApiResponse" }
+
+  /api/v1/reports/{report_id}/shares/{share_id}:
+    delete:
+      tags: [Reports]
+      summary: 撤销研报分享外链
+      operationId: revokeReportShare
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: share_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 撤销后的外链记录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportShareItemApiResponse" }
+        "404":
+          description: 外链或研报不存在（code=40401）
+
+  /api/v1/public/shares/{token}:
+    get:
+      tags: [PublicShares]
+      summary: 公开访问研报分享链接（免登录，IP 限流 60/60s）
+      operationId: getPublicShare
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 若需口令则返回 locked=true 且 title/report 为 null；否则返回动态脱敏后的研报正文
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicShareApiResponse" }
+        "404":
+          description: 链接不存在/已撤销/已过期/全部关联事件已下架（code=40401）
+        "429":
+          description: 超出 IP 限流（code=42901）
+
+  /api/v1/public/shares/{token}/unlock:
+    post:
+      tags: [PublicShares]
+      summary: 输入口令解锁受保护的研报分享链接（免登录，IP 限流 60/60s）
+      operationId: unlockPublicShare
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UnlockShareRequest" }
+      responses:
+        "200":
+          description: 解锁成功并返回动态脱敏后的研报正文
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicShareApiResponse" }
+        "400":
+          description: 访问口令错误（code=40001）
+        "404":
+          description: 链接不存在/已撤销/已过期/全部关联事件已下架（code=40401）
+        "429":
+          description: 超出 IP 限流（code=42901）
+
 components:
   securitySchemes:
     BearerAuth:
@@ -4174,7 +4435,7 @@ components:
       type: object
       required: [operation, label, calls, prompt_tokens, completion_tokens, total_tokens, cost_usd, cost_cny, share_pct]
       properties:
-        operation: { type: string, enum: [stage1_screen, stage2_summary, ai_qa, radar_digest, other] }
+        operation: { type: string, enum: [stage1_screen, stage2_summary, ai_qa, radar_digest, intel_report, other] }
         label: { type: string }
         calls: { type: integer }
         prompt_tokens: { type: integer }
@@ -5499,3 +5760,305 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/OpenRadarsPayload" }
+
+    ReportTemplateType:
+      type: string
+      enum: [weekly_brief, competitor_watch, event_retrospective, policy_compliance]
+
+    ReportBulletPoint:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        cite_id: { type: string, nullable: true }
+        event_id: { type: string, nullable: true }
+
+    ReportSection:
+      type: object
+      required: [heading, content, bullet_points]
+      properties:
+        heading: { type: string }
+        content: { type: string }
+        bullet_points:
+          type: array
+          items: { $ref: "#/components/schemas/ReportBulletPoint" }
+
+    ReportCitation:
+      type: object
+      required: [cite_id, article_id, url, source_name, title, verbatim_quote]
+      properties:
+        cite_id: { type: string }
+        article_id: { type: string }
+        event_id: { type: string, nullable: true }
+        url: { type: string }
+        source_name: { type: string }
+        title: { type: string }
+        verbatim_quote: { type: string }
+
+    ReportSummaryItem:
+      type: object
+      required:
+        - report_id
+        - title
+        - template_type
+        - source_mode
+        - source_event_count
+        - executive_summary
+        - model
+        - total_tokens
+        - cost_usd
+        - cost_cny
+        - active_share_count
+        - created_at
+        - updated_at
+      properties:
+        report_id: { type: string }
+        title: { type: string }
+        template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        source_mode: { type: string, enum: [events, radar] }
+        source_radar_id: { type: string, nullable: true }
+        source_event_count: { type: integer }
+        executive_summary: { type: string }
+        model: { type: string }
+        total_tokens: { type: integer }
+        cost_usd: { type: number, format: double }
+        cost_cny: { type: number, format: double }
+        active_share_count: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ReportListPayload:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReportSummaryItem" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer, format: int64 }
+
+    ReportListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportListPayload" }
+
+    GenerateReportRequest:
+      type: object
+      required: [template_type, source_mode]
+      properties:
+        template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        source_mode: { type: string, enum: [events, radar] }
+        event_ids:
+          type: array
+          items: { type: string }
+          maxItems: 12
+        radar_id: { type: string, nullable: true }
+        focus_note: { type: string, nullable: true, maxLength: 500 }
+
+    UpdateReportRequest:
+      type: object
+      properties:
+        title: { type: string, nullable: true, maxLength: 160 }
+        user_notes: { type: string, nullable: true, maxLength: 4000 }
+
+    ReportDetailPayload:
+      type: object
+      required:
+        - report_id
+        - title
+        - template_type
+        - source_mode
+        - source_event_ids
+        - executive_summary
+        - sections
+        - key_takeaways
+        - citations
+        - model
+        - prompt_tokens
+        - completion_tokens
+        - total_tokens
+        - cost_usd
+        - cost_cny
+        - redacted_event_count
+        - created_at
+        - updated_at
+      properties:
+        report_id: { type: string }
+        title: { type: string }
+        template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        source_mode: { type: string, enum: [events, radar] }
+        source_radar_id: { type: string, nullable: true }
+        source_event_ids:
+          type: array
+          items: { type: string }
+        focus_note: { type: string, nullable: true }
+        executive_summary: { type: string }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/ReportSection" }
+        key_takeaways:
+          type: array
+          items: { $ref: "#/components/schemas/ReportBulletPoint" }
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/ReportCitation" }
+        user_notes: { type: string, nullable: true }
+        model: { type: string }
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+        cost_usd: { type: number, format: double }
+        cost_cny: { type: number, format: double }
+        redacted_event_count: { type: integer }
+        redacted_notice: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ReportDetailApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportDetailPayload" }
+
+    DeleteReportPayload:
+      type: object
+      required: [deleted, report_id]
+      properties:
+        deleted: { type: boolean }
+        report_id: { type: string }
+
+    DeleteReportApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/DeleteReportPayload" }
+
+    ReportShareItem:
+      type: object
+      required:
+        - share_id
+        - report_id
+        - token_prefix
+        - passcode_required
+        - status
+        - view_count
+        - created_at
+      properties:
+        share_id: { type: string }
+        report_id: { type: string }
+        token_prefix: { type: string }
+        passcode_required: { type: boolean }
+        status: { type: string, enum: [active, revoked] }
+        expires_at: { type: string, format: date-time, nullable: true }
+        view_count: { type: integer, format: int64 }
+        last_viewed_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    ReportShareListPayload:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReportShareItem" }
+
+    ReportShareListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportShareListPayload" }
+
+    ReportShareItemApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ReportShareItem" }
+
+    CreateReportShareRequest:
+      type: object
+      properties:
+        expires_in_days: { type: integer, nullable: true, minimum: 1, maximum: 365 }
+        passcode: { type: string, nullable: true, minLength: 4, maxLength: 32 }
+
+    CreateReportSharePayload:
+      type: object
+      required: [share_token, share_path, item]
+      properties:
+        share_token: { type: string }
+        share_path: { type: string }
+        item: { $ref: "#/components/schemas/ReportShareItem" }
+
+    CreateReportShareApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/CreateReportSharePayload" }
+
+    PublicSharedReport:
+      type: object
+      required:
+        - title
+        - template_type
+        - executive_summary
+        - sections
+        - key_takeaways
+        - citations
+        - source_event_count
+        - redacted_event_count
+        - created_at
+        - updated_at
+      properties:
+        title: { type: string }
+        template_type: { $ref: "#/components/schemas/ReportTemplateType" }
+        executive_summary: { type: string }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/ReportSection" }
+        key_takeaways:
+          type: array
+          items: { $ref: "#/components/schemas/ReportBulletPoint" }
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/ReportCitation" }
+        source_event_count: { type: integer }
+        redacted_event_count: { type: integer }
+        redacted_notice: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PublicSharePayload:
+      type: object
+      required: [locked, passcode_required]
+      properties:
+        locked: { type: boolean }
+        passcode_required: { type: boolean }
+        title: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        shared_at: { type: string, format: date-time, nullable: true }
+        view_count: { type: integer, format: int64, nullable: true }
+        report:
+          allOf:
+            - $ref: "#/components/schemas/PublicSharedReport"
+          nullable: true
+
+    PublicShareApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/PublicSharePayload" }
+
+    UnlockShareRequest:
+      type: object
+      required: [passcode]
+      properties:
+        passcode: { type: string, minLength: 1, maxLength: 64 }

@@ -136,10 +136,10 @@ class AdminAiBillingServiceTest {
         assertThat(yesterdayItem.effectiveBlocked()).isFalse();
         assertThat(yesterdayItem.breakdown())
                 .extracting(AdminAiOperationBreakdownDto::operation)
-                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest");
+                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest", "intel_report");
         assertThat(yesterdayItem.breakdown()).allSatisfy(b -> assertThat(b.sharePct()).isZero());
 
-        // Legacy day without breakdown should still have 4 canonical zero rows and circuitOpen == effectiveBlocked
+        // Legacy day without breakdown should still have 5 canonical zero rows and circuitOpen == effectiveBlocked
         AdminAiDailyBillingItemDto legacyItem = billing7d.daily().stream()
                 .filter(d -> d.day().equals(threeDaysAgoStr))
                 .findFirst()
@@ -149,7 +149,7 @@ class AdminAiBillingServiceTest {
         assertThat(legacyItem.totalCostCny()).isEqualTo(0.0725);
         assertThat(legacyItem.breakdown())
                 .extracting(AdminAiOperationBreakdownDto::operation)
-                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest");
+                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest", "intel_report");
 
         // Today should have effectiveBlocked = true due to emergency_stop, prefer global config limits, and include 'other'
         assertThat(billing7d.today().budgetLimitUsd()).isEqualTo(8.0);
@@ -158,10 +158,10 @@ class AdminAiBillingServiceTest {
         assertThat(billing7d.today().effectiveBlocked()).isTrue();
         assertThat(billing7d.today().breakdown())
                 .extracting(AdminAiOperationBreakdownDto::operation)
-                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest", "other");
+                .containsExactly("stage1_screen", "stage2_summary", "ai_qa", "radar_digest", "intel_report", "other");
         assertThat(billing7d.today().breakdown().get(0).sharePct()).isEqualTo(30.0);
         assertThat(billing7d.today().breakdown().get(1).sharePct()).isEqualTo(50.0);
-        assertThat(billing7d.today().breakdown().get(4).sharePct()).isEqualTo(20.0);
+        assertThat(billing7d.today().breakdown().get(5).sharePct()).isEqualTo(20.0);
 
         // Period summary aggregates across all 7 days
         assertThat(billing7d.periodSummary().callCount()).isEqualTo(7L);

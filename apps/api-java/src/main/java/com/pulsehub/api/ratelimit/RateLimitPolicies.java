@@ -29,6 +29,8 @@ public final class RateLimitPolicies {
     public static final RateLimitPolicy ADMIN_SOURCE_TEST = new RateLimitPolicy("admin_source_test", 10, Duration.ofMinutes(5));
     public static final RateLimitPolicy BILLING_REDEEM = new RateLimitPolicy("billing_redeem", 10, Duration.ofMinutes(10));
     public static final RateLimitPolicy OPEN_API = new RateLimitPolicy("open_api", 60, Duration.ofSeconds(60));
+    public static final RateLimitPolicy REPORT_GENERATE = new RateLimitPolicy("report_generate", 5, Duration.ofSeconds(60));
+    public static final RateLimitPolicy PUBLIC_SHARE = new RateLimitPolicy("public_share", 60, Duration.ofSeconds(60));
 
     private RateLimitPolicies() {
     }

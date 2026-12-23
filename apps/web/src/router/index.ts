@@ -4,6 +4,8 @@ import EventDetailView from '@/views/EventDetailView.vue';
 import RadarsView from '@/views/RadarsView.vue';
 import RadarWorkspaceView from '@/views/RadarWorkspaceView.vue';
 import LibraryView from '@/views/LibraryView.vue';
+import ReportsView from '@/views/ReportsView.vue';
+import PublicShareView from '@/views/PublicShareView.vue';
 import SourcesDirectoryView from '@/views/SourcesDirectoryView.vue';
 import TopicHubView from '@/views/TopicHubView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
@@ -16,6 +18,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     requiresAuth?: boolean;
     requiresAdmin?: boolean;
+    standalone?: boolean;
   }
 }
 
@@ -48,6 +51,18 @@ const router = createRouter({
       name: 'library',
       component: LibraryView,
       meta: { requiresAuth: true },
+    },
+    {
+      path: '/reports',
+      name: 'reports',
+      component: ReportsView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/share/:token',
+      name: 'public-share',
+      component: PublicShareView,
+      meta: { standalone: true },
     },
     {
       path: '/notifications',

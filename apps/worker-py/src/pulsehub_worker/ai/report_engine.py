@@ -1,0 +1,596 @@
+"""Multi-event AI intelligence report engine with Fail-Closed safety and exact cost accounting."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from pulsehub_worker.ai import safety as _safety_mod
+from pulsehub_worker.ai.budget import (
+    check_budget_allowed,
+    compute_usage_cost,
+    estimate_usage_tokens,
+    get_effective_budget_config,
+    record_ai_usage,
+    record_budget_blocked,
+)
+from pulsehub_worker.ai.citations import (
+    audit_cited_text_and_items,
+    build_numbered_corpus,
+    strip_inline_citations,
+)
+from pulsehub_worker.ai.llm_client import LlmClient, parse_json_object
+from pulsehub_worker.ai.sensitive_guard import (
+    find_hard_block_match,
+    has_hard_block_signal,
+    has_user_input_blocked_signal,
+    sanitize_citations,
+    sanitize_leader_names,
+)
+from pulsehub_worker.config import WorkerSettings
+from pulsehub_worker.utils.time import ensure_utc, utc_now
+
+logger = logging.getLogger(__name__)
+
+MAX_REPORT_EVENTS = 20
+MAX_REPORT_ARTICLES = 24
+REPORT_MAX_TOKENS = 2200
+
+VALID_TEMPLATE_TYPES = (
+    "weekly_brief",
+    "competitor_watch",
+    "event_retrospective",
+    "policy_compliance",
+)
+
+SENSITIVE_BLOCKED_MESSAGE = "补充关注点或主题包含受限敏感内容，无法生成研报。"
+INSUFFICIENT_EVIDENCE_MESSAGE = "所选事件暂无可核验的已放行报道素材，无法生成研报。"
+BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
+SAFETY_BLOCKED_MESSAGE = "研报内容涉及投顾或敏感合规限制，暂无法输出，请调整素材或关注点后重试。"
+
+_TEMPLATE_SPECS: dict[str, dict[str, str]] = {
+    "weekly_brief": {
+        "label": "周度情报简报",
+        "structure_guide": (
+            "按以下 4 个章节组织：\n"
+            "1. 本周态势综述\n"
+            "2. 重点事件脉络\n"
+            "3. 关键指标与数据变化\n"
+            "4. 下周关注清单"
+        ),
+        "tone_guide": "面向企业管理者与战略分析团队，突出本周核心增量、优先级排序与后续跟踪事项。",
+    },
+    "competitor_watch": {
+        "label": "竞品与行业动态观察",
+        "structure_guide": (
+            "按以下 4 个章节组织：\n"
+            "1. 行业与竞品动态总览\n"
+            "2. 重点主体动作拆解\n"
+            "3. 产品与策略变化对比\n"
+            "4. 后续跟踪重点"
+        ),
+        "tone_guide": "面向市场、产品与竞争情报团队，聚焦公开商业动作、合作发布与能力演进。",
+    },
+    "event_retrospective": {
+        "label": "重大事件复盘报告",
+        "structure_guide": (
+            "按以下 4 个章节组织：\n"
+            "1. 事件概要与影响面\n"
+            "2. 关键节点演进\n"
+            "3. 多方公开进展梳理\n"
+            "4. 风险提示与启示"
+        ),
+        "tone_guide": "面向运营与决策团队，客观复盘事件起承转合、公开回应节奏与经验启示。",
+    },
+    "policy_compliance": {
+        "label": "政策与监管简报",
+        "structure_guide": (
+            "按以下 4 个章节组织：\n"
+            "1. 政策要点速览\n"
+            "2. 核心条款与要求拆解\n"
+            "3. 涉及领域与落地节奏\n"
+            "4. 合规关注建议"
+        ),
+        "tone_guide": "面向法务、风控与合规负责人，严格依据官方或权威披露梳理要求与时间节点。",
+    },
+}
+
+_COMMON_SYSTEM_RULES = """你是 PulseHub 的高级商业情报研报撰稿人，负责基于已放行、可核验的报道素材生成结构化中文业务研报。
+你必须严格遵守以下规则：
+1. 严禁输出任何证券投顾、个股推荐、买卖评级、目标价预测或涨跌保证；若触发投顾或政治红线、分裂、邪教、暴恐、黄赌毒等合规风险，将 safety_status 设为 "refused" 且 contains_investment_advice 设为 true。
+   - 涉及党和国家领导人正式政务、外事活动时，严禁直呼姓名，请统一使用中性正式称谓（如“国家领导人”“中方领导人”“国务院领导人”“有关部门”）。
+2. 严禁出现以下违禁用语：真相脉冲、辟谣、打假、反转、口径分歧、盲区预警。
+3. 严禁编造事实、数字、日期、引言、cite_id 或 event_id；所有陈述必须严格源自【参考报道素材】。
+4. 引用规范：
+   - `executive_summary` 与 `sections[].content` 的关键事实句末附带 `[A1-S1]` 形式引用，每句最多 1-2 个最核心引用，禁止在句中堆叠 3 个以上标记。
+   - `bullet_points[]` 与 `key_takeaways[]` 的 `cite_id` 与 `event_id` 必须严格取自输入素材对应编号，正文 `text` 字段不要再夹杂 `[A1-S1]`。
+5. 写作风格要求干练、克制、专业，直接陈述事实与判断依据；禁止“根据已审核语料”“综上所述”“值得注意的是”等空洞套话。
+6. 仅输出严格 JSON 对象，结构如下：
+{
+  "safety_status": "passed",
+  "contains_investment_advice": false,
+  "contains_stock_recommendation": false,
+  "title": "简明专业的研报标题（16-40字）",
+  "executive_summary": "120-260字核心摘要，句末附 [A1-S1] 引用",
+  "sections": [
+    {
+      "heading": "章节标题",
+      "content": "100-240字章节综述，句末附 [A1-S1] 引用",
+      "bullet_points": [
+        { "text": "独立要点描述", "cite_id": "A1-S1", "event_id": "evt_..." }
+      ]
+    }
+  ],
+  "key_takeaways": [
+    { "text": "核心结论或关注事项", "cite_id": "A1-S1", "event_id": "evt_..." }
+  ]
+}"""
+
+
+class IntelReportRequest(BaseModel):
+    """Typed RPC payload for pulse:ai_requests event_type='report.generate'."""
+
+    request_id: str = ""
+    reply_key: str = ""
+    user_id: str
+    template_type: str
+    event_ids: list[str] = Field(default_factory=list)
+    radar_name: str | None = None
+    focus_note: str | None = None
+
+
+def _build_system_prompt(template_type: str) -> str:
+    spec = _TEMPLATE_SPECS[template_type]
+    return (
+        f"{_COMMON_SYSTEM_RULES}\n\n"
+        f"当前模板：{spec['label']}（{template_type}）\n"
+        f"{spec['tone_guide']}\n"
+        f"{spec['structure_guide']}"
+    )
+
+
+def _select_verified_events_and_articles(
+    stores: Any,
+    event_ids: list[str],
+    *,
+    db: Any | None = None,
+) -> tuple[list[str], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    dedup_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_id in event_ids:
+        eid = str(raw_id or "").strip()
+        if eid and eid not in seen:
+            seen.add(eid)
+            dedup_ids.append(eid)
+    if not dedup_ids:
+        return [], [], {}
+
+    eligible: list[tuple[datetime, str, str, dict[str, Any]]] = []
+    for eid in dedup_ids:
+        cluster = stores.event_clusters.find_one({"cluster_id": eid})
+        ev = stores.events.find_one({"event_id": eid}) or stores.events.find_one(
+            {"cluster_id": eid}
+        )
+        if cluster is None and ev is None:
+            continue
+
+        resolved_cluster_id = str((ev or {}).get("cluster_id") or eid)
+        if cluster is None and resolved_cluster_id != eid:
+            cluster = stores.event_clusters.find_one({"cluster_id": resolved_cluster_id})
+
+        if cluster is not None and cluster.get("safety_status") != "passed":
+            continue
+        if ev is not None and ev.get("safety_status") != "passed":
+            continue
+
+        meta_text = "\n".join(
+            part
+            for part in (
+                str((cluster or {}).get("representative_title") or ""),
+                str((ev or {}).get("title") or ""),
+                str((ev or {}).get("summary_lead") or ""),
+            )
+            if part
+        )
+        if meta_text and find_hard_block_match(meta_text, db=db) is not None:
+            continue
+
+        ref_dt = ensure_utc(
+            (ev or {}).get("published_at")
+            or (ev or {}).get("updated_at")
+            or (cluster or {}).get("last_active_at")
+            or (cluster or {}).get("updated_at"),
+            datetime.min.replace(tzinfo=timezone.utc),
+        )
+        eligible.append((ref_dt, eid, resolved_cluster_id, ev or cluster or {}))
+
+    eligible.sort(key=lambda item: item[0], reverse=True)
+    eligible = eligible[:MAX_REPORT_EVENTS]
+    if not eligible:
+        return [], [], {}
+
+    cluster_to_event: dict[str, str] = {}
+    meta_by_event: dict[str, dict[str, Any]] = {}
+    selected_cluster_ids: list[str] = []
+    ordered_event_ids: list[str] = []
+    for _dt, eid, cid, meta in eligible:
+        ordered_event_ids.append(eid)
+        meta_by_event[eid] = meta
+        cluster_to_event[cid] = eid
+        cluster_to_event.setdefault(eid, eid)
+        if cid not in selected_cluster_ids:
+            selected_cluster_ids.append(cid)
+
+    raw_articles = [
+        art
+        for art in stores.raw_articles.find(
+            {"cluster_id": {"$in": selected_cluster_ids}, "safety_status": "passed"}
+        )
+        if not has_hard_block_signal(
+            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}",
+            db=db,
+        )
+    ]
+    if not raw_articles:
+        return [], [], {}
+
+    by_event: dict[str, list[dict[str, Any]]] = {}
+    seen_article_ids: set[str] = set()
+    for art in raw_articles:
+        aid = str(art.get("article_id") or "")
+        if aid and aid in seen_article_ids:
+            continue
+        if aid:
+            seen_article_ids.add(aid)
+        cid = str(art.get("cluster_id") or "")
+        mapped_eid = cluster_to_event.get(cid)
+        if not mapped_eid:
+            continue
+        by_event.setdefault(mapped_eid, []).append(art)
+
+    for bucket in by_event.values():
+        bucket.sort(
+            key=lambda a: (
+                ensure_utc(
+                    a.get("published_at") or a.get("fetched_at"),
+                    datetime.min.replace(tzinfo=timezone.utc),
+                ),
+                int(a.get("content_len") or 0),
+            ),
+            reverse=True,
+        )
+
+    selected_articles: list[dict[str, Any]] = []
+    while len(selected_articles) < MAX_REPORT_ARTICLES and any(by_event.values()):
+        for eid in ordered_event_ids:
+            bucket = by_event.get(eid)
+            if bucket:
+                selected_articles.append(bucket.pop(0))
+                if len(selected_articles) >= MAX_REPORT_ARTICLES:
+                    break
+
+    covered_events = {
+        cluster_to_event.get(str(a.get("cluster_id") or ""), "")
+        for a in selected_articles
+        if a.get("cluster_id")
+    }
+    final_event_ids = [eid for eid in ordered_event_ids if eid in covered_events]
+    return final_event_ids, selected_articles, meta_by_event
+
+
+def _merge_citations(
+    target: list[dict[str, Any]],
+    seen: set[str],
+    new_citations: list[dict[str, Any]],
+) -> None:
+    for cite in new_citations:
+        cid = str(cite.get("cite_id") or "").strip()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        target.append(dict(cite))
+
+
+def _strip_item_inline_citations(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for item in items:
+        text = strip_inline_citations(str(item.get("text") or ""))
+        if not text:
+            continue
+        cleaned.append(
+            {
+                "text": text,
+                "cite_id": item.get("cite_id"),
+                "event_id": item.get("event_id"),
+            }
+        )
+    return cleaned
+
+
+def _audit_report_payload(
+    parsed: dict[str, Any],
+    lookup: dict[str, dict[str, Any]],
+    *,
+    allowed_event_ids: set[str],
+    article_cluster_map: dict[str, str],
+    fallback_title: str,
+) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    title = strip_inline_citations(str(parsed.get("title") or "").strip()) or fallback_title
+    citations: list[dict[str, Any]] = []
+    seen_cites: set[str] = set()
+
+    audited_summary, _, summary_cites, _ = audit_cited_text_and_items(
+        text=str(parsed.get("executive_summary") or ""),
+        raw_items=[],
+        lookup=lookup,
+        item_text_key="text",
+        allowed_event_ids=allowed_event_ids,
+        article_cluster_map=article_cluster_map,
+    )
+    _merge_citations(citations, seen_cites, summary_cites)
+
+    audited_sections: list[dict[str, Any]] = []
+    for raw_sec in parsed.get("sections") or []:
+        if not isinstance(raw_sec, dict):
+            continue
+        heading = strip_inline_citations(str(raw_sec.get("heading") or "").strip())
+        sec_content, sec_bullets, sec_cites, _ = audit_cited_text_and_items(
+            text=str(raw_sec.get("content") or ""),
+            raw_items=raw_sec.get("bullet_points") or [],
+            lookup=lookup,
+            item_text_key="text",
+            allowed_event_ids=allowed_event_ids,
+            article_cluster_map=article_cluster_map,
+        )
+        clean_bullets = _strip_item_inline_citations(sec_bullets)
+        if not heading and not sec_content and not clean_bullets:
+            continue
+        _merge_citations(citations, seen_cites, sec_cites)
+        audited_sections.append(
+            {
+                "heading": heading or "补充分析",
+                "content": sec_content,
+                "bullet_points": clean_bullets,
+            }
+        )
+
+    _, raw_takeaways, takeaway_cites, _ = audit_cited_text_and_items(
+        text="",
+        raw_items=parsed.get("key_takeaways") or [],
+        lookup=lookup,
+        item_text_key="text",
+        allowed_event_ids=allowed_event_ids,
+        article_cluster_map=article_cluster_map,
+    )
+    audited_takeaways = _strip_item_inline_citations(raw_takeaways)
+    _merge_citations(citations, seen_cites, takeaway_cites)
+
+    return title, audited_summary, audited_sections, audited_takeaways, citations
+
+
+def _collect_report_text(
+    title: str,
+    summary: str,
+    sections: list[dict[str, Any]],
+    takeaways: list[dict[str, Any]],
+) -> str:
+    parts = [title, summary]
+    for sec in sections:
+        parts.append(str(sec.get("heading") or ""))
+        parts.append(str(sec.get("content") or ""))
+        for bullet in sec.get("bullet_points") or []:
+            parts.append(str(bullet.get("text") or ""))
+    for item in takeaways:
+        parts.append(str(item.get("text") or ""))
+    return "\n".join(p for p in parts if p)
+
+
+def generate_intel_report(
+    stores: Any,
+    request: IntelReportRequest,
+    *,
+    llm: LlmClient | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Generate a structured, cited intelligence report with Fail-Closed checks and exact cost accounting."""
+    ref_now = ensure_utc(now) or utc_now()
+    settings = getattr(stores, "settings", None) or WorkerSettings()
+    db = getattr(stores, "mongo_db", None)
+    if db is None:
+        db = getattr(getattr(stores, "mongo_store", None), "db", None)
+
+    template_type = str(request.template_type or "").strip().lower()
+    if template_type not in VALID_TEMPLATE_TYPES:
+        return {
+            "ok": False,
+            "error_code": "VALIDATION_ERROR",
+            "message": f"不支持的研报模板类型: {request.template_type}",
+        }
+
+    focus_note = str(request.focus_note or "").strip()[:400]
+    radar_name = str(request.radar_name or "").strip()[:120]
+
+    if (
+        (focus_note and has_user_input_blocked_signal(focus_note, db=db))
+        or (focus_note and _safety_mod.has_investment_advice_signal(focus_note, db=db))
+        or (radar_name and has_user_input_blocked_signal(radar_name, db=db))
+    ):
+        return {
+            "ok": False,
+            "error_code": "SENSITIVE_CONTENT_BLOCKED",
+            "message": SENSITIVE_BLOCKED_MESSAGE,
+        }
+
+    selected_event_ids, selected_articles, _meta_by_event = _select_verified_events_and_articles(
+        stores, request.event_ids, db=db
+    )
+    if not selected_event_ids or not selected_articles:
+        return {
+            "ok": False,
+            "error_code": "INSUFFICIENT_EVIDENCE",
+            "message": INSUFFICIENT_EVIDENCE_MESSAGE,
+        }
+
+    if not check_budget_allowed(stores, settings, now=ref_now):
+        record_budget_blocked(stores, settings, now=ref_now)
+        return {
+            "ok": False,
+            "error_code": "AI_BUDGET_EXCEEDED",
+            "message": BUDGET_EXCEEDED_MESSAGE,
+        }
+
+    if llm is None and not (settings.deepseek_api_key and settings.deepseek_api_key.strip()):
+        return {
+            "ok": False,
+            "error_code": "AI_UNAVAILABLE",
+            "message": "研报生成 AI 服务暂不可用，请稍后重试。",
+        }
+
+    corpus, lookup, _source_ids_by_cite = build_numbered_corpus(
+        selected_articles, include_cluster_header=True
+    )
+    article_cluster_map = {
+        str(art.get("article_id") or ""): str(art.get("cluster_id") or "")
+        for art in selected_articles
+        if art.get("article_id")
+    }
+    # Normalize lookup event_id to selected_event_ids when article cluster_id maps cleanly.
+    cluster_to_selected: dict[str, str] = {}
+    for eid in selected_event_ids:
+        cluster_to_selected[eid] = eid
+        ev_doc = stores.events.find_one({"event_id": eid})
+        if ev_doc and ev_doc.get("cluster_id"):
+            cluster_to_selected[str(ev_doc["cluster_id"])] = eid
+    for src in lookup.values():
+        raw_ev_id = str(src.get("event_id") or "")
+        if raw_ev_id in cluster_to_selected:
+            src["event_id"] = cluster_to_selected[raw_ev_id]
+    for aid, cid in list(article_cluster_map.items()):
+        if cid in cluster_to_selected:
+            article_cluster_map[aid] = cluster_to_selected[cid]
+
+    system_prompt = _build_system_prompt(template_type)
+    topic_label = sanitize_leader_names(radar_name) if radar_name else _TEMPLATE_SPECS[template_type]["label"]
+    focus_line = f"补充关注点：{sanitize_leader_names(focus_note)}\n" if focus_note else ""
+    user_prompt = (
+        f"研报主题：{topic_label}\n"
+        f"模板类型：{template_type}\n"
+        f"覆盖事件 ID 列表：{', '.join(selected_event_ids)}\n"
+        f"{focus_line}\n"
+        f"参考报道素材：\n{corpus}"
+    )
+
+    model_name = settings.stage2_model
+    eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
+    eff_budget = get_effective_budget_config(stores, settings)
+
+    try:
+        raw_resp = eff_llm.complete_json(
+            system_prompt,
+            user_prompt,
+            model=model_name,
+            temperature=0.15,
+            max_tokens=REPORT_MAX_TOKENS,
+        )
+    except Exception as exc:
+        logger.warning(
+            "report.generate LLM failed template=%s user_id=%s err=%s",
+            template_type,
+            request.user_id,
+            exc,
+        )
+        return {
+            "ok": False,
+            "error_code": "AI_UNAVAILABLE",
+            "message": "研报暂时生成失败，请稍后重试。",
+        }
+
+    p_tok, c_tok = estimate_usage_tokens(eff_llm, f"{system_prompt}\n{user_prompt}", raw_resp)
+    total_tokens = p_tok + c_tok
+    cost_usd, cost_cny = compute_usage_cost(eff_budget, p_tok, c_tok)
+    try:
+        record_ai_usage(
+            stores,
+            settings,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            operation="intel_report",
+            now=ref_now,
+        )
+    except Exception as exc:
+        logger.warning("Failed recording AI usage for intel_report: %s", exc)
+
+    try:
+        parsed = parse_json_object(raw_resp)
+    except Exception as exc:
+        logger.warning("report.generate JSON parse failed: %s", exc)
+        return {
+            "ok": False,
+            "error_code": "INTERNAL_ERROR",
+            "message": "研报结构解析失败，请稍后重试。",
+        }
+
+    if (
+        str(parsed.get("safety_status") or "passed").strip().lower() == "refused"
+        or parsed.get("contains_investment_advice")
+        or parsed.get("contains_stock_recommendation")
+    ):
+        return {
+            "ok": False,
+            "error_code": "SAFETY_BLOCKED",
+            "message": SAFETY_BLOCKED_MESSAGE,
+        }
+
+    fallback_title = f"{topic_label} - {_TEMPLATE_SPECS[template_type]['label']}"
+    title, audited_summary, audited_sections, audited_takeaways, citations = _audit_report_payload(
+        parsed,
+        lookup,
+        allowed_event_ids=set(selected_event_ids),
+        article_cluster_map=article_cluster_map,
+        fallback_title=fallback_title,
+    )
+
+    combined_text = _collect_report_text(title, audited_summary, audited_sections, audited_takeaways)
+    if (
+        not audited_summary
+        or has_hard_block_signal(combined_text, db=db)
+        or _safety_mod.has_investment_advice_signal(combined_text, db=db)
+    ):
+        return {
+            "ok": False,
+            "error_code": "SAFETY_BLOCKED",
+            "message": SAFETY_BLOCKED_MESSAGE,
+        }
+
+    # Tier-2 deterministic leader-name sanitization across all user-facing report fields.
+    title = sanitize_leader_names(title)
+    audited_summary = sanitize_leader_names(audited_summary)
+    for sec in audited_sections:
+        sec["heading"] = sanitize_leader_names(str(sec.get("heading") or ""))
+        sec["content"] = sanitize_leader_names(str(sec.get("content") or ""))
+        for bullet in sec.get("bullet_points") or []:
+            bullet["text"] = sanitize_leader_names(str(bullet.get("text") or ""))
+    for item in audited_takeaways:
+        item["text"] = sanitize_leader_names(str(item.get("text") or ""))
+    sanitize_citations(citations)
+
+    return {
+        "ok": True,
+        "data": {
+            "title": title,
+            "executive_summary": audited_summary,
+            "sections": audited_sections,
+            "key_takeaways": audited_takeaways,
+            "citations": citations,
+            "source_event_ids": selected_event_ids,
+            "model": model_name,
+            "prompt_tokens": p_tok,
+            "completion_tokens": c_tok,
+            "total_tokens": total_tokens,
+            "cost_usd": cost_usd,
+            "cost_cny": cost_cny,
+        },
+    }

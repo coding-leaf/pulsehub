@@ -15,11 +15,15 @@ const accountMenuOpen = ref(false);
 const railAccountContainer = ref<HTMLElement | null>(null);
 const mobileAccountContainer = ref<HTMLElement | null>(null);
 
+const isStandaloneShare = computed(
+  () => route.name === 'public-share' || Boolean(route.meta.standalone),
+);
+
 interface NavItem {
   to: string;
   label: string;
   matchPrefixes?: string[];
-  icon: 'compass' | 'radar' | 'bookmark' | 'globe' | 'bell';
+  icon: 'compass' | 'radar' | 'bookmark' | 'document' | 'globe' | 'bell';
 }
 
 const primaryNav: NavItem[] = [
@@ -27,6 +31,15 @@ const primaryNav: NavItem[] = [
   { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
   { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
   { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
+  { to: '/notifications', label: '消息', icon: 'bell' },
+];
+
+const desktopRailNav: NavItem[] = [
+  { to: '/', label: '广场', matchPrefixes: ['/events', '/topics'], icon: 'compass' },
+  { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
+  { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
+  { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
+  { to: '/reports', label: '研报', matchPrefixes: ['/reports'], icon: 'document' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 
@@ -119,10 +132,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex min-h-dvh flex-col bg-[var(--ph-bg)] text-[var(--ph-text)] sm:flex-row">
+  <div v-if="isStandaloneShare" class="min-h-dvh bg-[var(--ph-bg)] text-[var(--ph-text)]">
+    <RouterView />
+  </div>
+  <div v-else class="flex min-h-dvh flex-col bg-[var(--ph-bg)] text-[var(--ph-text)] sm:flex-row">
     <!-- Real Perplexity-Style 64px Slim Icon Rail (Always visible on sm >= 640px, incl. split-pane) -->
     <aside
-      class="hidden sm:fixed sm:inset-y-0 sm:left-0 sm:z-30 sm:flex sm:w-16 sm:flex-col sm:items-center sm:justify-between sm:border-r sm:border-[var(--ph-border)] sm:bg-[var(--ph-surface)] sm:py-4"
+      class="ph-no-print hidden sm:fixed sm:inset-y-0 sm:left-0 sm:z-30 sm:flex sm:w-16 sm:flex-col sm:items-center sm:justify-between sm:border-r sm:border-[var(--ph-border)] sm:bg-[var(--ph-surface)] sm:py-4"
     >
       <!-- Top Brand Mark + Primary Icon Navigation -->
       <div class="flex w-full flex-col items-center gap-5">
@@ -149,7 +165,7 @@ onUnmounted(() => {
 
         <nav aria-label="Primary" class="flex w-full flex-col items-center gap-1.5 px-1.5">
           <RouterLink
-            v-for="item in primaryNav"
+            v-for="item in desktopRailNav"
             :key="item.to"
             :to="item.to"
             :aria-current="isNavActive(item) ? 'page' : undefined"
@@ -201,6 +217,18 @@ onUnmounted(() => {
                 aria-hidden="true"
               >
                 <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-7-4-7 4V4z" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'document'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6M8 13h8M8 17h6" />
               </svg>
               <svg
                 v-else-if="item.icon === 'globe'"
@@ -398,6 +426,14 @@ onUnmounted(() => {
                 情报库
               </RouterLink>
               <RouterLink
+                to="/reports"
+                role="menuitem"
+                class="rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
+                @click="closeAccountMenu"
+              >
+                研报中心
+              </RouterLink>
+              <RouterLink
                 to="/notifications"
                 role="menuitem"
                 class="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
@@ -427,7 +463,7 @@ onUnmounted(() => {
 
     <!-- Compact Mobile Header (< 640px only) -->
     <header
-      class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2 sm:hidden"
+      class="ph-no-print sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2 sm:hidden"
     >
       <div class="flex items-center justify-between gap-3">
         <RouterLink
@@ -539,6 +575,19 @@ onUnmounted(() => {
                   账户与配额
                 </RouterLink>
                 <RouterLink
+                  to="/reports"
+                  role="menuitem"
+                  :class="[
+                    'rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    route.path.startsWith('/reports')
+                      ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                      : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+                  ]"
+                  @click="closeAccountMenu"
+                >
+                  研报中心
+                </RouterLink>
+                <RouterLink
                   v-if="authStore.isAdmin"
                   to="/admin"
                   role="menuitem"
@@ -570,7 +619,7 @@ onUnmounted(() => {
     <!-- Fixed Mobile Bottom 5-Tab Navigation (< 640px only) -->
     <nav
       aria-label="Primary"
-      class="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--ph-border)] bg-[var(--ph-surface)] pb-[env(safe-area-inset-bottom)] sm:hidden"
+      class="ph-no-print fixed inset-x-0 bottom-0 z-30 border-t border-[var(--ph-border)] bg-[var(--ph-surface)] pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
       <div class="grid grid-cols-5">
         <RouterLink
@@ -665,13 +714,13 @@ onUnmounted(() => {
 
     <!-- Right Main Content Canvas -->
     <div
-      class="flex min-h-dvh flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0 sm:pl-16"
+      class="flex min-h-dvh flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0 sm:pl-16 print:pl-0 print:pb-0"
     >
-      <main class="mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
+      <main class="mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-4 py-8 sm:px-8 sm:py-10 print:max-w-none print:p-0">
         <div
           v-if="authStore.hasTransientHydrateError"
           role="alert"
-          class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-warning)]/40 bg-[var(--ph-warning-soft)] px-4 py-2.5 text-xs text-[var(--ph-warning)]"
+          class="ph-no-print mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-warning)]/40 bg-[var(--ph-warning-soft)] px-4 py-2.5 text-xs text-[var(--ph-warning)]"
         >
           <span>{{ authStore.hydrateError }}</span>
           <button
@@ -686,7 +735,7 @@ onUnmounted(() => {
         <RouterView />
       </main>
 
-      <footer class="border-t border-[var(--ph-border)] px-6 py-4">
+      <footer class="ph-no-print border-t border-[var(--ph-border)] px-6 py-4">
         <div
           class="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]"
         >

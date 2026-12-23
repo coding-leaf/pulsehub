@@ -28,6 +28,7 @@ const OPERATION_DEFAULTS: Array<{ operation: AdminAiOperationKey; label: string 
   { operation: 'stage2_summary', label: 'Stage-2 事件综述' },
   { operation: 'ai_qa', label: 'AI 问答' },
   { operation: 'radar_digest', label: '主题简报' },
+  { operation: 'intel_report', label: '专题研报' },
 ];
 
 const billing = ref<AdminAiBillingPayload | null>(null);

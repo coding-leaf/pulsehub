@@ -250,21 +250,31 @@ onMounted(() => {
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">情报库</h1>
       </div>
 
-      <button
-        type="button"
-        data-testid="export-library-btn"
-        :disabled="exporting || items.length === 0"
-        class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-        @click="handleExportBrief"
-      >
-        {{
-          exporting
-            ? '导出中…'
-            : selectedCount > 0
-              ? `导出专题简报 (${selectedCount})`
-              : '导出专题简报 (.md)'
-        }}
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <RouterLink
+          to="/reports"
+          data-testid="goto-reports-link"
+          class="ph-btn ph-btn-secondary rounded-xl px-3.5 py-2 text-xs font-medium"
+        >
+          前往研报工坊
+        </RouterLink>
+
+        <button
+          type="button"
+          data-testid="export-library-btn"
+          :disabled="exporting || items.length === 0"
+          class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+          @click="handleExportBrief"
+        >
+          {{
+            exporting
+              ? '导出中…'
+              : selectedCount > 0
+                ? `导出专题简报 (${selectedCount})`
+                : '导出专题简报 (.md)'
+          }}
+        </button>
+      </div>
     </header>
 
     <FeedbackBanner

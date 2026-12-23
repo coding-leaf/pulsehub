@@ -496,6 +496,7 @@ public class AdminAiBillingService {
         labels.put("stage2_summary", "Stage-2 事件综述");
         labels.put("ai_qa", "AI 问答");
         labels.put("radar_digest", "主题简报");
+        labels.put("intel_report", "专题研报");
         return Collections.unmodifiableMap(labels);
     }
 

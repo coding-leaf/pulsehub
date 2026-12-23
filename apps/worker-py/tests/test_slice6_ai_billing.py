@@ -224,6 +224,7 @@ def test_operation_normalization_legacy_doc_and_all_four_callers() -> None:
         "stage2_summary",
         "ai_qa",
         "radar_digest",
+        "intel_report",
         "other",
     )
     assert normalize_operation(None) == "other"

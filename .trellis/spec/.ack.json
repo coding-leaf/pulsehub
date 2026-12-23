@@ -2,16 +2,16 @@
   ".trellis/spec/backend/database-guidelines.md": {
     "specHash": "0236d07d96b444ab2e432c8f147611ec",
     "files": {
-      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "9abdad794ddd52f415e4dfaa5fed3cda",
+      "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "221e81da03f6f0dc3ee9ed182584664f",
       "apps/worker-py/src/pulsehub_worker/storage/stores.py": "89cdd0650e81f0f67c641284513bbca5",
-      "contracts/mongodb-schema.md": "a713692042f0b2a2b4d845509e614582",
-      "contracts/redis-streams.md": "e7082ac65bd63320ea95f04959206a53"
+      "contracts/mongodb-schema.md": "71a3c50434de63d58a160b6d69fb9fa9",
+      "contracts/redis-streams.md": "8a1e3e244e14feca573c0a4505e9a77e"
     }
   },
   ".trellis/spec/frontend/design-system.md": {
     "specHash": "46f2e7544ce913648e5fd80e5a226682",
     "files": {
-      "apps/web/src/style.css": "f52889eaf1fdbc2c9781d3ad9158c385"
+      "apps/web/src/style.css": "9ffb08884a0ca2608d9a086bcc8e1bf8"
     }
   }
 }

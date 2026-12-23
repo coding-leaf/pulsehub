@@ -47,6 +47,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureLibraryIndexes();
         ensureCommercialRedemptionIndexes();
         ensureOpenApiIndexes();
+        ensureIntelReportIndexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -265,5 +266,22 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("status", Sort.Direction.ASC)
                 .on("created_at", Sort.Direction.DESC)
                 .named("idx_user_status_created"));
+    }
+
+    private void ensureIntelReportIndexes() {
+        IndexOperations intelReports = mongoTemplate.indexOps("intel_reports");
+        intelReports.ensureIndex(new Index().on("report_id", Sort.Direction.ASC).named("uk_report_id").unique());
+        intelReports.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("updated_at", Sort.Direction.DESC)
+                .named("idx_user_updated"));
+
+        IndexOperations reportShares = mongoTemplate.indexOps("report_shares");
+        reportShares.ensureIndex(new Index().on("share_id", Sort.Direction.ASC).named("uk_share_id").unique());
+        reportShares.ensureIndex(new Index().on("token_hash", Sort.Direction.ASC).named("uk_token_hash").unique());
+        reportShares.ensureIndex(new Index()
+                .on("report_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_report_created"));
     }
 }

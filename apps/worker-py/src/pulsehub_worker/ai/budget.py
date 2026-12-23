@@ -22,6 +22,7 @@ ALLOWED_OPERATIONS = (
     "stage2_summary",
     "ai_qa",
     "radar_digest",
+    "intel_report",
     "other",
 )
 
@@ -115,6 +116,23 @@ def get_effective_budget_config(
         emergency_stop=bool(doc.get("emergency_stop", False)),
         emergency_stop_reason=str(raw_reason) if raw_reason is not None else None,
     )
+
+
+def compute_usage_cost(
+    eff: EffectiveBudgetConfig,
+    prompt_tokens: int,
+    completion_tokens: int,
+) -> tuple[float, float]:
+    """Compute deterministic (cost_usd, cost_cny) for a single LLM call using effective pricing."""
+    p_tok = max(0, int(prompt_tokens))
+    c_tok = max(0, int(completion_tokens))
+    cost_usd = round(
+        p_tok * (eff.prompt_usd_per_1m / 1_000_000.0)
+        + c_tok * (eff.completion_usd_per_1m / 1_000_000.0),
+        8,
+    )
+    cost_cny = round(cost_usd * eff.usd_to_cny_rate, 6)
+    return cost_usd, cost_cny
 
 
 def estimate_usage_tokens(
@@ -245,11 +263,7 @@ def record_ai_usage(
     p_tok = max(0, int(prompt_tokens))
     c_tok = max(0, int(completion_tokens))
     t_tok = p_tok + c_tok
-    cost_delta = round(
-        p_tok * (eff.prompt_usd_per_1m / 1_000_000.0)
-        + c_tok * (eff.completion_usd_per_1m / 1_000_000.0),
-        8,
-    )
+    cost_delta, _cost_cny = compute_usage_cost(eff, p_tok, c_tok)
 
     stores.ai_budget_daily.update_one(
         {"day": day_str},

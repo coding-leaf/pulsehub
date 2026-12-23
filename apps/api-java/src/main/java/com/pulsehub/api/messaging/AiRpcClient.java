@@ -1,8 +1,14 @@
 package com.pulsehub.api.messaging;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportBulletPointDto;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportCitationDto;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportSectionDto;
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
 import com.pulsehub.api.api.dto.QaCompareResponse;
@@ -31,7 +37,9 @@ public class AiRpcClient {
     public static final String EVENT_RADAR_DIGEST = "radar.digest";
     public static final String EVENT_SEARCH_SEMANTIC = "search.semantic";
     public static final String EVENT_EVENTS_COMPARE = "events.compare";
+    public static final String EVENT_REPORT_GENERATE = "report.generate";
     private static final Duration DEFAULT_REPLY_TIMEOUT = Duration.ofSeconds(40);
+    private static final Duration REPORT_REPLY_TIMEOUT = Duration.ofSeconds(90);
     private static final Duration SEMANTIC_SEARCH_TIMEOUT = Duration.ofSeconds(4);
 
     private final StringRedisTemplate redisTemplate;
@@ -121,6 +129,25 @@ public class AiRpcClient {
         return executeRpc(EVENT_RADAR_DIGEST, request.traceId(), replyKey, payload, RadarDigestResponse.class);
     }
 
+    public IntelReportRpcData requestIntelReport(IntelReportRpcRequest request) {
+        String requestId = newRequestId();
+        String replyKey = StreamTopics.RPC_REPLY_PREFIX + requestId;
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("request_id", requestId);
+        payload.put("reply_key", replyKey);
+        payload.put("user_id", request.userId());
+        payload.put("template_type", request.templateType());
+        payload.put("event_ids", request.eventIds() != null ? request.eventIds() : List.of());
+        payload.put("radar_name", (request.radarName() != null && !request.radarName().isBlank())
+                ? request.radarName().trim() : null);
+        payload.put("focus_note", (request.focusNote() != null && !request.focusNote().isBlank())
+                ? request.focusNote().trim() : null);
+
+        Duration timeout = DEFAULT_REPLY_TIMEOUT.equals(replyTimeout) ? REPORT_REPLY_TIMEOUT : replyTimeout;
+        return executeRpc(EVENT_REPORT_GENERATE, request.traceId(), replyKey, payload, IntelReportRpcData.class, timeout);
+    }
+
     public SemanticSearchResult requestSemanticSearch(String query, String channelKey, int limit) {
         if (query == null || query.isBlank() || redisTemplate == null || streamPublisher == null) {
             return SemanticSearchResult.fallback();
@@ -178,6 +205,17 @@ public class AiRpcClient {
             Map<String, Object> payload,
             Class<T> responseType
     ) {
+        return executeRpc(eventType, traceId, replyKey, payload, responseType, replyTimeout);
+    }
+
+    private <T> T executeRpc(
+            String eventType,
+            String traceId,
+            String replyKey,
+            Map<String, Object> payload,
+            Class<T> responseType,
+            Duration timeout
+    ) {
         String payloadJson;
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
@@ -189,7 +227,7 @@ public class AiRpcClient {
         String rawReply;
         try {
             streamPublisher.publish(StreamTopics.AI_REQUESTS, envelope);
-            rawReply = redisTemplate.opsForList().leftPop(replyKey, replyTimeout);
+            rawReply = redisTemplate.opsForList().leftPop(replyKey, timeout);
         } catch (QueryTimeoutException ex) {
             throw new PulseHubException(ErrorCode.AI_TIMEOUT, ErrorCode.AI_TIMEOUT.getDefaultMessage(), ex);
         } catch (DataAccessException ex) {
@@ -214,10 +252,16 @@ public class AiRpcClient {
         if (!root.path("ok").asBoolean(false)) {
             String errorCode = root.path("error_code").asText("");
             String message = root.path("message").asText("");
-            if ("SAFETY_REFUSED".equals(errorCode)) {
+            if ("SAFETY_REFUSED".equals(errorCode) || "SAFETY_BLOCKED".equals(errorCode)) {
                 throw new PulseHubException(
                         ErrorCode.SAFETY_BLOCKED,
                         nonBlankOrDefault(message, "内容涉及受限信息，已拒绝处理")
+                );
+            }
+            if ("SENSITIVE_CONTENT_BLOCKED".equals(errorCode)) {
+                throw new PulseHubException(
+                        ErrorCode.CONTENT_MODERATION_BLOCKED,
+                        nonBlankOrDefault(message, "输入内容包含受限或违规词汇，请修改后重试")
                 );
             }
             if ("AI_BUDGET_EXCEEDED".equals(errorCode)) {
@@ -226,7 +270,7 @@ public class AiRpcClient {
                         nonBlankOrDefault(message, "今日 AI 分析预算已达上限，请明日再试")
                 );
             }
-            if ("NO_PASSED_EVENTS".equals(errorCode)) {
+            if ("NO_PASSED_EVENTS".equals(errorCode) || "INSUFFICIENT_EVIDENCE".equals(errorCode)) {
                 throw new PulseHubException(
                         ErrorCode.NO_PASSED_EVENTS,
                         nonBlankOrDefault(message, "暂未找到足够的相关报道")
@@ -297,6 +341,33 @@ public class AiRpcClient {
             List<String> eventIds,
             boolean force,
             String traceId
+    ) {
+    }
+
+    public record IntelReportRpcRequest(
+            String userId,
+            String templateType,
+            List<String> eventIds,
+            String radarName,
+            String focusNote,
+            String traceId
+    ) {
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record IntelReportRpcData(
+            @JsonProperty("title") String title,
+            @JsonProperty("executive_summary") String executiveSummary,
+            @JsonProperty("sections") List<ReportSectionDto> sections,
+            @JsonProperty("key_takeaways") List<ReportBulletPointDto> keyTakeaways,
+            @JsonProperty("citations") List<ReportCitationDto> citations,
+            @JsonProperty("source_event_ids") List<String> sourceEventIds,
+            @JsonProperty("model") String model,
+            @JsonProperty("prompt_tokens") int promptTokens,
+            @JsonProperty("completion_tokens") int completionTokens,
+            @JsonProperty("total_tokens") int totalTokens,
+            @JsonProperty("cost_usd") double costUsd,
+            @JsonProperty("cost_cny") double costCny
     ) {
     }
 

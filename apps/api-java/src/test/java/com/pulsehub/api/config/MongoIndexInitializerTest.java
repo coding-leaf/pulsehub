@@ -163,4 +163,45 @@ class MongoIndexInitializerTest {
         assertEquals(1, compositeIdx.getIndexKeys().getInteger("status"));
         assertEquals(-1, compositeIdx.getIndexKeys().getInteger("created_at"));
     }
+
+    @Test
+    void ensuresSlice17IntelReportsAndReportSharesIndexes() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        IndexOperations genericOps = mock(IndexOperations.class);
+        IndexOperations reportsOps = mock(IndexOperations.class);
+        IndexOperations sharesOps = mock(IndexOperations.class);
+
+        when(mongoTemplate.indexOps(anyString())).thenReturn(genericOps);
+        when(mongoTemplate.indexOps("intel_reports")).thenReturn(reportsOps);
+        when(mongoTemplate.indexOps("report_shares")).thenReturn(sharesOps);
+
+        MongoIndexInitializer initializer = new MongoIndexInitializer(mongoTemplate);
+        initializer.ensureIndexes();
+
+        ArgumentCaptor<IndexDefinition> reportsCaptor = ArgumentCaptor.forClass(IndexDefinition.class);
+        verify(reportsOps, atLeastOnce()).ensureIndex(reportsCaptor.capture());
+        List<IndexDefinition> reportDefs = reportsCaptor.getAllValues();
+        Set<String> reportIdxNames = reportDefs.stream()
+                .map(def -> def.getIndexOptions().getString("name"))
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("uk_report_id", "idx_user_updated"), reportIdxNames);
+        IndexDefinition ukReportId = reportDefs.stream()
+                .filter(def -> "uk_report_id".equals(def.getIndexOptions().getString("name")))
+                .findFirst().orElseThrow();
+        assertTrue(Boolean.TRUE.equals(ukReportId.getIndexOptions().getBoolean("unique")));
+
+        ArgumentCaptor<IndexDefinition> sharesCaptor = ArgumentCaptor.forClass(IndexDefinition.class);
+        verify(sharesOps, atLeastOnce()).ensureIndex(sharesCaptor.capture());
+        List<IndexDefinition> shareDefs = sharesCaptor.getAllValues();
+        Set<String> shareIdxNames = shareDefs.stream()
+                .map(def -> def.getIndexOptions().getString("name"))
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("uk_share_id", "uk_token_hash", "idx_report_created"), shareIdxNames);
+        for (String uniqueName : Set.of("uk_share_id", "uk_token_hash")) {
+            IndexDefinition uniqueIdx = shareDefs.stream()
+                    .filter(def -> uniqueName.equals(def.getIndexOptions().getString("name")))
+                    .findFirst().orElseThrow();
+            assertTrue(Boolean.TRUE.equals(uniqueIdx.getIndexOptions().getBoolean("unique")));
+        }
+    }
 }

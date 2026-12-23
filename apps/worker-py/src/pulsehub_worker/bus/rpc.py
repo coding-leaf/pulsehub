@@ -32,6 +32,7 @@ def handle_ai_request(
     from pulsehub_worker.ai.digest_engine import RadarDigestRequest, generate_radar_digest
     from pulsehub_worker.ai.embedder import build_embedder
     from pulsehub_worker.ai.qa_engine import QaRequest, answer_question
+    from pulsehub_worker.ai.report_engine import IntelReportRequest, generate_intel_report
     from pulsehub_worker.ai.search_engine import SemanticSearchRequest, semantic_search_events
     from pulsehub_worker.config import WorkerSettings
 
@@ -50,6 +51,9 @@ def handle_ai_request(
         elif envelope.event_type == "events.compare":
             compare_req = EventsCompareRequest.model_validate(payload)
             result = compare_events(stores, compare_req, llm=llm)
+        elif envelope.event_type == "report.generate":
+            report_req = IntelReportRequest.model_validate(payload)
+            result = generate_intel_report(stores, report_req, llm=llm)
         elif envelope.event_type == "search.semantic":
             search_req = SemanticSearchRequest.model_validate(payload)
             eff_embedder = embedder

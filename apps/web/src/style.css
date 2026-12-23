@@ -283,3 +283,33 @@ html.ph-theme-switching *::after {
     outline-offset: -2px;
   }
 }
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  .ph-no-print {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  .ph-print-surface {
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .ph-print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

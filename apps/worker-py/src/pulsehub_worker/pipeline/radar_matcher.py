@@ -131,7 +131,7 @@ def _is_radar_rule_blocked(radar: Mapping[str, Any], db: Any = None) -> bool:
         raw = radar.get(field)
         if raw is not None:
             candidates.append(str(raw))
-    for list_field in ("keywords", "entities"):
+    for list_field in ("keywords", "entities", "exclude_keywords"):
         values = radar.get(list_field) or []
         if isinstance(values, Iterable) and not isinstance(values, (str, bytes)):
             for item in values:
@@ -169,6 +169,99 @@ def _keyword_matches_text(term: str, haystack: str) -> bool:
         pattern = rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])"
         return re.search(pattern, haystack, re.IGNORECASE) is not None
     return term.lower() in haystack.lower()
+
+
+def _hits_exclude_keywords(haystack: str, exclude_keywords: Iterable[Any] | None) -> bool:
+    """Return True if haystack hits any exclude keyword (case-insensitive, ASCII word boundaries)."""
+    if not haystack or not exclude_keywords or isinstance(exclude_keywords, (str, bytes)):
+        return False
+    for raw_term in exclude_keywords:
+        term = str(raw_term or "").strip()
+        if term and _keyword_matches_text(term, haystack):
+            return True
+    return False
+
+
+def _normalize_filter_set(values: Iterable[Any] | None) -> frozenset[str]:
+    if not values or isinstance(values, (str, bytes)):
+        return frozenset()
+    return frozenset(
+        str(v).strip().lower() for v in values if v is not None and str(v).strip()
+    )
+
+
+def _extract_source_units(event: Mapping[str, Any]) -> list[set[str]]:
+    """Group source_mosaic entries and source_ids/source_names into per-source identifier sets."""
+    units: list[set[str]] = []
+    for entry in event.get("source_mosaic") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        unit = {
+            str(entry.get(field) or "").strip().lower()
+            for field in ("source_id", "source_name")
+            if entry.get(field) is not None and str(entry.get(field)).strip()
+        }
+        if unit:
+            units.append(unit)
+
+    raw_ids = event.get("source_ids")
+    raw_names = event.get("source_names")
+    norm_ids = (
+        [str(v or "").strip().lower() for v in raw_ids]
+        if isinstance(raw_ids, list)
+        else []
+    )
+    norm_names = (
+        [str(v or "").strip().lower() for v in raw_names]
+        if isinstance(raw_names, list)
+        else []
+    )
+
+    if norm_ids and norm_names and len(norm_ids) == len(norm_names):
+        for sid, sname in zip(norm_ids, norm_names):
+            pair = {tok for tok in (sid, sname) if tok}
+            if not pair:
+                continue
+            merged = False
+            for existing in units:
+                if existing & pair:
+                    existing.update(pair)
+                    merged = True
+                    break
+            if not merged:
+                units.append(pair)
+    else:
+        seen_tokens = {tok for unit in units for tok in unit}
+        for tok in (*norm_names, *norm_ids):
+            if tok and tok not in seen_tokens:
+                units.append({tok})
+                seen_tokens.add(tok)
+
+    return units
+
+
+def _matches_source_filters(
+    event: Mapping[str, Any],
+    include_sources: Iterable[Any] | None,
+    exclude_sources: Iterable[Any] | None,
+) -> bool:
+    """Enforce source allowlist/denylist with multi-source anti-false-positive protection."""
+    include_set = _normalize_filter_set(include_sources)
+    exclude_set = _normalize_filter_set(exclude_sources)
+    if not include_set and not exclude_set:
+        return True
+
+    units = _extract_source_units(event)
+    if not units:
+        return not include_set
+
+    remaining = [u for u in units if not (u & exclude_set)] if exclude_set else units
+    if not remaining:
+        return False
+
+    if include_set:
+        return any(u & include_set for u in remaining)
+    return True
 
 
 class RadarMatchScore(BaseModel):
@@ -285,13 +378,23 @@ def compute_hybrid_score(
     if channel_keys and event_channel not in channel_keys:
         return RadarMatchScore(matched=False, score=0.0)
 
+    if not _matches_source_filters(
+        event,
+        radar.get("include_sources"),
+        radar.get("exclude_sources"),
+    ):
+        return RadarMatchScore(matched=False, score=0.0)
+
+    haystack = _build_match_haystack(event)
+    if _hits_exclude_keywords(haystack, radar.get("exclude_keywords")):
+        return RadarMatchScore(matched=False, score=0.0)
+
     filtered_entities = _filter_match_keywords(radar.get("entities"))
     entity_lower_set = {e.lower() for e in filtered_entities}
     filtered_keywords = [
         k for k in _filter_match_keywords(radar.get("keywords")) if k.lower() not in entity_lower_set
     ]
 
-    haystack = _build_match_haystack(event)
     matched_entities = [t for t in filtered_entities if _keyword_matches_text(t, haystack)]
     matched_keywords = [t for t in filtered_keywords if _keyword_matches_text(t, haystack)]
     matched_terms = matched_entities + matched_keywords
@@ -387,6 +490,7 @@ def _publish_radar_match(
     alert_type: str = "new_match",
     evolution_version: int = 1,
     alert_reason: str | None = None,
+    is_backfill: bool = False,
 ) -> dict[str, Any]:
     user_id = str(radar["user_id"])
     radar_id = str(radar["radar_id"])
@@ -408,6 +512,7 @@ def _publish_radar_match(
         "idempotency_key": idempotency_key,
         "alert_type": alert_type,
         "alert_reason": alert_reason,
+        "is_backfill": bool(is_backfill),
     }
     envelope = StreamEnvelope.create(
         event_type="radar.matched",
@@ -549,6 +654,7 @@ def sync_radar_rule(
             event=ev,
             score_result=score_res,
             trace_id=envelope.trace_id,
+            is_backfill=True,
         )
 
     return RadarSyncOutcome(
@@ -649,6 +755,7 @@ def match_event_against_radars(
                     alert_type=alert_type,
                     evolution_version=evolution_version,
                     alert_reason=alert_reason,
+                    is_backfill=False,
                 )
             )
 

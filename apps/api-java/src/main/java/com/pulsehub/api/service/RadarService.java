@@ -40,6 +40,10 @@ public class RadarService {
 
     private static final double DEFAULT_MIN_SCORE = 0.62;
     public static final String DEFAULT_DIGEST_SCHEDULE_TIME = "08:00";
+    private static final int MAX_EXCLUDE_KEYWORDS = 20;
+    private static final int MAX_EXCLUDE_KEYWORD_LEN = 40;
+    private static final int MAX_SOURCE_LIST_SIZE = 30;
+    private static final int MAX_SOURCE_ITEM_LEN = 80;
     private static final Pattern DIGEST_TIME_PATTERN = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
 
     private final RadarRuleRepository radarRuleRepository;
@@ -141,8 +145,17 @@ public class RadarService {
         String semanticQuery = request.semanticQuery() != null ? request.semanticQuery().trim() : "";
         List<String> keywords = sanitizeList(request.keywords());
         List<String> entities = sanitizeList(request.entities());
+        List<String> excludeKeywords = sanitizeAndValidateBoundedList(
+                request.excludeKeywords(), MAX_EXCLUDE_KEYWORDS, MAX_EXCLUDE_KEYWORD_LEN, "exclude_keywords"
+        );
+        List<String> includeSources = sanitizeAndValidateBoundedList(
+                request.includeSources(), MAX_SOURCE_LIST_SIZE, MAX_SOURCE_ITEM_LEN, "include_sources"
+        );
+        List<String> excludeSources = sanitizeAndValidateBoundedList(
+                request.excludeSources(), MAX_SOURCE_LIST_SIZE, MAX_SOURCE_ITEM_LEN, "exclude_sources"
+        );
         assertRadarRuleNotEmpty(semanticQuery, keywords, entities);
-        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities);
+        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities, excludeKeywords);
 
         List<String> notificationChannelIds = validateNotificationChannelIds(
                 user.userId(), sanitizeList(request.notificationChannelIds())
@@ -173,6 +186,9 @@ public class RadarService {
                 name,
                 keywords,
                 entities,
+                excludeKeywords,
+                includeSources,
+                excludeSources,
                 semanticQuery,
                 sanitizeList(request.channelKeys()),
                 null,
@@ -213,8 +229,20 @@ public class RadarService {
         List<String> entities = request.entities() != null
                 ? sanitizeList(request.entities())
                 : safeList(existing.entities());
+        List<String> excludeKeywords = request.excludeKeywords() != null
+                ? sanitizeAndValidateBoundedList(
+                        request.excludeKeywords(), MAX_EXCLUDE_KEYWORDS, MAX_EXCLUDE_KEYWORD_LEN, "exclude_keywords")
+                : safeList(existing.excludeKeywords());
+        List<String> includeSources = request.includeSources() != null
+                ? sanitizeAndValidateBoundedList(
+                        request.includeSources(), MAX_SOURCE_LIST_SIZE, MAX_SOURCE_ITEM_LEN, "include_sources")
+                : safeList(existing.includeSources());
+        List<String> excludeSources = request.excludeSources() != null
+                ? sanitizeAndValidateBoundedList(
+                        request.excludeSources(), MAX_SOURCE_LIST_SIZE, MAX_SOURCE_ITEM_LEN, "exclude_sources")
+                : safeList(existing.excludeSources());
         assertRadarRuleNotEmpty(semanticQuery, keywords, entities);
-        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities);
+        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities, excludeKeywords);
         List<String> channelKeys = request.channelKeys() != null
                 ? sanitizeList(request.channelKeys())
                 : safeList(existing.channelKeys());
@@ -238,6 +266,9 @@ public class RadarService {
         boolean matchingCriteriaChanged = request.semanticQuery() != null
                 || request.keywords() != null
                 || request.entities() != null
+                || request.excludeKeywords() != null
+                || request.includeSources() != null
+                || request.excludeSources() != null
                 || request.channelKeys() != null
                 || request.minMatchScore() != null
                 || request.enabled() != null;
@@ -253,6 +284,9 @@ public class RadarService {
                 name,
                 keywords,
                 entities,
+                excludeKeywords,
+                includeSources,
+                excludeSources,
                 semanticQuery,
                 channelKeys,
                 existing.qdrantPointId(),
@@ -308,7 +342,10 @@ public class RadarService {
                 safeList(radar.entities()),
                 safeList(radar.channelKeys()),
                 radar.minMatchScore(),
-                "radar.deleted".equals(eventType) ? false : radar.enabled()
+                "radar.deleted".equals(eventType) ? false : radar.enabled(),
+                safeList(radar.excludeKeywords()),
+                safeList(radar.includeSources()),
+                safeList(radar.excludeSources())
         );
         try {
             String payloadJson = mapper.writeValueAsString(payload);
@@ -351,7 +388,8 @@ public class RadarService {
             String name,
             String semanticQuery,
             List<String> keywords,
-            List<String> entities
+            List<String> entities,
+            List<String> excludeKeywords
     ) {
         assertAllowed(name, "雷达名称");
         assertAllowed(semanticQuery, "语义描述");
@@ -363,6 +401,11 @@ public class RadarService {
         if (entities != null) {
             for (String ent : entities) {
                 assertAllowed(ent, "关注实体");
+            }
+        }
+        if (excludeKeywords != null) {
+            for (String kw : excludeKeywords) {
+                assertAllowed(kw, "排除关键词");
             }
         }
     }
@@ -390,6 +433,30 @@ public class RadarService {
                 .map(String::trim)
                 .distinct()
                 .toList();
+    }
+
+    private static List<String> sanitizeAndValidateBoundedList(
+            List<String> items,
+            int maxSize,
+            int maxItemLen,
+            String fieldName
+    ) {
+        List<String> sanitized = sanitizeList(items);
+        if (sanitized.size() > maxSize) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    fieldName + " cannot exceed " + maxSize + " items"
+            );
+        }
+        for (String item : sanitized) {
+            if (item.length() > maxItemLen) {
+                throw new PulseHubException(
+                        ErrorCode.BAD_REQUEST,
+                        fieldName + " item cannot exceed " + maxItemLen + " characters"
+                );
+            }
+        }
+        return sanitized;
     }
 
     private static List<String> safeList(List<String> items) {
@@ -426,12 +493,18 @@ public class RadarService {
         List<String> safeEntities = safeList(doc.entities()).stream()
                 .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
                 .toList();
+        List<String> safeExcludeKeywords = safeList(doc.excludeKeywords()).stream()
+                .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                .toList();
         return new RadarResponse(
                 doc.radarId(),
                 safeName,
                 safeSemanticQuery,
                 safeKeywords,
                 safeEntities,
+                safeExcludeKeywords,
+                safeList(doc.includeSources()),
+                safeList(doc.excludeSources()),
                 safeList(doc.channelKeys()),
                 doc.minMatchScore(),
                 doc.enabled(),

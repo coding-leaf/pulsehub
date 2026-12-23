@@ -139,6 +139,9 @@ class RadarSyncPayload(BaseModel):
     semantic_query: str | None = None
     keywords: list[str] = Field(default_factory=list)
     entities: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    include_sources: list[str] = Field(default_factory=list)
+    exclude_sources: list[str] = Field(default_factory=list)
     channel_keys: list[str] = Field(default_factory=list)
     min_match_score: float | None = None
     enabled: bool = True

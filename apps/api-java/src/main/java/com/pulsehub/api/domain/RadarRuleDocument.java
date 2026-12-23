@@ -20,6 +20,9 @@ public record RadarRuleDocument(
         @Field("name") String name,
         @Field("keywords") List<String> keywords,
         @Field("entities") List<String> entities,
+        @Field("exclude_keywords") List<String> excludeKeywords,
+        @Field("include_sources") List<String> includeSources,
+        @Field("exclude_sources") List<String> excludeSources,
         @Field("semantic_query") String semanticQuery,
         @Field("channel_keys") List<String> channelKeys,
         @Field("qdrant_point_id") Long qdrantPointId,
@@ -54,6 +57,46 @@ public record RadarRuleDocument(
             return lastSyncStatus;
         }
         return qdrantPointId != null ? SYNC_STATUS_SYNCED : SYNC_STATUS_PENDING;
+    }
+
+    /**
+     * Backward-compatible 25-arg constructor for pre-noise-filter callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            RadarDigestSnapshot latestDigest,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            List<String> notificationChannelIds,
+            String lastSyncStatus,
+            Instant lastSyncedAt,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities,
+                List.of(), List.of(), List.of(),
+                semanticQuery, channelKeys, qdrantPointId, minMatchScore, enabled,
+                originClusterId, lastViewedAt, lastMatchedAt, latestDigest,
+                digestScheduleEnabled, digestScheduleTime, lastScheduledDigestDay,
+                notificationChannelIds, lastSyncStatus, lastSyncedAt, createdAt, updatedAt, schemaVersion
+        );
     }
 
     /**

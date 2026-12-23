@@ -1,16 +1,22 @@
 package com.pulsehub.api.api;
 
+import com.pulsehub.api.api.dto.ChannelDigestNowResponse;
 import com.pulsehub.api.api.dto.ChannelTestResponse;
 import com.pulsehub.api.api.dto.NotificationChannelCreateRequest;
 import com.pulsehub.api.api.dto.NotificationChannelPatchRequest;
 import com.pulsehub.api.api.dto.NotificationChannelResponse;
 import com.pulsehub.api.common.ApiResponse;
+import com.pulsehub.api.common.ErrorCode;
+import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.notification.ChannelDigestSchedulerService;
 import com.pulsehub.api.notification.NotificationChannelService;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,9 +37,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotificationChannelController {
 
     private final NotificationChannelService channelService;
+    private final ChannelDigestSchedulerService channelDigestSchedulerService;
+
+    @Autowired
+    public NotificationChannelController(
+            NotificationChannelService channelService,
+            ObjectProvider<ChannelDigestSchedulerService> channelDigestSchedulerServiceProvider
+    ) {
+        this.channelService = channelService;
+        this.channelDigestSchedulerService = channelDigestSchedulerServiceProvider != null
+                ? channelDigestSchedulerServiceProvider.getIfAvailable()
+                : null;
+    }
 
     public NotificationChannelController(NotificationChannelService channelService) {
         this.channelService = channelService;
+        this.channelDigestSchedulerService = null;
     }
 
     @GetMapping
@@ -74,5 +93,16 @@ public class NotificationChannelController {
             @CurrentUser AuthenticatedUser user
     ) {
         return ApiResponse.ok(channelService.testChannel(user, channelConfigId));
+    }
+
+    @PostMapping("/{channelConfigId}/digest-now")
+    public ApiResponse<ChannelDigestNowResponse> sendDigestNow(
+            @PathVariable("channelConfigId") String channelConfigId,
+            @CurrentUser AuthenticatedUser user
+    ) {
+        if (channelDigestSchedulerService == null) {
+            throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "channel digest scheduler unavailable");
+        }
+        return ApiResponse.ok(channelDigestSchedulerService.sendDigestNow(user, channelConfigId));
     }
 }

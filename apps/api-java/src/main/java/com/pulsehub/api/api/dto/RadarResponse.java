@@ -13,6 +13,9 @@ public record RadarResponse(
         @JsonProperty("semantic_query") String semanticQuery,
         @JsonProperty("keywords") List<String> keywords,
         @JsonProperty("entities") List<String> entities,
+        @JsonProperty("exclude_keywords") List<String> excludeKeywords,
+        @JsonProperty("include_sources") List<String> includeSources,
+        @JsonProperty("exclude_sources") List<String> excludeSources,
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") double minMatchScore,
         @JsonProperty("enabled") boolean enabled,
@@ -32,6 +35,44 @@ public record RadarResponse(
         @JsonProperty("created_at") Instant createdAt,
         @JsonProperty("updated_at") Instant updatedAt
 ) {
+
+    /**
+     * Backward-compatible 23-arg constructor for pre-noise-filter callers and tests.
+     */
+    public RadarResponse(
+            String radarId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            int unreadCount,
+            int totalMatchedCount,
+            String latestDigestSummary,
+            Instant latestDigestAt,
+            List<String> notificationChannelIds,
+            String syncStatus,
+            Instant lastSyncedAt,
+            boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(
+                radarId, name, semanticQuery, keywords, entities,
+                List.of(), List.of(), List.of(),
+                channelKeys, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                unreadCount, totalMatchedCount, latestDigestSummary, latestDigestAt,
+                notificationChannelIds, syncStatus, lastSyncedAt, digestScheduleEnabled,
+                digestScheduleTime, lastScheduledDigestDay, createdAt, updatedAt
+        );
+    }
 
     /**
      * Backward-compatible 20-arg constructor for pre-Slice-2 callers and tests.

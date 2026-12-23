@@ -337,6 +337,10 @@ class MongoStore:
                 merged["summary_status"] = cluster.get("summary_status")
             if isinstance(cluster.get("centroid_vector"), list) and cluster.get("centroid_vector"):
                 merged["centroid_vector"] = list(cluster["centroid_vector"])
+            if not merged.get("source_ids") and isinstance(cluster.get("source_ids"), list) and cluster.get("source_ids"):
+                merged["source_ids"] = list(cluster["source_ids"])
+            if not merged.get("source_names") and isinstance(cluster.get("source_names"), list) and cluster.get("source_names"):
+                merged["source_names"] = list(cluster["source_names"])
         return merged
 
     def list_recent_ready_safe_events(
@@ -379,8 +383,13 @@ class MongoStore:
                 continue
 
             enriched = dict(ev)
-            if cluster is not None and isinstance(cluster.get("centroid_vector"), list):
-                enriched["centroid_vector"] = list(cluster["centroid_vector"])
+            if cluster is not None:
+                if isinstance(cluster.get("centroid_vector"), list):
+                    enriched["centroid_vector"] = list(cluster["centroid_vector"])
+                if not enriched.get("source_ids") and isinstance(cluster.get("source_ids"), list) and cluster.get("source_ids"):
+                    enriched["source_ids"] = list(cluster["source_ids"])
+                if not enriched.get("source_names") and isinstance(cluster.get("source_names"), list) and cluster.get("source_names"):
+                    enriched["source_names"] = list(cluster["source_names"])
             eligible.append((ref_ts, float(ev.get("heat_score") or 0.0), enriched))
 
         eligible.sort(key=lambda item: (item[0], item[1]), reverse=True)

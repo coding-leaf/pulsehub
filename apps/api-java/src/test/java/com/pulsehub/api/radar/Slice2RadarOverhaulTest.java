@@ -253,7 +253,8 @@ class Slice2RadarOverhaulTest {
         );
         NotificationChannelDocument email1 = new NotificationChannelDocument(
                 "c1", "nch_email_1", "usr_1", "usr_1", "email", "主邮箱", "a***@b.com",
-                secretBox.encrypt("alice@example.com"), true, false, Instant.now(), Instant.now(), "1.0"
+                secretBox.encrypt("alice@example.com"), true, false, Instant.now(), Instant.now(), "1.0",
+                "realtime", "daily", "08:30", null, null, false, "22:00", "08:00"
         );
         NotificationChannelDocument feishu2 = new NotificationChannelDocument(
                 "c2", "nch_feishu_2", "usr_1", "usr_1", "feishu", "未选中飞书", "https://open.feishu.cn/.../****",
@@ -365,6 +366,62 @@ class Slice2RadarOverhaulTest {
                 .singleElement()
                 .extracting("count")
                 .isEqualTo(1);
+    }
+
+    @Test
+    void previewAppliesExcludeKeywordsAndSourceAllowDenyWithMultiSourceProtection() {
+        MongoTemplate mongo = mock(MongoTemplate.class);
+        Instant now = Instant.now();
+
+        EventDocument keptClean = new EventDocument(
+                null, "evt_keep", "evt_keep", "ai_tech", "DeepSeek 开源新推理引擎", "降低推理成本", null,
+                List.of(), List.of(new EventDocument.SourceMosaic("src_reuters", "路透社", "报道", "A1-S1")),
+                List.of(), List.of(), List.of("路透社"), 1, 1, "passed", true, 90.0, now, now, "1.0"
+        );
+        EventDocument excludedByKeyword = new EventDocument(
+                null, "evt_ex_kw", "evt_ex_kw", "ai_tech", "DeepSeek 概念股涨停广告", "营销软文", null,
+                List.of(), List.of(new EventDocument.SourceMosaic("src_reuters", "路透社", "报道", "A1-S1")),
+                List.of(), List.of(), List.of("路透社"), 1, 1, "passed", true, 88.0, now, now, "1.0"
+        );
+        EventDocument onlyBlockedSource = new EventDocument(
+                null, "evt_blk_src", "evt_blk_src", "ai_tech", "DeepSeek 模型基准测试", "单一黑名单来源", null,
+                List.of(), List.of(new EventDocument.SourceMosaic("src_spam", "八卦快讯", "传闻", "A1-S1")),
+                List.of(), List.of(), List.of("八卦快讯"), 1, 1, "passed", true, 86.0, now, now, "1.0"
+        );
+        EventDocument multiSourceKept = new EventDocument(
+                null, "evt_multi", "evt_multi", "ai_tech", "DeepSeek 企业部署进展", "多源报道含黑名单与白名单", null,
+                List.of(), List.of(
+                        new EventDocument.SourceMosaic("src_spam", "八卦快讯", "快讯", "A1-S1"),
+                        new EventDocument.SourceMosaic("src_xinhua", "新华社", "通稿", "A2-S1")
+                ),
+                List.of(), List.of(), List.of("八卦快讯", "新华社"), 2, 2, "passed", true, 85.0, now, now, "1.0"
+        );
+        when(mongo.find(any(Query.class), eq(EventDocument.class)))
+                .thenReturn(List.of(keptClean, excludedByKeyword, onlyBlockedSource, multiSourceKept));
+
+        RadarPreviewService service = new RadarPreviewService(mongo, null);
+
+        // Exclude keyword + exclude source (multi-source event MUST survive!)
+        RadarPreviewResponse resp1 = service.preview(new RadarPreviewRequest(
+                "AI 降噪", "大模型", List.of(), List.of("DeepSeek"), List.of("ai_tech"), 0.62, 168, 12,
+                List.of("广告"), List.of(), List.of("src_spam")
+        ));
+        assertThat(resp1.matches()).extracting("eventId").containsExactly("evt_keep", "evt_multi");
+
+        // Include source allowlist by source_id
+        RadarPreviewResponse resp2 = service.preview(new RadarPreviewRequest(
+                "AI 白名单", "大模型", List.of(), List.of("DeepSeek"), List.of("ai_tech"), 0.62, 168, 12,
+                List.of(), List.of("src_xinhua"), List.of()
+        ));
+        assertThat(resp2.matches()).extracting("eventId").containsExactly("evt_multi");
+
+        // Sensitive word inside exclude_keywords is rejected
+        assertThatThrownBy(() -> service.preview(new RadarPreviewRequest(
+                "违规", "大模型", List.of(), List.of("DeepSeek"), List.of(), 0.62, 168, 12,
+                List.of("台.独"), List.of(), List.of()
+        ))).isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
     }
 
     private static EventDocument event(

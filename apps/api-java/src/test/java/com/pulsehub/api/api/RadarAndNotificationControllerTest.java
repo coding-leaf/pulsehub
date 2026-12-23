@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.pulsehub.api.api.dto.ChannelDigestNowResponse;
 import com.pulsehub.api.api.dto.ChannelTestResponse;
 import com.pulsehub.api.api.dto.NotificationChannelResponse;
 import com.pulsehub.api.api.dto.NotificationItemResponse;
@@ -26,6 +27,7 @@ import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.GlobalExceptionHandler;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.WebConfig;
+import com.pulsehub.api.notification.ChannelDigestSchedulerService;
 import com.pulsehub.api.notification.NotificationChannelService;
 import com.pulsehub.api.notification.NotificationInboxService;
 import com.pulsehub.api.notification.PersonalRssService;
@@ -72,6 +74,9 @@ class RadarAndNotificationControllerTest {
 
     @MockitoBean
     private NotificationChannelService channelService;
+
+    @MockitoBean
+    private ChannelDigestSchedulerService channelDigestSchedulerService;
 
     @MockitoBean
     private NotificationInboxService inboxService;
@@ -128,6 +133,15 @@ class RadarAndNotificationControllerTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.delivered").value(true));
+
+        when(channelDigestSchedulerService.sendDigestNow(any(), eq("nch_1")))
+                .thenReturn(new ChannelDigestNowResponse(true, 3, 2, "汇总已发送（覆盖 2 个雷达、3 条事件）"));
+        mockMvc.perform(post("/api/v1/notification-channels/nch_1/digest-now")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.delivered").value(true))
+                .andExpect(jsonPath("$.data.event_count").value(3))
+                .andExpect(jsonPath("$.data.radar_count").value(2));
 
         when(inboxService.listNotifications(new NotificationQuery("usr_001", true, "rad_001", 1, 20)))
                 .thenReturn(new NotificationPageResponse(

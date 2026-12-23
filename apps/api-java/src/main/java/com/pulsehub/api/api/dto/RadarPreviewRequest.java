@@ -16,6 +16,24 @@ public record RadarPreviewRequest(
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") @DecimalMin("0.40") @DecimalMax("0.95") Double minMatchScore,
         @Min(1) @Max(720) Integer hours,
-        @Min(1) @Max(30) Integer limit
+        @Min(1) @Max(30) Integer limit,
+        @JsonProperty("exclude_keywords") @Size(max = 20) List<@Size(max = 40) String> excludeKeywords,
+        @JsonProperty("include_sources") @Size(max = 30) List<@Size(max = 80) String> includeSources,
+        @JsonProperty("exclude_sources") @Size(max = 30) List<@Size(max = 80) String> excludeSources
 ) {
+    /**
+     * Backward-compatible 8-arg constructor for pre-noise-filter callers and tests.
+     */
+    public RadarPreviewRequest(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            Double minMatchScore,
+            Integer hours,
+            Integer limit
+    ) {
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, hours, limit, null, null, null);
+    }
 }

@@ -171,7 +171,9 @@ class Slice4ResearchDepthTest {
         ));
         when(channelRepo.findByUserIdAndEnabledTrueOrderByCreatedAtAsc("usr_1")).thenReturn(List.of(
                 new NotificationChannelDocument("c1", "nch_mail", "usr_1", "usr_1", "email", "邮箱",
-                        "a***@b.com", secretBox.encrypt("alice@example.com"), true, false, Instant.now(), Instant.now(), "1.0")
+                        "a***@b.com", secretBox.encrypt("alice@example.com"), true, false,
+                        Instant.now(), Instant.now(), "1.0",
+                        "realtime", "daily", "08:30", null, null, false, "22:00", "08:00")
         ));
 
         RadarMatchDeliveryService service = new RadarMatchDeliveryService(

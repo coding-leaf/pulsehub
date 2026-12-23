@@ -19,8 +19,27 @@ public record RadarPatchRequest(
         @JsonProperty("digest_schedule_enabled") Boolean digestScheduleEnabled,
         @JsonProperty("digest_schedule_time")
         @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$", message = "digest_schedule_time must be HH:mm")
-        String digestScheduleTime
+        String digestScheduleTime,
+        @JsonProperty("exclude_keywords") @Size(max = 20) List<@Size(max = 40) String> excludeKeywords,
+        @JsonProperty("include_sources") @Size(max = 30) List<@Size(max = 80) String> includeSources,
+        @JsonProperty("exclude_sources") @Size(max = 30) List<@Size(max = 80) String> excludeSources
 ) {
+
+    public RadarPatchRequest(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            Double minMatchScore,
+            Boolean enabled,
+            List<String> notificationChannelIds,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime
+    ) {
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled,
+                notificationChannelIds, digestScheduleEnabled, digestScheduleTime, null, null, null);
+    }
 
     public RadarPatchRequest(
             String name,
@@ -34,7 +53,7 @@ public record RadarPatchRequest(
             String digestScheduleTime
     ) {
         this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null,
-                digestScheduleEnabled, digestScheduleTime);
+                digestScheduleEnabled, digestScheduleTime, null, null, null);
     }
 
     public RadarPatchRequest(
@@ -46,6 +65,7 @@ public record RadarPatchRequest(
             Double minMatchScore,
             Boolean enabled
     ) {
-        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null, null, null);
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled,
+                null, null, null, null, null, null);
     }
 }

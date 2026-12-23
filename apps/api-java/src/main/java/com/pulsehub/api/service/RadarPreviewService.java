@@ -15,7 +15,10 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
@@ -26,7 +29,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Provides curated starter radar templates and Fail-Closed lexical dry-run previews
- * against recent passed events.
+ * against recent passed events (including exclude keywords and source allow/deny filters).
  */
 @Service
 public class RadarPreviewService {
@@ -161,7 +164,10 @@ public class RadarPreviewService {
         int limit = req.limit() != null
                 ? Math.max(1, Math.min(MAX_LIMIT, req.limit()))
                 : DEFAULT_LIMIT;
-        List<String> channelKeys = sanitizeChannelKeys(req.channelKeys());
+        List<String> channelKeys = sanitizeList(req.channelKeys());
+        List<String> excludeKeywords = sanitizeList(req.excludeKeywords());
+        Set<String> includeSources = toLowerSet(req.includeSources());
+        Set<String> excludeSources = toLowerSet(req.excludeSources());
         String semanticQuery = req.semanticQuery() != null ? req.semanticQuery().trim() : "";
 
         RadarTermAnalyzer.AnalysisResult analyzed = RadarTermAnalyzer.analyze(req.entities(), req.keywords());
@@ -193,7 +199,15 @@ public class RadarPreviewService {
                 continue;
             }
 
+            if (!matchesSourceFilters(event, includeSources, excludeSources)) {
+                continue;
+            }
+
             String haystack = buildSearchableText(event);
+            if (matchesAnyExcludeKeyword(haystack, excludeKeywords)) {
+                continue;
+            }
+
             List<String> matchedEntities = new ArrayList<>();
             for (String entity : analyzed.effectiveEntities()) {
                 if (RadarTermAnalyzer.containsTerm(haystack, entity)) {
@@ -263,6 +277,79 @@ public class RadarPreviewService {
                 List.copyOf(warnings),
                 List.copyOf(limitedMatches)
         );
+    }
+
+    static boolean matchesSourceFilters(
+            EventDocument event,
+            Set<String> includeSourcesLower,
+            Set<String> excludeSourcesLower
+    ) {
+        if (includeSourcesLower.isEmpty() && excludeSourcesLower.isEmpty()) {
+            return true;
+        }
+        List<SourceEntry> entries = new ArrayList<>();
+        Set<String> seenNames = new HashSet<>();
+        if (event.sourceMosaic() != null) {
+            for (EventDocument.SourceMosaic mosaic : event.sourceMosaic()) {
+                if (mosaic == null) {
+                    continue;
+                }
+                String id = normalizeLower(mosaic.sourceId());
+                String name = normalizeLower(mosaic.sourceName());
+                if (!id.isEmpty() || !name.isEmpty()) {
+                    entries.add(new SourceEntry(id, name));
+                    if (!name.isEmpty()) {
+                        seenNames.add(name);
+                    }
+                }
+            }
+        }
+        if (event.sourceNames() != null) {
+            for (String rawName : event.sourceNames()) {
+                String name = normalizeLower(rawName);
+                if (!name.isEmpty() && seenNames.add(name)) {
+                    entries.add(new SourceEntry("", name));
+                }
+            }
+        }
+        if (entries.isEmpty()) {
+            return includeSourcesLower.isEmpty();
+        }
+
+        // Multi-source protection: drop only if ALL sources are excluded (after filtering excluded ones, none remain).
+        List<SourceEntry> remaining = new ArrayList<>();
+        for (SourceEntry entry : entries) {
+            boolean excluded = (!entry.id().isEmpty() && excludeSourcesLower.contains(entry.id()))
+                    || (!entry.name().isEmpty() && excludeSourcesLower.contains(entry.name()));
+            if (!excluded) {
+                remaining.add(entry);
+            }
+        }
+        if (remaining.isEmpty()) {
+            return false;
+        }
+        if (includeSourcesLower.isEmpty()) {
+            return true;
+        }
+        for (SourceEntry entry : remaining) {
+            if ((!entry.id().isEmpty() && includeSourcesLower.contains(entry.id()))
+                    || (!entry.name().isEmpty() && includeSourcesLower.contains(entry.name()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesAnyExcludeKeyword(String haystack, List<String> excludeKeywords) {
+        if (excludeKeywords == null || excludeKeywords.isEmpty()) {
+            return false;
+        }
+        for (String term : excludeKeywords) {
+            if (RadarTermAnalyzer.containsTerm(haystack, term)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<EventDocument> fetchRecentPassedEvents(int hours, List<String> channelKeys) {
@@ -339,29 +426,26 @@ public class RadarPreviewService {
                     "输入内容包含受限或违规词汇，请修改后重试"
             );
         }
-        if (req.keywords() != null) {
-            for (String kw : req.keywords()) {
-                if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(kw, rules)) {
-                    throw new PulseHubException(
-                            ErrorCode.CONTENT_MODERATION_BLOCKED,
-                            "输入内容包含受限或违规词汇，请修改后重试"
-                    );
-                }
-            }
+        assertListAllowed(req.keywords(), rules);
+        assertListAllowed(req.entities(), rules);
+        assertListAllowed(req.excludeKeywords(), rules);
+    }
+
+    private static void assertListAllowed(List<String> items, DynamicRulesSnapshot rules) {
+        if (items == null) {
+            return;
         }
-        if (req.entities() != null) {
-            for (String ent : req.entities()) {
-                if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(ent, rules)) {
-                    throw new PulseHubException(
-                            ErrorCode.CONTENT_MODERATION_BLOCKED,
-                            "输入内容包含受限或违规词汇，请修改后重试"
-                    );
-                }
+        for (String item : items) {
+            if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(item, rules)) {
+                throw new PulseHubException(
+                        ErrorCode.CONTENT_MODERATION_BLOCKED,
+                        "输入内容包含受限或违规词汇，请修改后重试"
+                );
             }
         }
     }
 
-    private static List<String> sanitizeChannelKeys(List<String> raw) {
+    private static List<String> sanitizeList(List<String> raw) {
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
@@ -370,5 +454,26 @@ public class RadarPreviewService {
                 .map(String::trim)
                 .distinct()
                 .toList();
+    }
+
+    private static Set<String> toLowerSet(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> result = new HashSet<>();
+        for (String item : raw) {
+            String normalized = normalizeLower(item);
+            if (!normalized.isEmpty()) {
+                result.add(normalized);
+            }
+        }
+        return result;
+    }
+
+    private static String normalizeLower(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private record SourceEntry(String id, String name) {
     }
 }

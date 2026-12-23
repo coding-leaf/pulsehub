@@ -1477,6 +1477,27 @@ paths:
               schema:
                 $ref: "#/components/schemas/ChannelTestApiResponse"
 
+  /api/v1/notification-channels/{channel_config_id}/digest-now:
+    post:
+      tags: [Notifications]
+      summary: 立即向指定外部渠道发送一次零 Token 周期汇总（受配额与滑窗限流保护，0 命中不发空信）
+      operationId: sendNotificationChannelDigestNow
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: channel_config_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 汇总发送结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelDigestNowApiResponse"
+
   /api/v1/rss/{rss_token}.xml:
     get:
       tags: [Notifications]
@@ -3406,6 +3427,18 @@ components:
         entities:
           type: array
           items: { type: string, maxLength: 32 }
+        exclude_keywords:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 40 }
+        include_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
+        exclude_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
         channel_keys:
           type: array
           items: { type: string }
@@ -3432,6 +3465,18 @@ components:
         entities:
           type: array
           items: { type: string, maxLength: 32 }
+        exclude_keywords:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 40 }
+        include_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
+        exclude_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
         channel_keys:
           type: array
           items: { type: string }
@@ -3456,6 +3501,15 @@ components:
           type: array
           items: { type: string }
         entities:
+          type: array
+          items: { type: string }
+        exclude_keywords:
+          type: array
+          items: { type: string }
+        include_sources:
+          type: array
+          items: { type: string }
+        exclude_sources:
           type: array
           items: { type: string }
         channel_keys:
@@ -3546,6 +3600,18 @@ components:
         entities:
           type: array
           items: { type: string }
+        exclude_keywords:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 40 }
+        include_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
+        exclude_sources:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
         channel_keys:
           type: array
           items: { type: string }
@@ -3631,6 +3697,22 @@ components:
         label: { type: string, maxLength: 50, nullable: true }
         target: { type: string, minLength: 3, maxLength: 512 }
         enabled: { type: boolean, default: true }
+        push_mode: { type: string, enum: [realtime, digest_only], nullable: true }
+        digest_frequency: { type: string, enum: [daily, weekdays, weekly_monday], nullable: true }
+        digest_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
+        daily_push_limit: { type: integer, minimum: 1, maximum: 200, nullable: true }
+        quiet_hours_enabled: { type: boolean, nullable: true }
+        quiet_start:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
+        quiet_end:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
 
     NotificationChannelPatchRequest:
       type: object
@@ -3638,6 +3720,23 @@ components:
         label: { type: string, maxLength: 50 }
         target: { type: string, minLength: 3, maxLength: 512 }
         enabled: { type: boolean }
+        push_mode: { type: string, enum: [realtime, digest_only], nullable: true }
+        digest_frequency: { type: string, enum: [daily, weekdays, weekly_monday], nullable: true }
+        digest_time:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
+        daily_push_limit: { type: integer, minimum: 1, maximum: 200, nullable: true }
+        clear_daily_push_limit: { type: boolean, nullable: true }
+        quiet_hours_enabled: { type: boolean, nullable: true }
+        quiet_start:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
+        quiet_end:
+          type: string
+          pattern: "^([01]\\d|2[0-3]):[0-5]\\d$"
+          nullable: true
 
     NotificationChannelItem:
       type: object
@@ -3649,6 +3748,13 @@ components:
         target_masked: { type: string }
         enabled: { type: boolean }
         verified: { type: boolean }
+        push_mode: { type: string, enum: [realtime, digest_only] }
+        digest_frequency: { type: string, enum: [daily, weekdays, weekly_monday] }
+        digest_time: { type: string }
+        daily_push_limit: { type: integer, nullable: true }
+        quiet_hours_enabled: { type: boolean }
+        quiet_start: { type: string }
+        quiet_end: { type: string }
         created_at: { type: string, format: date-time }
 
     ChannelTestPayload:
@@ -3658,6 +3764,15 @@ components:
         channel_config_id: { type: string }
         channel_type: { type: string }
         delivered: { type: boolean }
+        message: { type: string }
+
+    ChannelDigestNowResponse:
+      type: object
+      required: [delivered, event_count, radar_count, message]
+      properties:
+        delivered: { type: boolean }
+        event_count: { type: integer }
+        radar_count: { type: integer }
         message: { type: string }
 
     NotificationItem:
@@ -4194,6 +4309,13 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/ChannelTestPayload" }
+
+    ChannelDigestNowApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ChannelDigestNowResponse" }
 
     NotificationPageApiResponse:
       allOf:

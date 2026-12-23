@@ -25,9 +25,13 @@ from pulsehub_worker.bus.streams import (
 from pulsehub_worker.cli import main as cli_main
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.connectors.fetcher import FetchResult, RawCandidate
+from pulsehub_worker.ai.sensitive_guard import get_compiled_lexicon
 from pulsehub_worker.pipeline.radar_matcher import (
     _filter_match_keywords,
+    _hits_exclude_keywords,
+    _is_radar_rule_blocked,
     _keyword_matches_text,
+    _matches_source_filters,
     compute_hybrid_score,
     match_event_against_radars,
     radar_point_id,
@@ -74,41 +78,54 @@ def _seed_safe_event(
     heat_score: float = 80.0,
     updated_at: datetime | None = None,
     centroid_vector: list[float] | None = None,
+    source_names: list[str] | None = None,
+    source_ids: list[str] | None = None,
+    source_mosaic: list[dict] | None = None,
+    cluster_only_sources: bool = False,
 ) -> None:
     ts = updated_at or datetime.now(timezone.utc)
+    cluster_doc: dict = {
+        "cluster_id": cluster_id,
+        "channel_key": channel_key,
+        "representative_title": title,
+        "safety_status": safety_status,
+        "summary_status": summary_status,
+        "heat_score": heat_score,
+        "centroid_vector": centroid_vector or [],
+        "last_active_at": ts,
+        "updated_at": ts,
+    }
+    if source_names is not None:
+        cluster_doc["source_names"] = list(source_names)
+    if source_ids is not None:
+        cluster_doc["source_ids"] = list(source_ids)
     stores.event_clusters.update_one(
         {"cluster_id": cluster_id},
-        {
-            "$set": {
-                "cluster_id": cluster_id,
-                "channel_key": channel_key,
-                "representative_title": title,
-                "safety_status": safety_status,
-                "summary_status": summary_status,
-                "heat_score": heat_score,
-                "centroid_vector": centroid_vector or [],
-                "last_active_at": ts,
-                "updated_at": ts,
-            }
-        },
+        {"$set": cluster_doc},
         upsert=True,
     )
+    event_doc: dict = {
+        "event_id": cluster_id,
+        "cluster_id": cluster_id,
+        "channel_key": channel_key,
+        "title": title,
+        "summary_lead": summary_lead,
+        "safety_status": safety_status,
+        "summary_status": summary_status,
+        "heat_score": heat_score,
+        "published_at": ts,
+        "updated_at": ts,
+    }
+    if not cluster_only_sources:
+        if source_names is not None:
+            event_doc["source_names"] = list(source_names)
+        if source_ids is not None:
+            event_doc["source_ids"] = list(source_ids)
+    if source_mosaic is not None:
+        event_doc["source_mosaic"] = list(source_mosaic)
     stores.events.update_one(
         {"event_id": cluster_id},
-        {
-            "$set": {
-                "event_id": cluster_id,
-                "cluster_id": cluster_id,
-                "channel_key": channel_key,
-                "title": title,
-                "summary_lead": summary_lead,
-                "safety_status": safety_status,
-                "summary_status": summary_status,
-                "heat_score": heat_score,
-                "published_at": ts,
-                "updated_at": ts,
-            }
-        },
+        {"$set": event_doc},
         upsert=True,
     )
 
@@ -905,3 +922,262 @@ def test_match_event_against_radars_end_to_end_pce_and_vector_gating() -> None:
     real_by_id = {m["radar_id"]: m for m in real_report.matches}
     assert "rad_pce_synced" in real_by_id
     assert real_by_id["rad_pce_synced"]["matched_terms"] == ["PCE", "美联储"]
+
+
+def test_exclude_keywords_and_sensitive_guard() -> None:
+    assert _hits_exclude_keywords("小米发布AI眼镜", ["AI"]) is True
+    assert _hits_exclude_keywords("New ai model released", ["AI"]) is True
+    assert _hits_exclude_keywords("RAIL transit expansion", ["AI"]) is False
+    assert _hits_exclude_keywords("OpenAI launches API", ["AI"]) is False
+    assert _hits_exclude_keywords("限时广告软文推广", ["广告"]) is True
+    assert _hits_exclude_keywords("常规产业新闻", ["广告"]) is False
+
+    radar = {
+        "radar_id": "rad_excl",
+        "user_id": "usr_1",
+        "keywords": ["核电", "C919"],
+        "entities": ["中广核"],
+        "exclude_keywords": ["AI", "推广"],
+        "channel_keys": ["business_industry"],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+    # Excluded by ASCII word-boundary keyword even with high semantic score
+    dropped_ai = compute_hybrid_score(
+        radar,
+        {
+            "channel_key": "business_industry",
+            "title": "中广核核电引入 AI 巡检",
+            "summary_lead": "C919 协同工业制造动态",
+            "safety_status": "passed",
+        },
+        semantic_score=0.95,
+    )
+    assert dropped_ai.matched is False
+    assert dropped_ai.score == 0.0
+
+    # "RAIL" does NOT hit exclude keyword "AI"
+    kept_rail = compute_hybrid_score(
+        radar,
+        {
+            "channel_key": "business_industry",
+            "title": "中广核核电助力 RAIL 能源项目",
+            "summary_lead": "C919 协同工业制造动态",
+            "safety_status": "passed",
+        },
+        semantic_score=0.80,
+    )
+    assert kept_rail.matched is True
+
+    # Excluded by Chinese term inside key_metrics
+    dropped_metric = compute_hybrid_score(
+        radar,
+        {
+            "channel_key": "business_industry",
+            "title": "中广核核电动态",
+            "summary_lead": "常规报道",
+            "key_metrics": [{"label": "类型", "value": "商业推广"}],
+            "safety_status": "passed",
+        },
+        semantic_score=0.95,
+    )
+    assert dropped_metric.matched is False
+
+    # Sensitive word guard also inspects exclude_keywords
+    lex = get_compiled_lexicon()
+    blocked_term = next(iter(sorted(lex.trend_blocked_fragments)))
+    assert _is_radar_rule_blocked({"name": "正常雷达", "exclude_keywords": [blocked_term]}) is True
+    assert _is_radar_rule_blocked({"name": "正常雷达", "exclude_keywords": ["广告", "AI"]}) is False
+
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    stores.radar_rules.update_one(
+        {"radar_id": "rad_excl_blocked"},
+        {
+            "$set": {
+                "radar_id": "rad_excl_blocked",
+                "user_id": "usr_1",
+                "name": "正常名称",
+                "keywords": ["核电"],
+                "exclude_keywords": [blocked_term],
+                "enabled": True,
+            }
+        },
+        upsert=True,
+    )
+    outcome = sync_radar_rule(
+        stores,
+        StreamEnvelope.create(
+            "radar.upserted",
+            {"radar_id": "rad_excl_blocked", "user_id": "usr_1"},
+            producer="api-java",
+        ),
+        embedder=_DeterministicEmbedder(),
+    )
+    assert outcome.action == "blocked"
+    assert stores.radar_rules.find_one({"radar_id": "rad_excl_blocked"})["enabled"] is False
+
+
+def test_source_filters_allowlist_denylist_and_multi_source_protection() -> None:
+    single_mosaic = {"source_mosaic": [{"source_id": "ithome", "source_name": "IT之家"}]}
+    multi_mosaic = {
+        "source_mosaic": [
+            {"source_id": "bad_src", "source_name": "垃圾源"},
+            {"source_id": "xinhua", "source_name": "新华社"},
+        ]
+    }
+    aligned_no_mosaic = {"source_ids": ["ithome"], "source_names": ["IT之家"]}
+    aligned_multi_no_mosaic = {
+        "source_ids": ["bad_src", "reuters"],
+        "source_names": ["垃圾源", "路透社"],
+    }
+
+    # Allowlist: match by source_name (case-insensitive / trimmed) or source_id
+    assert _matches_source_filters(single_mosaic, [" IT之家 "], []) is True
+    assert _matches_source_filters(single_mosaic, ["ITHOME"], []) is True
+    assert _matches_source_filters(single_mosaic, ["reuters"], []) is False
+    # Missing source metadata fails closed when include_sources is set
+    assert _matches_source_filters({}, ["ithome"], []) is False
+    # Missing source metadata passes when only exclude_sources is set
+    assert _matches_source_filters({}, [], ["bad_src"]) is True
+
+    # Denylist: single-source blocked -> False (both mosaic and aligned source_ids/source_names)
+    assert _matches_source_filters(single_mosaic, [], ["ithome"]) is False
+    assert _matches_source_filters(single_mosaic, [], ["it之家"]) is False
+    assert _matches_source_filters(aligned_no_mosaic, [], ["ithome"]) is False
+
+    # Multi-source anti-false-positive: 1 blocked + 1 reputable remaining -> PASS
+    assert _matches_source_filters(multi_mosaic, [], ["bad_src"]) is True
+    assert _matches_source_filters(aligned_multi_no_mosaic, [], ["垃圾源"]) is True
+
+    # Multi-source where ALL sources are blocked -> EXCLUDE
+    assert _matches_source_filters(multi_mosaic, [], ["bad_src", "新华社"]) is False
+    assert _matches_source_filters(aligned_multi_no_mosaic, [], ["bad_src", "reuters"]) is False
+
+    # Exclude runs before include: if only allowlisted source is also excluded -> False
+    assert _matches_source_filters(multi_mosaic, ["bad_src"], ["bad_src"]) is False
+    assert _matches_source_filters(multi_mosaic, ["xinhua"], ["bad_src"]) is True
+
+    # Verify integration inside compute_hybrid_score
+    radar = {
+        "radar_id": "rad_src",
+        "user_id": "usr_1",
+        "keywords": ["核电"],
+        "entities": ["中广核"],
+        "include_sources": ["新华社"],
+        "exclude_sources": ["bad_src"],
+        "channel_keys": ["business_industry"],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+    base_event = {
+        "channel_key": "business_industry",
+        "title": "中广核核电新进展",
+        "summary_lead": "项目推进顺利",
+        "safety_status": "passed",
+    }
+    assert (
+        compute_hybrid_score(radar, {**base_event, **multi_mosaic}, semantic_score=0.85).matched
+        is True
+    )
+    assert (
+        compute_hybrid_score(radar, {**base_event, **single_mosaic}, semantic_score=0.95).matched
+        is False
+    )
+
+
+def test_backfill_sets_is_backfill_true_and_realtime_sets_false_with_cluster_source_fallback() -> None:
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    now = datetime.now(timezone.utc)
+
+    # Event with sources stored ONLY on event_clusters (tests mongo_store fallback)
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_src_ok",
+        title="中广核核电重大进展",
+        summary_lead="C919 协同工业制造动态",
+        channel_key="business_industry",
+        source_ids=["xinhua", "bad_src"],
+        source_names=["新华社", "垃圾源"],
+        cluster_only_sources=True,
+        updated_at=now - timedelta(hours=1),
+    )
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_src_blocked",
+        title="中广核核电垃圾稿",
+        summary_lead="C919 协同工业制造动态",
+        channel_key="business_industry",
+        source_ids=["bad_src"],
+        source_names=["垃圾源"],
+        cluster_only_sources=True,
+        updated_at=now - timedelta(hours=1),
+    )
+    _seed_safe_event(
+        stores,
+        cluster_id="evt_kw_blocked",
+        title="中广核核电广告推广",
+        summary_lead="C919 协同工业制造动态",
+        channel_key="business_industry",
+        source_ids=["xinhua"],
+        source_names=["新华社"],
+        updated_at=now - timedelta(hours=1),
+    )
+
+    radar_payload = {
+        "radar_id": "rad_bf_filter",
+        "user_id": "usr_bf",
+        "name": "国产核电动态",
+        "semantic_query": "关注核电机组开工建设",
+        "keywords": ["核电", "C919"],
+        "entities": ["中广核"],
+        "exclude_keywords": ["广告"],
+        "include_sources": ["xinhua"],
+        "exclude_sources": ["bad_src"],
+        "channel_keys": ["business_industry"],
+        "min_match_score": 0.62,
+        "enabled": True,
+    }
+    stores.radar_rules.update_one(
+        {"radar_id": radar_payload["radar_id"]},
+        {"$set": radar_payload},
+        upsert=True,
+    )
+
+    # 1) 72h backfill emits ONLY evt_src_ok with is_backfill=True
+    sync_outcome = sync_radar_rule(
+        stores,
+        StreamEnvelope.create("radar.upserted", radar_payload, producer="api-java"),
+        embedder=_DeterministicEmbedder(),
+    )
+    assert sync_outcome.matches_published == 1
+    entries_after_sync = stores.redis.streams.get(STREAM_RADAR_MATCHES, [])
+    assert len(entries_after_sync) == 1
+    bf_payload = StreamEnvelope.from_redis_fields(entries_after_sync[0][1]).payload_dict()
+    assert bf_payload["event_id"] == "evt_src_ok"
+    assert bf_payload["is_backfill"] is True
+
+    # 2) Real-time matching emits is_backfill=False for evt_src_ok and skips blocked events
+    stores.redis.streams.clear()
+    assert (
+        match_event_against_radars(
+            stores, "evt_src_blocked", embedder=_DeterministicEmbedder()
+        ).matched_count
+        == 0
+    )
+    assert (
+        match_event_against_radars(
+            stores, "evt_kw_blocked", embedder=_DeterministicEmbedder()
+        ).matched_count
+        == 0
+    )
+    rt_report = match_event_against_radars(
+        stores, "evt_src_ok", embedder=_DeterministicEmbedder()
+    )
+    assert rt_report.matched_count == 1
+    assert rt_report.matches[0]["is_backfill"] is False
+    rt_entries = stores.redis.streams.get(STREAM_RADAR_MATCHES, [])
+    assert len(rt_entries) == 1
+    rt_payload = StreamEnvelope.from_redis_fields(rt_entries[0][1]).payload_dict()
+    assert rt_payload["is_backfill"] is False

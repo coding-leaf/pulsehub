@@ -1,5 +1,6 @@
 import { requestApi, requestVoid } from '@/services/api';
 import type {
+  ChannelDigestNowResponse,
   ChannelTestPayload,
   NotificationChannelCreateRequest,
   NotificationChannelItem,
@@ -83,6 +84,17 @@ export async function testNotificationChannel(
 ): Promise<ChannelTestPayload> {
   return requestApi<ChannelTestPayload>(
     `/api/v1/notification-channels/${encodeURIComponent(channelConfigId)}/test`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export async function sendChannelDigestNow(
+  channelConfigId: string,
+): Promise<ChannelDigestNowResponse> {
+  return requestApi<ChannelDigestNowResponse>(
+    `/api/v1/notification-channels/${encodeURIComponent(channelConfigId)}/digest-now`,
     {
       method: 'POST',
     },

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import PhDialog from '@/components/common/PhDialog.vue';
+import RadarNoiseFilterSection from '@/components/radars/RadarNoiseFilterSection.vue';
 import RadarPreviewPanel from '@/components/radars/RadarPreviewPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
+import { fetchSourcesDirectory } from '@/services/discovery';
 import { fetchNotificationChannels } from '@/services/notifications';
 import {
   createRadar,
@@ -12,6 +14,7 @@ import {
   updateRadar,
 } from '@/services/radars';
 import { useChannelsStore } from '@/stores/channels';
+import type { SourceDirectoryItem } from '@/types/discovery';
 import type { NotificationChannelItem } from '@/types/notifications';
 import type { RadarItem, RadarPreviewPayload, RadarTemplate } from '@/types/radars';
 import { RADAR_SCORE_PRESETS, resolveMatchStrategyLabel } from '@/utils/radarStrategy';
@@ -64,6 +67,11 @@ const notificationChannels = ref<NotificationChannelItem[]>([]);
 const channelsLoaded = ref(false);
 const allChannelsMode = ref(true);
 
+const directorySources = ref<SourceDirectoryItem[]>([]);
+const sourcesLoaded = ref(false);
+const sourcesLoading = ref(false);
+const noiseFilterRef = ref<InstanceType<typeof RadarNoiseFilterSection> | null>(null);
+
 const previewResult = ref<RadarPreviewPayload | null>(null);
 const previewLoading = ref(false);
 const previewError = ref<string | null>(null);
@@ -73,7 +81,10 @@ const form = reactive({
   semantic_query: '',
   keywords: [] as string[],
   entities: [] as string[],
+  exclude_keywords: [] as string[],
   channel_keys: [] as string[],
+  include_sources: [] as string[],
+  exclude_sources: [] as string[],
   notification_channel_ids: [] as string[],
   min_match_score: 0.62,
   enabled: true,
@@ -171,7 +182,10 @@ function applyTemplate(tpl: RadarTemplate, autoPreview = true): void {
   form.semantic_query = tpl.semantic_query || '';
   form.keywords = [...tpl.keywords];
   form.entities = [...tpl.entities];
+  form.exclude_keywords = [];
   form.channel_keys = [...tpl.channel_keys];
+  form.include_sources = [];
+  form.exclude_sources = [];
   form.min_match_score = Number(tpl.min_match_score.toFixed(2));
   form.digest_schedule_enabled = Boolean(tpl.digest_schedule_enabled);
   form.digest_schedule_time = tpl.digest_schedule_time || '08:00';
@@ -198,7 +212,10 @@ function syncFromProps(): void {
     form.semantic_query = r.semantic_query || '';
     form.keywords = [...r.keywords];
     form.entities = [...r.entities];
+    form.exclude_keywords = [...(r.exclude_keywords ?? [])];
     form.channel_keys = [...r.channel_keys];
+    form.include_sources = [...(r.include_sources ?? [])];
+    form.exclude_sources = [...(r.exclude_sources ?? [])];
     form.notification_channel_ids = [...(r.notification_channel_ids ?? [])];
     allChannelsMode.value = form.notification_channel_ids.length === 0;
     form.min_match_score = r.min_match_score;
@@ -219,7 +236,10 @@ function syncFromProps(): void {
       : '';
     form.keywords = topic ? [topic.slice(0, 32)] : [];
     form.entities = [];
+    form.exclude_keywords = [];
     form.channel_keys = [];
+    form.include_sources = [];
+    form.exclude_sources = [];
     form.notification_channel_ids = [];
     allChannelsMode.value = true;
     form.min_match_score = 0.62;
@@ -255,6 +275,22 @@ async function loadDrawerExtras(): Promise<void> {
         }),
     );
   }
+  if (!sourcesLoaded.value) {
+    sourcesLoading.value = true;
+    tasks.push(
+      fetchSourcesDirectory()
+        .then((res) => {
+          directorySources.value = res.items;
+          sourcesLoaded.value = true;
+        })
+        .catch(() => {
+          directorySources.value = [];
+        })
+        .finally(() => {
+          sourcesLoading.value = false;
+        }),
+    );
+  }
   await Promise.allSettled(tasks);
 }
 
@@ -262,6 +298,8 @@ async function runPreview(): Promise<void> {
   if (previewLoading.value) return;
   const keywords = mergePendingTokens(form.keywords, keywordInput.value);
   const entities = mergePendingTokens(form.entities, entityInput.value);
+  const excludeKeywords =
+    noiseFilterRef.value?.getPendingExcludeKeywords() ?? [...form.exclude_keywords];
   const semanticQuery = form.semantic_query.trim();
 
   if (!semanticQuery && keywords.length === 0 && entities.length === 0) {
@@ -277,7 +315,10 @@ async function runPreview(): Promise<void> {
       semantic_query: semanticQuery || undefined,
       keywords,
       entities,
+      exclude_keywords: excludeKeywords,
       channel_keys: [...form.channel_keys],
+      include_sources: [...form.include_sources],
+      exclude_sources: [...form.exclude_sources],
       min_match_score: Number(form.min_match_score.toFixed(2)),
       hours: 168,
       limit: 12,
@@ -311,6 +352,9 @@ async function handleSave(): Promise<void> {
   formError.value = null;
   commitKeywordInput();
   commitEntityInput();
+  const excludeKeywords =
+    noiseFilterRef.value?.getPendingExcludeKeywords() ?? [...form.exclude_keywords];
+  noiseFilterRef.value?.commitPending();
 
   const name = form.name.trim();
   const semanticQuery = form.semantic_query.trim();
@@ -344,7 +388,10 @@ async function handleSave(): Promise<void> {
       semantic_query: semanticQuery,
       keywords: [...form.keywords],
       entities: [...form.entities],
+      exclude_keywords: excludeKeywords,
       channel_keys: [...form.channel_keys],
+      include_sources: [...form.include_sources],
+      exclude_sources: [...form.exclude_sources],
       notification_channel_ids: allChannelsMode.value ? [] : [...form.notification_channel_ids],
       min_match_score: Number(form.min_match_score.toFixed(2)),
       enabled: form.enabled,
@@ -627,6 +674,17 @@ async function handleDelete(): Promise<void> {
             </button>
           </div>
         </div>
+
+        <!-- 5.5 Noise Filters (Exclude Keywords & Source Allow/Deny Lists) -->
+        <RadarNoiseFilterSection
+          ref="noiseFilterRef"
+          v-model:exclude-keywords="form.exclude_keywords"
+          v-model:include-sources="form.include_sources"
+          v-model:exclude-sources="form.exclude_sources"
+          :id-prefix="idPrefix"
+          :sources="directorySources"
+          :sources-loading="sourcesLoading"
+        />
 
         <!-- 6. Match Strategy -->
         <div>

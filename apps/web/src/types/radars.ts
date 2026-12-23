@@ -7,7 +7,10 @@ export interface RadarUpsertRequest {
   semantic_query?: string | null;
   keywords?: string[];
   entities?: string[];
+  exclude_keywords?: string[];
   channel_keys?: string[];
+  include_sources?: string[];
+  exclude_sources?: string[];
   notification_channel_ids?: string[];
   min_match_score?: number;
   enabled?: boolean;
@@ -20,7 +23,10 @@ export interface RadarPatchRequest {
   semantic_query?: string;
   keywords?: string[];
   entities?: string[];
+  exclude_keywords?: string[];
   channel_keys?: string[];
+  include_sources?: string[];
+  exclude_sources?: string[];
   notification_channel_ids?: string[];
   min_match_score?: number;
   enabled?: boolean;
@@ -34,7 +40,10 @@ export interface RadarItem {
   semantic_query: string;
   keywords: string[];
   entities: string[];
+  exclude_keywords?: string[];
   channel_keys: string[];
+  include_sources?: string[];
+  exclude_sources?: string[];
   notification_channel_ids?: string[];
   min_match_score: number;
   enabled: boolean;
@@ -165,7 +174,10 @@ export interface RadarPreviewRequest {
   semantic_query?: string;
   keywords?: string[];
   entities?: string[];
+  exclude_keywords?: string[];
   channel_keys?: string[];
+  include_sources?: string[];
+  exclude_sources?: string[];
   min_match_score?: number;
   hours?: number;
   limit?: number;

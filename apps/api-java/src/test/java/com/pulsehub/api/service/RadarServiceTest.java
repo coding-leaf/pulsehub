@@ -135,4 +135,70 @@ class RadarServiceTest {
         assertThat(response.keywords()).containsExactly("国家领导人", "芯片");
         assertThat(response.entities()).containsExactly("国家领导人");
     }
+
+    @Test
+    void createAndUpdatePersistNoiseFiltersAndRejectBlockedExcludeKeywordsOrOversizedLists() throws Exception {
+        RadarRuleRepository repo = mock(RadarRuleRepository.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        RadarSyncPublisher publisher = mock(RadarSyncPublisher.class);
+        RadarService service = new RadarService(repo, quotaService, limiter, publisher, objectMapper);
+        AuthenticatedUser user = new AuthenticatedUser("usr_1", "a@b.com", "user", "beta_free");
+
+        when(quotaService.getRadarLimit("beta_free")).thenReturn(10);
+        when(repo.countByUserId("usr_1")).thenReturn(0L);
+        when(repo.save(any(RadarRuleDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var created = service.createRadar(user, new RadarUpsertRequest(
+                "芯片追踪", "关注晶圆代工", List.of("芯片"), List.of("台积电"), List.of("ai_tech"),
+                0.62, true, List.of(), false, "08:00",
+                List.of("广告", "广告 "), List.of("新华社", "路透社"), List.of("八卦快讯")
+        ));
+        assertThat(created.excludeKeywords()).containsExactly("广告");
+        assertThat(created.includeSources()).containsExactly("新华社", "路透社");
+        assertThat(created.excludeSources()).containsExactly("八卦快讯");
+
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(publisher).publishRadarSync(envCaptor.capture());
+        RadarSyncPayload sync = objectMapper.readValue(envCaptor.getValue().payload(), RadarSyncPayload.class);
+        assertThat(sync.excludeKeywords()).containsExactly("广告");
+        assertThat(sync.includeSources()).containsExactly("新华社", "路透社");
+        assertThat(sync.excludeSources()).containsExactly("八卦快讯");
+
+        // Update only exclude_keywords resets sync_status to pending
+        RadarRuleDocument synced = new RadarRuleDocument(
+                "id1", "rad_1", "usr_1", "usr_1", "芯片追踪",
+                List.of("芯片"), List.of("台积电"), List.of("广告"), List.of("新华社"), List.of(),
+                "关注晶圆代工", List.of("ai_tech"), 100L, 0.62, true, null, null, null, null,
+                false, "08:00", null, List.of(), "synced", Instant.now(), Instant.now(), Instant.now(), "1.0"
+        );
+        when(repo.findByRadarIdAndUserId("rad_1", "usr_1")).thenReturn(Optional.of(synced));
+        var patched = service.updateRadar("usr_1", "rad_1", new RadarPatchRequest(
+                null, null, null, null, null, null, null, null, null, null,
+                List.of("招聘"), null, null
+        ));
+        assertThat(patched.excludeKeywords()).containsExactly("招聘");
+        assertThat(patched.includeSources()).containsExactly("新华社");
+        assertThat(patched.syncStatus()).isEqualTo("pending");
+
+        // Blocked word in exclude_keywords rejected
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "正常名", "正常描述", List.of("科技"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", List.of("台.独"), List.of(), List.of()
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+
+        // Oversized exclude_keywords (>20) rejected
+        List<String> tooManyExcludes = java.util.stream.IntStream.rangeClosed(1, 21)
+                .mapToObj(i -> "排除词" + i).toList();
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "正常名", "正常描述", List.of("科技"), List.of(), List.of(), 0.62, true,
+                List.of(), false, "08:00", tooManyExcludes, List.of(), List.of()
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+    }
 }

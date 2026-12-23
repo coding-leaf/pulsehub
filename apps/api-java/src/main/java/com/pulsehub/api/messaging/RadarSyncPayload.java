@@ -18,6 +18,28 @@ public record RadarSyncPayload(
         @JsonProperty("entities") List<String> entities,
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") double minMatchScore,
-        @JsonProperty("enabled") boolean enabled
+        @JsonProperty("enabled") boolean enabled,
+        @JsonProperty("exclude_keywords") List<String> excludeKeywords,
+        @JsonProperty("include_sources") List<String> includeSources,
+        @JsonProperty("exclude_sources") List<String> excludeSources
 ) {
+    /**
+     * Backward-compatible 9-arg constructor for pre-noise-filter callers and tests.
+     */
+    public RadarSyncPayload(
+            String radarId,
+            String userId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled
+    ) {
+        this(
+                radarId, userId, name, semanticQuery, keywords, entities, channelKeys,
+                minMatchScore, enabled, List.of(), List.of(), List.of()
+        );
+    }
 }

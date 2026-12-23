@@ -110,6 +110,22 @@ def test_stream_fixtures_roundtrip_snake_case_contract() -> None:
         RadarSyncPayload.model_validate({"radar_id": "rad_1", "future_field": True}).radar_id
         == "rad_1"
     )
+    default_sync = RadarSyncPayload.model_validate({"radar_id": "rad_compat"})
+    assert default_sync.exclude_keywords == []
+    assert default_sync.include_sources == []
+    assert default_sync.exclude_sources == []
+
+    filtered_sync = RadarSyncPayload.model_validate(
+        {
+            "radar_id": "rad_filtered",
+            "exclude_keywords": ["广告", "AI"],
+            "include_sources": ["ithome", "路透社"],
+            "exclude_sources": ["spam_src"],
+        }
+    )
+    assert filtered_sync.exclude_keywords == ["广告", "AI"]
+    assert filtered_sync.include_sources == ["ithome", "路透社"]
+    assert filtered_sync.exclude_sources == ["spam_src"]
     with pytest.raises(ValueError):
         RadarSyncPayload.model_validate({"radar_id": ""})
     assert (

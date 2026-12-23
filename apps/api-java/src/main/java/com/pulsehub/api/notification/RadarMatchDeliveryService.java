@@ -24,7 +24,11 @@ import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.SecretBox;
 import com.pulsehub.api.service.ComplianceLexiconService;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -41,12 +45,14 @@ import org.springframework.stereotype.Service;
 
 /**
  * Processes {@code pulse:radar_matches} events with Fail-Closed safety verification,
+ * external floodgates (backfill skip, digest_only skip, quiet hours, daily push limit),
  * atomic quota enforcement, and per-channel {@code uk_idempotency_key} deduplication.
  */
 @Service
 public class RadarMatchDeliveryService {
 
     private static final Logger log = LoggerFactory.getLogger(RadarMatchDeliveryService.class);
+    private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final ObjectMapper objectMapper;
     private final EventRepository eventRepository;
@@ -59,6 +65,7 @@ public class RadarMatchDeliveryService {
     private final ExternalNotificationDispatcher dispatcher;
     private final PulseHubProperties properties;
     private final ComplianceLexiconService complianceLexiconService;
+    private final Clock clock;
 
     @Autowired
     public RadarMatchDeliveryService(
@@ -89,7 +96,8 @@ public class RadarMatchDeliveryService {
                 webhookClient,
                 mailSender,
                 properties,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                Clock.systemUTC()
         );
     }
 
@@ -120,7 +128,8 @@ public class RadarMatchDeliveryService {
                 webhookClient,
                 mailSender,
                 properties,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                Clock.systemUTC()
         );
     }
 
@@ -139,6 +148,40 @@ public class RadarMatchDeliveryService {
             PulseHubProperties properties,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                objectMapper,
+                eventRepository,
+                radarRuleRepository,
+                userRepository,
+                channelRepository,
+                deliveryLogRepository,
+                mongoTemplate,
+                quotaService,
+                secretBox,
+                webhookClient,
+                mailSender,
+                properties,
+                complianceLexiconService,
+                Clock.systemUTC()
+        );
+    }
+
+    RadarMatchDeliveryService(
+            ObjectMapper objectMapper,
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            UserRepository userRepository,
+            NotificationChannelRepository channelRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SecretBox secretBox,
+            WebhookClient webhookClient,
+            MailSender mailSender,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService,
+            Clock clock
+    ) {
         this.objectMapper = objectMapper;
         this.eventRepository = eventRepository;
         this.radarRuleRepository = radarRuleRepository;
@@ -150,6 +193,7 @@ public class RadarMatchDeliveryService {
         this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.properties = properties;
         this.complianceLexiconService = complianceLexiconService;
+        this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
     public void processMatchEnvelope(StreamEnvelope envelope) {
@@ -207,15 +251,20 @@ public class RadarMatchDeliveryService {
                 .findByUserIdAndEnabledTrueOrderByCreatedAtAsc(user.userId());
         List<String> scopedExternalIds = radar.notificationChannelIds();
         boolean restrictExternal = scopedExternalIds != null && !scopedExternalIds.isEmpty();
+        boolean isBackfill = match.isBackfillMatch();
+
         List<NotificationChannelDocument> pendingChannels = channels.stream()
                 .filter(channel -> "in_app".equals(channel.channelType())
                         || !restrictExternal
                         || scopedExternalIds.contains(channel.channelConfigId()))
+                // External floodgates 1 & 2: skip backfill & digest_only external pushes silently.
+                .filter(channel -> "in_app".equals(channel.channelType())
+                        || (!isBackfill && !NotificationChannelDocument.PUSH_MODE_DIGEST_ONLY.equals(channel.effectivePushMode())))
                 .filter(channel -> !deliveryLogRepository.existsByIdempotencyKey(
                         buildDeliveryKey(matchKey, channel)))
                 .toList();
         if (pendingChannels.isEmpty()) {
-            log.debug("All enabled channels already delivered for match_key={}", matchKey);
+            log.debug("All enabled channels already delivered or skipped for match_key={}", matchKey);
             return;
         }
 
@@ -236,6 +285,28 @@ public class RadarMatchDeliveryService {
         }
     }
 
+    static boolean isInQuietHours(NotificationChannelDocument channel, LocalTime nowLocal) {
+        if (!channel.effectiveQuietHoursEnabled()) {
+            return false;
+        }
+        LocalTime start;
+        LocalTime end;
+        try {
+            start = LocalTime.parse(channel.effectiveQuietStart());
+            end = LocalTime.parse(channel.effectiveQuietEnd());
+        } catch (Exception ex) {
+            return false;
+        }
+        if (start.equals(end)) {
+            return false;
+        }
+        if (start.isBefore(end)) {
+            return !nowLocal.isBefore(start) && nowLocal.isBefore(end);
+        }
+        // Overnight window, e.g. 22:00..08:00
+        return !nowLocal.isBefore(start) || nowLocal.isBefore(end);
+    }
+
     private String buildDeliveryKey(String matchKey, NotificationChannelDocument channel) {
         return matchKey + ":" + channel.channelType() + ":" + channel.channelConfigId();
     }
@@ -250,7 +321,13 @@ public class RadarMatchDeliveryService {
     ) {
         String idempotencyKey = buildDeliveryKey(matchKey, channel);
         boolean isInApp = "in_app".equals(channel.channelType());
-        Instant now = Instant.now();
+        Instant now = clock.instant();
+
+        // Defense-in-depth for external backfill / digest_only skipping.
+        if (!isInApp && (match.isBackfillMatch()
+                || NotificationChannelDocument.PUSH_MODE_DIGEST_ONLY.equals(channel.effectivePushMode()))) {
+            return;
+        }
 
         String safeRadarName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(radar.name());
         String safeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title());
@@ -304,6 +381,30 @@ public class RadarMatchDeliveryService {
             return;
         }
 
+        // External floodgate 3: quiet hours check BEFORE consuming webhook_pushes quota.
+        ZonedDateTime nowShanghai = now.atZone(SHANGHAI_ZONE);
+        if (isInQuietHours(channel, nowShanghai.toLocalTime())) {
+            updateDeliveryStatus(saved.deliveryId(), "skipped", 0, "quiet_hours", null);
+            return;
+        }
+
+        // External floodgate 4: per-channel daily push limit BEFORE consuming webhook_pushes quota.
+        Integer dailyLimit = channel.dailyPushLimit();
+        if (dailyLimit != null) {
+            Instant startOfToday = nowShanghai.toLocalDate().atStartOfDay(SHANGHAI_ZONE).toInstant();
+            long sentToday = mongoTemplate.count(
+                    Query.query(Criteria.where("user_id").is(user.userId())
+                            .and("channel_config_id").is(channel.channelConfigId())
+                            .and("status").is("sent")
+                            .and("sent_at").gte(startOfToday)),
+                    DeliveryLogDocument.class
+            );
+            if (sentToday >= dailyLimit) {
+                updateDeliveryStatus(saved.deliveryId(), "skipped", 0, "channel_daily_limit", null);
+                return;
+            }
+        }
+
         try {
             quotaService.consume(user.userId(), user.planTier(), QuotaMetric.WEBHOOK_PUSHES);
         } catch (PulseHubException ex) {
@@ -335,7 +436,7 @@ public class RadarMatchDeliveryService {
                 result.delivered() ? "sent" : "failed",
                 1,
                 result.errorMessage(),
-                result.delivered() ? Instant.now() : null
+                result.delivered() ? clock.instant() : null
         );
     }
 
@@ -367,7 +468,7 @@ public class RadarMatchDeliveryService {
                     0,
                     reason,
                     null,
-                    Instant.now(),
+                    clock.instant(),
                     DeliveryLogDocument.CURRENT_SCHEMA_VERSION
             ));
         } catch (DuplicateKeyException ignored) {
@@ -378,7 +479,7 @@ public class RadarMatchDeliveryService {
     private void touchRadarLastMatched(String radarId) {
         mongoTemplate.updateFirst(
                 Query.query(Criteria.where("radar_id").is(radarId)),
-                new Update().set("last_matched_at", Instant.now()),
+                new Update().set("last_matched_at", clock.instant()),
                 RadarRuleDocument.class
         );
     }

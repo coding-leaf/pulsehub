@@ -3,8 +3,45 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import RadarRuleDrawer from '@/components/radars/RadarRuleDrawer.vue';
+import type { SourceDirectoryPayload } from '@/types/discovery';
 import type { NotificationChannelItem } from '@/types/notifications';
 import type { RadarItem, RadarPreviewPayload, RadarTemplate } from '@/types/radars';
+
+const SOURCES_FIXTURE: SourceDirectoryPayload = {
+  items: [
+    {
+      source_id: 'src_caixin',
+      name: '财新网',
+      channel_key: 'business_industry',
+      region: 'domestic',
+      connector_type: 'rss',
+      status: 'healthy',
+      last_fetched_at: '2026-12-23T00:00:00Z',
+      recent_event_count_7d: 18,
+    },
+    {
+      source_id: 'src_reuters',
+      name: 'Reuters',
+      channel_key: 'global_pulse',
+      region: 'overseas',
+      connector_type: 'rss',
+      status: 'healthy',
+      last_fetched_at: '2026-12-23T00:00:00Z',
+      recent_event_count_7d: 12,
+    },
+    {
+      source_id: 'src_tabloid',
+      name: '示例自媒体',
+      channel_key: 'ai_tech',
+      region: 'domestic',
+      connector_type: 'rss',
+      status: 'healthy',
+      last_fetched_at: '2026-12-23T00:00:00Z',
+      recent_event_count_7d: 5,
+    },
+  ],
+  total: 3,
+};
 
 const TEMPLATES_FIXTURE: RadarTemplate[] = [
   {
@@ -170,6 +207,7 @@ describe('RadarRuleDrawer', () => {
       const url = String(input);
       if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
       if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
@@ -202,6 +240,7 @@ describe('RadarRuleDrawer', () => {
       const url = String(input);
       if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
       if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
       if (url.includes('/api/v1/radars/preview')) {
         captured.preview = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return jsonResponse(PREVIEW_FIXTURE);
@@ -248,6 +287,7 @@ describe('RadarRuleDrawer', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
       if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
       if (url.includes('/api/v1/radars/preview')) return jsonResponse(PREVIEW_FIXTURE);
       if (url === '/api/v1/radars' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -311,6 +351,7 @@ describe('RadarRuleDrawer', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
       if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
       if (url === '/api/v1/radars' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         captured.posted = body;
@@ -352,5 +393,101 @@ describe('RadarRuleDrawer', () => {
     expect(captured.posted?.name).toBe('人工智能');
     expect(captured.posted?.keywords).toEqual(['人工智能']);
     expect(captured.posted?.semantic_query).toBe('持续追踪「人工智能」相关的最新进展与多源报道');
+  });
+
+  it('sends exclude_keywords, include_sources, and exclude_sources in both preview and save payloads', async () => {
+    const captured: { preview?: Record<string, unknown>; posted?: Record<string, unknown> } = {};
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
+      if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
+      if (url.includes('/api/v1/radars/preview')) {
+        captured.preview = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonResponse(PREVIEW_FIXTURE);
+      }
+      if (url === '/api/v1/radars' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        captured.posted = body;
+        return jsonResponse({
+          radar_id: 'rdr_noise',
+          name: body.name,
+          semantic_query: body.semantic_query,
+          keywords: body.keywords,
+          entities: body.entities,
+          exclude_keywords: body.exclude_keywords,
+          channel_keys: body.channel_keys,
+          include_sources: body.include_sources,
+          exclude_sources: body.exclude_sources,
+          notification_channel_ids: body.notification_channel_ids,
+          min_match_score: body.min_match_score,
+          enabled: true,
+          sync_status: 'synced',
+          digest_schedule_enabled: false,
+          digest_schedule_time: '08:00',
+          created_at: '2026-12-23T00:00:00Z',
+          updated_at: '2026-12-23T00:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    mountDrawer({ initialTopic: '算力' });
+    await flushPromises();
+
+    // Add exclude keywords via Enter
+    const excludeInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="test-radar-exclude-keyword-input"]',
+    )!;
+    excludeInput.value = '广告,促销';
+    excludeInput.dispatchEvent(new Event('input'));
+    excludeInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await nextTick();
+
+    // Select include_sources: src_caixin, and exclude_sources: src_tabloid
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="test-radar-include-source-src_caixin"]')
+      ?.click();
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="test-radar-exclude-source-src_tabloid"]')
+      ?.click();
+    await nextTick();
+
+    // Verify mutual exclusion when moving src_tabloid to include_sources
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="test-radar-include-source-src_tabloid"]')
+      ?.click();
+    await nextTick();
+    expect(
+      document.body
+        .querySelector('[data-testid="test-radar-exclude-source-src_tabloid"]')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('false');
+    // Move src_tabloid back to exclude_sources for payload verification
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="test-radar-exclude-source-src_tabloid"]')
+      ?.click();
+    await nextTick();
+
+    // Run preview
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="run-radar-preview-btn"]')
+      ?.click();
+    await flushPromises();
+
+    expect(captured.preview?.exclude_keywords).toEqual(['广告', '促销']);
+    expect(captured.preview?.include_sources).toEqual(['src_caixin']);
+    expect(captured.preview?.exclude_sources).toEqual(['src_tabloid']);
+
+    // Save
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    expect(captured.posted?.exclude_keywords).toEqual(['广告', '促销']);
+    expect(captured.posted?.include_sources).toEqual(['src_caixin']);
+    expect(captured.posted?.exclude_sources).toEqual(['src_tabloid']);
   });
 });

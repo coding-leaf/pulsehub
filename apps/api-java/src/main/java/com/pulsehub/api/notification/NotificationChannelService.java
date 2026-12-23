@@ -8,6 +8,7 @@ import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.NotificationChannelDocument;
+import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
@@ -23,18 +24,20 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import com.pulsehub.api.domain.UserDocument;
 import org.springframework.stereotype.Service;
 
 /**
  * Manages per-user notification channels with AES-256-GCM encryption, SSRF validation,
- * and quota-guarded live test delivery.
+ * delivery policy validation, and quota-guarded live test delivery.
  */
 @Service
 public class NotificationChannelService {
 
     private static final Set<String> CREATABLE_TYPES = Set.of("feishu", "dingtalk", "wecom", "email");
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern HH_MM_PATTERN = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
+    private static final int MIN_DAILY_PUSH_LIMIT = 1;
+    private static final int MAX_DAILY_PUSH_LIMIT = 200;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final NotificationChannelRepository channelRepository;
@@ -115,6 +118,27 @@ public class NotificationChannelService {
         String rawTarget = validateTarget(channelType, request.target());
         String label = resolveLabel(request.label(), channelType);
         boolean enabled = request.enabled() == null || request.enabled();
+
+        String defaultPushMode = "email".equals(channelType)
+                ? NotificationChannelDocument.PUSH_MODE_DIGEST_ONLY
+                : NotificationChannelDocument.PUSH_MODE_REALTIME;
+        String pushMode = validatePushMode(request.pushMode(), defaultPushMode);
+        String digestFrequency = validateDigestFrequency(
+                request.digestFrequency(), NotificationChannelDocument.DIGEST_FREQ_DAILY
+        );
+        String digestTime = validateTime(
+                request.digestTime(), NotificationChannelDocument.DEFAULT_DIGEST_TIME, "digest_time"
+        );
+        Integer dailyPushLimit = validateDailyPushLimit(request.dailyPushLimit());
+        boolean quietHoursEnabled = Boolean.TRUE.equals(request.quietHoursEnabled());
+        String quietStart = validateTime(
+                request.quietStart(), NotificationChannelDocument.DEFAULT_QUIET_START, "quiet_start"
+        );
+        String quietEnd = validateTime(
+                request.quietEnd(), NotificationChannelDocument.DEFAULT_QUIET_END, "quiet_end"
+        );
+        validateQuietWindow(quietHoursEnabled, quietStart, quietEnd);
+
         Instant now = Instant.now();
 
         NotificationChannelDocument doc = new NotificationChannelDocument(
@@ -130,7 +154,15 @@ public class NotificationChannelService {
                 false,
                 now,
                 now,
-                NotificationChannelDocument.CURRENT_SCHEMA_VERSION
+                NotificationChannelDocument.CURRENT_SCHEMA_VERSION,
+                pushMode,
+                digestFrequency,
+                digestTime,
+                null,
+                dailyPushLimit,
+                quietHoursEnabled,
+                quietStart,
+                quietEnd
         );
         return toResponse(channelRepository.save(doc));
     }
@@ -162,6 +194,36 @@ public class NotificationChannelService {
             verified = false;
         }
 
+        String pushMode = request.pushMode() != null
+                ? validatePushMode(request.pushMode(), existing.effectivePushMode())
+                : existing.effectivePushMode();
+        String digestFrequency = request.digestFrequency() != null
+                ? validateDigestFrequency(request.digestFrequency(), existing.effectiveDigestFrequency())
+                : existing.effectiveDigestFrequency();
+        String digestTime = request.digestTime() != null
+                ? validateTime(request.digestTime(), existing.effectiveDigestTime(), "digest_time")
+                : existing.effectiveDigestTime();
+
+        Integer dailyPushLimit;
+        if (Boolean.TRUE.equals(request.clearDailyPushLimit())) {
+            dailyPushLimit = null;
+        } else if (request.dailyPushLimit() != null) {
+            dailyPushLimit = validateDailyPushLimit(request.dailyPushLimit());
+        } else {
+            dailyPushLimit = existing.dailyPushLimit();
+        }
+
+        boolean quietHoursEnabled = request.quietHoursEnabled() != null
+                ? request.quietHoursEnabled()
+                : existing.effectiveQuietHoursEnabled();
+        String quietStart = request.quietStart() != null
+                ? validateTime(request.quietStart(), existing.effectiveQuietStart(), "quiet_start")
+                : existing.effectiveQuietStart();
+        String quietEnd = request.quietEnd() != null
+                ? validateTime(request.quietEnd(), existing.effectiveQuietEnd(), "quiet_end")
+                : existing.effectiveQuietEnd();
+        validateQuietWindow(quietHoursEnabled, quietStart, quietEnd);
+
         NotificationChannelDocument updated = new NotificationChannelDocument(
                 existing.id(),
                 existing.channelConfigId(),
@@ -175,7 +237,15 @@ public class NotificationChannelService {
                 verified,
                 existing.createdAt(),
                 Instant.now(),
-                NotificationChannelDocument.CURRENT_SCHEMA_VERSION
+                NotificationChannelDocument.CURRENT_SCHEMA_VERSION,
+                pushMode,
+                digestFrequency,
+                digestTime,
+                existing.lastDigestSentDay(),
+                dailyPushLimit,
+                quietHoursEnabled,
+                quietStart,
+                quietEnd
         );
         return toResponse(channelRepository.save(updated));
     }
@@ -228,7 +298,15 @@ public class NotificationChannelService {
                     true,
                     channel.createdAt(),
                     Instant.now(),
-                    NotificationChannelDocument.CURRENT_SCHEMA_VERSION
+                    NotificationChannelDocument.CURRENT_SCHEMA_VERSION,
+                    channel.pushMode(),
+                    channel.digestFrequency(),
+                    channel.digestTime(),
+                    channel.lastDigestSentDay(),
+                    channel.dailyPushLimit(),
+                    channel.quietHoursEnabled(),
+                    channel.quietStart(),
+                    channel.quietEnd()
             ));
         }
 
@@ -251,6 +329,64 @@ public class NotificationChannelService {
         return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
     }
 
+    private static String validatePushMode(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (!NotificationChannelDocument.VALID_PUSH_MODES.contains(normalized)) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "push_mode must be realtime or digest_only");
+        }
+        return normalized;
+    }
+
+    private static String validateDigestFrequency(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (!NotificationChannelDocument.VALID_DIGEST_FREQUENCIES.contains(normalized)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "digest_frequency must be daily, weekdays, or weekly_monday"
+            );
+        }
+        return normalized;
+    }
+
+    private static String validateTime(String raw, String fallback, String fieldName) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String trimmed = raw.trim();
+        if (!HH_MM_PATTERN.matcher(trimmed).matches()) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, fieldName + " must be HH:mm (00:00-23:59)");
+        }
+        return trimmed;
+    }
+
+    private static Integer validateDailyPushLimit(Integer value) {
+        if (value == null) {
+            return null;
+        }
+        if (value < MIN_DAILY_PUSH_LIMIT || value > MAX_DAILY_PUSH_LIMIT) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "daily_push_limit must be between " + MIN_DAILY_PUSH_LIMIT + " and " + MAX_DAILY_PUSH_LIMIT
+            );
+        }
+        return value;
+    }
+
+    private static void validateQuietWindow(boolean enabled, String start, String end) {
+        if (enabled && start.equals(end)) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "quiet_start and quiet_end cannot be identical when quiet hours are enabled"
+            );
+        }
+    }
+
     private static String resolveLabel(String rawLabel, String channelType) {
         if (rawLabel != null && !rawLabel.isBlank()) {
             return rawLabel.trim();
@@ -264,7 +400,7 @@ public class NotificationChannelService {
         };
     }
 
-    private static NotificationChannelResponse toResponse(NotificationChannelDocument doc) {
+    public static NotificationChannelResponse toResponse(NotificationChannelDocument doc) {
         return new NotificationChannelResponse(
                 doc.channelConfigId(),
                 doc.channelType(),
@@ -272,7 +408,14 @@ public class NotificationChannelService {
                 doc.targetMasked(),
                 doc.enabled(),
                 doc.verified(),
-                doc.createdAt()
+                doc.createdAt(),
+                doc.effectivePushMode(),
+                doc.effectiveDigestFrequency(),
+                doc.effectiveDigestTime(),
+                doc.dailyPushLimit(),
+                doc.effectiveQuietHoursEnabled(),
+                doc.effectiveQuietStart(),
+                doc.effectiveQuietEnd()
         );
     }
 }

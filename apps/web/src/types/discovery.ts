@@ -11,6 +11,10 @@ export interface SourceDirectoryItem {
   status: SourceHealthStatus;
   last_fetched_at: string | null;
   recent_event_count_7d: number;
+  run_count_7d?: number;
+  fetch_success_rate_7d?: number | null;
+  effective_cluster_rate_7d?: number | null;
+  inserted_articles_7d?: number;
 }
 
 export interface SourceDirectoryQuery {

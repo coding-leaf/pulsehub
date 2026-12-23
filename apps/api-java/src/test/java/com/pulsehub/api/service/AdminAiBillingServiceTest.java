@@ -15,8 +15,11 @@ import com.pulsehub.api.api.dto.AdminAiBudgetConfigUpdateRequest;
 import com.pulsehub.api.api.dto.AdminAiDailyBillingItemDto;
 import com.pulsehub.api.api.dto.AdminAiEmergencyStopRequest;
 import com.pulsehub.api.api.dto.AdminAiOperationBreakdownDto;
+import com.pulsehub.api.api.dto.AdminAiUnitEconomicsDto;
+import com.pulsehub.api.api.dto.AdminAiUnitEconomicsDto.OperationUnitCostDto;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -297,5 +300,151 @@ class AdminAiBillingServiceTest {
         );
         assertThat(disabled.emergencyStop()).isFalse();
         assertThat(disabled.emergencyStopReason()).isNull();
+    }
+
+    @Test
+    void unitEconomicsUsesTheoreticalBaselineWhenUserOpsHaveZeroCalls() {
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_config")))
+                .thenReturn(new Document("_id", "global")
+                        .append("daily_budget_usd", 5.0)
+                        .append("daily_token_limit", 2_000_000L)
+                        .append("prompt_usd_per_1m", 0.27)
+                        .append("completion_usd_per_1m", 1.10)
+                        .append("usd_to_cny_rate", 7.20));
+        // Only pipeline stage1_screen calls exist, no user-facing ai_qa / radar_digest / intel_report calls
+        String todayStr = LocalDate.now(ZoneOffset.UTC).toString();
+        Document todayDoc = new Document("day", todayStr)
+                .append("call_count", 2L)
+                .append("prompt_tokens", 1000L)
+                .append("completion_tokens", 500L)
+                .append("total_tokens", 1500L)
+                .append("total_cost_usd", 0.001)
+                .append("breakdown", new Document("stage1_screen",
+                        new Document("calls", 2L)
+                                .append("prompt_tokens", 1000L)
+                                .append("completion_tokens", 500L)
+                                .append("total_tokens", 1500L)
+                                .append("cost_usd", 0.001)));
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("ai_budget_daily")))
+                .thenReturn(List.of(todayDoc));
+        when(mongoTemplate.count(any(Query.class), eq("users"))).thenReturn(0L);
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("plan_orders"))).thenReturn(List.of());
+
+        AdminAiUnitEconomicsDto ue = service.getBilling(7).unitEconomics();
+        assertThat(ue).isNotNull();
+        assertThat(ue.periodDays()).isEqualTo(7);
+        assertThat(ue.proMonthlyPriceCny()).isEqualTo(29.0);
+        assertThat(ue.activeProUsers()).isZero();
+        assertThat(ue.totalReferenceRevenueCny()).isZero();
+        assertThat(ue.totalAiCostCny()).isEqualTo(0.0072);
+        assertThat(ue.netMarginCny()).isEqualTo(-0.0072);
+        assertThat(ue.costBasis()).isEqualTo("theoretical_baseline");
+
+        assertThat(ue.operationUnitCosts())
+                .extracting(OperationUnitCostDto::operation)
+                .containsExactly("ai_qa", "radar_digest", "intel_report", "stage1_screen", "stage2_summary");
+        OperationUnitCostDto qaUnit = ue.operationUnitCosts().get(0);
+        assertThat(qaUnit.calls()).isZero();
+        assertThat(qaUnit.avgTokensPerCall()).isZero();
+        assertThat(qaUnit.avgCostUsdPerCall()).isZero();
+        assertThat(qaUnit.avgCostCnyPerCall()).isZero();
+
+        OperationUnitCostDto s1Unit = ue.operationUnitCosts().get(3);
+        assertThat(s1Unit.calls()).isEqualTo(2L);
+        assertThat(s1Unit.avgTokensPerCall()).isEqualTo(750L);
+        assertThat(s1Unit.avgCostUsdPerCall()).isEqualTo(0.0005);
+        assertThat(s1Unit.avgCostCnyPerCall()).isEqualTo(0.0036);
+
+        // Theoretical baselines at (0.27 prompt / 1.10 completion USD per 1M) * 7.20 CNY/USD:
+        // ai_qa: (1500*0.27 + 500*1.10)/1e6 * 7.20 = 0.006876
+        // radar_digest: (2200*0.27 + 700*1.10)/1e6 * 7.20 = 0.009821
+        // intel_report: (3500*0.27 + 1200*1.10)/1e6 * 7.20 = 0.016308
+        assertThat(ue.proStressTest().dailyAiQaLimit()).isEqualTo(200);
+        assertThat(ue.proStressTest().dailyRadarDigestLimit()).isEqualTo(100);
+        assertThat(ue.proStressTest().qaUnitCostCny()).isEqualTo(0.006876);
+        assertThat(ue.proStressTest().digestUnitCostCny()).isEqualTo(0.009821);
+        assertThat(ue.proStressTest().reportUnitCostCny()).isEqualTo(0.016308);
+        assertThat(ue.proStressTest().typicalMonthlyCostCny()).isEqualTo(1.4565);
+        assertThat(ue.proStressTest().typicalGrossMarginPct()).isEqualTo(94.98);
+        assertThat(ue.proStressTest().fullLoadMonthlyCostCny()).isEqualTo(70.719);
+        assertThat(ue.proStressTest().fullLoadGrossMarginPct()).isEqualTo(-143.86);
+    }
+
+    @Test
+    void unitEconomicsUsesObservedSamplesRevenueNetMarginAndConfiguredQuotas() {
+        PulseHubProperties props = new PulseHubProperties(
+                "0.1", "test", "nosql", null, null, List.of(), null,
+                new PulseHubProperties.QuotasProperties(
+                        null,
+                        new PulseHubProperties.TierQuota(100, 5000, 1000, 500, 10000, 150, 60)
+                ),
+                null, null, null, null
+        );
+        AdminAiBillingService customService = new AdminAiBillingService(mongoTemplate, props);
+
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("ai_budget_config")))
+                .thenReturn(new Document("_id", "global")
+                        .append("daily_budget_usd", 10.0)
+                        .append("daily_token_limit", 4_000_000L)
+                        .append("prompt_usd_per_1m", 0.27)
+                        .append("completion_usd_per_1m", 1.10)
+                        .append("usd_to_cny_rate", 7.25));
+
+        String todayStr = LocalDate.now(ZoneOffset.UTC).toString();
+        Document todayDoc = new Document("day", todayStr)
+                .append("call_count", 16L)
+                .append("prompt_tokens", 20_000L)
+                .append("completion_tokens", 8_000L)
+                .append("total_tokens", 28_000L)
+                .append("total_cost_usd", 0.025)
+                .append("breakdown", new Document()
+                        .append("ai_qa", new Document("calls", 10L)
+                                .append("prompt_tokens", 12_000L)
+                                .append("completion_tokens", 4_000L)
+                                .append("total_tokens", 16_000L)
+                                .append("cost_usd", 0.008))
+                        .append("radar_digest", new Document("calls", 4L)
+                                .append("prompt_tokens", 5_000L)
+                                .append("completion_tokens", 2_000L)
+                                .append("total_tokens", 7_000L)
+                                .append("cost_usd", 0.007))
+                        .append("intel_report", new Document("calls", 2L)
+                                .append("prompt_tokens", 3_000L)
+                                .append("completion_tokens", 2_000L)
+                                .append("total_tokens", 5_000L)
+                                .append("cost_usd", 0.010)));
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("ai_budget_daily")))
+                .thenReturn(List.of(todayDoc));
+        when(mongoTemplate.count(any(Query.class), eq("users"))).thenReturn(3L);
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("plan_orders"))).thenReturn(List.of(
+                new Document("reference_price_cny", 29.0),
+                new Document("reference_price_cny", 58.0)
+        ));
+
+        AdminAiUnitEconomicsDto ue = customService.getBilling(7).unitEconomics();
+        assertThat(ue.costBasis()).isEqualTo("observed");
+        assertThat(ue.activeProUsers()).isEqualTo(3L);
+        assertThat(ue.totalReferenceRevenueCny()).isEqualTo(87.0);
+        // periodCostCny = round4(0.025 * 7.25) = 0.1813
+        assertThat(ue.totalAiCostCny()).isEqualTo(0.1813);
+        assertThat(ue.netMarginCny()).isEqualTo(86.8187);
+
+        // Observed avg CNY per call:
+        // ai_qa: 0.008 * 7.25 / 10 = 0.0058
+        // radar_digest: 0.007 * 7.25 / 4 = 0.012688
+        // intel_report: 0.010 * 7.25 / 2 = 0.03625
+        assertThat(ue.operationUnitCosts().get(0).avgTokensPerCall()).isEqualTo(1600L);
+        assertThat(ue.operationUnitCosts().get(0).avgCostUsdPerCall()).isEqualTo(0.0008);
+        assertThat(ue.operationUnitCosts().get(0).avgCostCnyPerCall()).isEqualTo(0.0058);
+
+        assertThat(ue.proStressTest().dailyAiQaLimit()).isEqualTo(150);
+        assertThat(ue.proStressTest().dailyRadarDigestLimit()).isEqualTo(60);
+        assertThat(ue.proStressTest().qaUnitCostCny()).isEqualTo(0.0058);
+        assertThat(ue.proStressTest().digestUnitCostCny()).isEqualTo(0.012688);
+        assertThat(ue.proStressTest().reportUnitCostCny()).isEqualTo(0.03625);
+        assertThat(ue.proStressTest().typicalMonthlyCostCny()).isEqualTo(1.5406);
+        assertThat(ue.proStressTest().typicalGrossMarginPct()).isEqualTo(94.69);
+        assertThat(ue.proStressTest().fullLoadMonthlyCostCny()).isEqualTo(48.9384);
+        assertThat(ue.proStressTest().fullLoadGrossMarginPct()).isEqualTo(-68.75);
     }
 }

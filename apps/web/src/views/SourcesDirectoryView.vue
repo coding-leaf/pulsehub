@@ -17,7 +17,50 @@ const error = ref<string | null>(null);
 const selectedChannel = ref('');
 const selectedRegion = ref<'' | 'domestic' | 'overseas'>('');
 
+type SourceSortKey =
+  | 'default'
+  | 'recent_event_count_7d'
+  | 'fetch_success_rate_7d'
+  | 'effective_cluster_rate_7d';
+
+const sortBy = ref<SourceSortKey>('default');
+
 const channels = computed(() => channelsStore.channels);
+
+function compareNullableDesc(a: number | null | undefined, b: number | null | undefined): number {
+  const aValid = a != null && Number.isFinite(a);
+  const bValid = b != null && Number.isFinite(b);
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return b - a;
+}
+
+const sortedItems = computed<SourceDirectoryItem[]>(() => {
+  if (sortBy.value === 'default') return items.value;
+  const key = sortBy.value;
+  return items.value.slice().sort((a, b) => {
+    if (key === 'recent_event_count_7d') {
+      return (b.recent_event_count_7d ?? 0) - (a.recent_event_count_7d ?? 0);
+    }
+    return compareNullableDesc(a[key], b[key]);
+  });
+});
+
+function formatRate(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return `${value.toFixed(1)}%`;
+}
+
+function buildRunCountTooltip(src: SourceDirectoryItem): string {
+  if (src.run_count_7d == null) return '近 7 日暂无抓取运行记录';
+  return `近 7 日抓取运行 ${src.run_count_7d} 次`;
+}
+
+function buildInsertedTooltip(src: SourceDirectoryItem): string {
+  if (src.inserted_articles_7d == null) return '近 7 日暂无新增入库文章记录';
+  return `近 7 日新增入库 ${src.inserted_articles_7d} 篇`;
+}
 
 const STATUS_META: Record<SourceHealthStatus, { label: string; dotClass: string; badgeClass: string }> = {
   healthy: {
@@ -127,31 +170,45 @@ onMounted(() => {
         </button>
       </div>
 
-      <div
-        role="group"
-        aria-label="地区筛选"
-        class="inline-flex rounded-xl bg-[var(--ph-surface-recessed)] p-1 text-xs"
-      >
-        <button
-          v-for="opt in [
-            { value: '' as const, label: '全部地区' },
-            { value: 'domestic' as const, label: '国内' },
-            { value: 'overseas' as const, label: '海外' },
-          ]"
-          :key="opt.value || 'all'"
-          type="button"
-          :data-testid="`source-region-${opt.value || 'all'}`"
-          :aria-pressed="selectedRegion === opt.value"
-          :class="[
-            'rounded-lg px-3 py-1 font-medium transition-colors',
-            selectedRegion === opt.value
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="selectRegion(opt.value)"
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="地区筛选"
+          class="inline-flex rounded-xl bg-[var(--ph-surface-recessed)] p-1 text-xs"
         >
-          {{ opt.label }}
-        </button>
+          <button
+            v-for="opt in [
+              { value: '' as const, label: '全部地区' },
+              { value: 'domestic' as const, label: '国内' },
+              { value: 'overseas' as const, label: '海外' },
+            ]"
+            :key="opt.value || 'all'"
+            type="button"
+            :data-testid="`source-region-${opt.value || 'all'}`"
+            :aria-pressed="selectedRegion === opt.value"
+            :class="[
+              'rounded-lg px-3 py-1 font-medium transition-colors',
+              selectedRegion === opt.value
+                ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
+                : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+            ]"
+            @click="selectRegion(opt.value)"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+
+        <select
+          v-model="sortBy"
+          aria-label="信源排序"
+          data-testid="source-sort-select"
+          class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text)]"
+        >
+          <option value="default">默认排序</option>
+          <option value="recent_event_count_7d">7日事件数</option>
+          <option value="fetch_success_rate_7d">抓取成功率</option>
+          <option value="effective_cluster_rate_7d">有效入簇率</option>
+        </select>
       </div>
     </section>
 
@@ -189,7 +246,7 @@ onMounted(() => {
       class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
     >
       <RouterLink
-        v-for="src in items"
+        v-for="src in sortedItems"
         :key="src.source_id"
         :to="{ path: '/', query: { source: src.name } }"
         :data-testid="`source-card-${src.source_id}`"
@@ -217,6 +274,33 @@ onMounted(() => {
               {{ resolveRegionLabel(src.region) }}
             </span>
           </div>
+
+          <div class="grid grid-cols-2 gap-2 rounded-lg bg-[var(--ph-bg)] px-2.5 py-2 text-[11px]">
+            <div class="min-w-0" :title="buildRunCountTooltip(src)">
+              <span class="block text-[var(--ph-text-muted)]">7日抓取成功率</span>
+              <span
+                :data-testid="`source-fetch-rate-${src.source_id}`"
+                class="ph-tabular mt-0.5 block font-semibold text-[var(--ph-text)]"
+              >
+                {{ formatRate(src.fetch_success_rate_7d) }}
+              </span>
+            </div>
+            <div class="min-w-0" :title="buildInsertedTooltip(src)">
+              <span class="block text-[var(--ph-text-muted)]">有效入簇率</span>
+              <span
+                :data-testid="`source-cluster-rate-${src.source_id}`"
+                class="ph-tabular mt-0.5 block font-semibold text-[var(--ph-text)]"
+              >
+                {{ formatRate(src.effective_cluster_rate_7d) }}
+              </span>
+            </div>
+          </div>
+          <p
+            v-if="src.run_count_7d != null || src.inserted_articles_7d != null"
+            class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+          >
+            近 7 日运行 {{ src.run_count_7d ?? 0 }} 次 · 新增 {{ src.inserted_articles_7d ?? 0 }} 篇
+          </p>
         </div>
 
         <div

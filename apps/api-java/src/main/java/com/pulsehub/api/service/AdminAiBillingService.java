@@ -7,8 +7,12 @@ import com.pulsehub.api.api.dto.AdminAiBudgetConfigUpdateRequest;
 import com.pulsehub.api.api.dto.AdminAiDailyBillingItemDto;
 import com.pulsehub.api.api.dto.AdminAiEmergencyStopRequest;
 import com.pulsehub.api.api.dto.AdminAiOperationBreakdownDto;
+import com.pulsehub.api.api.dto.AdminAiUnitEconomicsDto;
+import com.pulsehub.api.api.dto.AdminAiUnitEconomicsDto.OperationUnitCostDto;
+import com.pulsehub.api.api.dto.AdminAiUnitEconomicsDto.ProStressTestDto;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -22,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.bson.Document;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -38,6 +44,8 @@ public class AdminAiBillingService {
 
     public static final String COLLECTION_CONFIG = "ai_budget_config";
     public static final String COLLECTION_DAILY = "ai_budget_daily";
+    public static final String COLLECTION_USERS = "users";
+    public static final String COLLECTION_PLAN_ORDERS = "plan_orders";
     public static final String GLOBAL_CONFIG_ID = "global";
     public static final String SCHEMA_VERSION = "1.0";
 
@@ -46,6 +54,17 @@ public class AdminAiBillingService {
     public static final double DEFAULT_PROMPT_USD_PER_1M = 0.27;
     public static final double DEFAULT_COMPLETION_USD_PER_1M = 1.10;
     public static final double DEFAULT_USD_TO_CNY_RATE = 7.20;
+    public static final double PRO_MONTHLY_PRICE_CNY = 29.0;
+
+    private static final int DEFAULT_PRO_DAILY_AI_QA_LIMIT = 200;
+    private static final int DEFAULT_PRO_DAILY_RADAR_DIGEST_LIMIT = 100;
+    private static final List<String> UNIT_COST_OPERATION_ORDER = List.of(
+            "ai_qa",
+            "radar_digest",
+            "intel_report",
+            "stage1_screen",
+            "stage2_summary"
+    );
 
     private static final int MAX_BILLING_DAYS = 90;
     private static final int MAX_REASON_LENGTH = 120;
@@ -53,9 +72,23 @@ public class AdminAiBillingService {
     private static final Map<String, String> CANONICAL_OPERATION_LABELS = createCanonicalLabels();
 
     private final MongoTemplate mongoTemplate;
+    private final PulseHubProperties properties;
+
+    @Autowired
+    public AdminAiBillingService(
+            MongoTemplate mongoTemplate,
+            ObjectProvider<PulseHubProperties> propertiesProvider
+    ) {
+        this(mongoTemplate, propertiesProvider != null ? propertiesProvider.getIfAvailable() : null);
+    }
 
     public AdminAiBillingService(MongoTemplate mongoTemplate) {
+        this(mongoTemplate, (PulseHubProperties) null);
+    }
+
+    public AdminAiBillingService(MongoTemplate mongoTemplate, PulseHubProperties properties) {
         this.mongoTemplate = mongoTemplate;
+        this.properties = properties;
     }
 
     public AdminAiBudgetConfigPayload getConfig() {
@@ -193,7 +226,16 @@ public class AdminAiBillingService {
                 periodBreakdown
         );
 
-        return new AdminAiBillingResponse(config, todayItem, rawDays, periodSummary, daily);
+        Instant periodStart = startDay.atStartOfDay(ZoneOffset.UTC).toInstant();
+        AdminAiUnitEconomicsDto unitEconomics = buildUnitEconomics(
+                rawDays,
+                periodStart,
+                periodOps,
+                periodCostCny,
+                config
+        );
+
+        return new AdminAiBillingResponse(config, todayItem, rawDays, periodSummary, daily, unitEconomics);
     }
 
     public AdminAiBudgetConfigPayload updateConfig(AuthenticatedUser admin, AdminAiBudgetConfigUpdateRequest req) {
@@ -590,8 +632,139 @@ public class AdminAiBillingService {
         return parsed > 0L ? parsed : fallback;
     }
 
+    private AdminAiUnitEconomicsDto buildUnitEconomics(
+            int periodDays,
+            Instant periodStart,
+            Map<String, OperationAccumulator> periodOps,
+            double periodCostCny,
+            AdminAiBudgetConfigPayload config
+    ) {
+        double usdToCnyRate = config.usdToCnyRate();
+        List<OperationUnitCostDto> operationUnitCosts = new ArrayList<>(UNIT_COST_OPERATION_ORDER.size());
+        Map<String, OperationUnitCostDto> unitCostByOp = new HashMap<>();
+        for (String op : UNIT_COST_OPERATION_ORDER) {
+            OperationAccumulator acc = periodOps.get(op);
+            long calls = acc != null ? acc.calls : 0L;
+            long avgTokens = calls > 0L ? Math.round((double) acc.totalTokens / calls) : 0L;
+            double avgUsd = calls > 0L ? round6(acc.costUsd / calls) : 0.0;
+            double avgCny = calls > 0L ? round6((acc.costUsd * usdToCnyRate) / calls) : 0.0;
+            String label = CANONICAL_OPERATION_LABELS.getOrDefault(op, op);
+            OperationUnitCostDto dto = new OperationUnitCostDto(op, label, calls, avgTokens, avgUsd, avgCny);
+            operationUnitCosts.add(dto);
+            unitCostByOp.put(op, dto);
+        }
+
+        long activeProUsers = countActiveProUsers(Instant.now());
+        double totalReferenceRevenueCny = sumPeriodReferenceRevenueCny(periodStart);
+        double netMarginCny = round4(totalReferenceRevenueCny - periodCostCny);
+
+        OperationUnitCostDto qaUnit = unitCostByOp.get("ai_qa");
+        OperationUnitCostDto digestUnit = unitCostByOp.get("radar_digest");
+        OperationUnitCostDto reportUnit = unitCostByOp.get("intel_report");
+
+        boolean hasObservedUserOps = (qaUnit != null && qaUnit.calls() > 0L)
+                || (digestUnit != null && digestUnit.calls() > 0L)
+                || (reportUnit != null && reportUnit.calls() > 0L);
+        String costBasis = hasObservedUserOps ? "observed" : "theoretical_baseline";
+
+        double qaUnitCostCny = (qaUnit != null && qaUnit.calls() > 0L)
+                ? qaUnit.avgCostCnyPerCall()
+                : theoreticalUnitCostCny(1500, 500, config);
+        double digestUnitCostCny = (digestUnit != null && digestUnit.calls() > 0L)
+                ? digestUnit.avgCostCnyPerCall()
+                : theoreticalUnitCostCny(2200, 700, config);
+        double reportUnitCostCny = (reportUnit != null && reportUnit.calls() > 0L)
+                ? reportUnit.avgCostCnyPerCall()
+                : theoreticalUnitCostCny(3500, 1200, config);
+
+        int dailyAiQaLimit = DEFAULT_PRO_DAILY_AI_QA_LIMIT;
+        int dailyRadarDigestLimit = DEFAULT_PRO_DAILY_RADAR_DIGEST_LIMIT;
+        if (properties != null && properties.quotas() != null && properties.quotas().pro() != null) {
+            dailyAiQaLimit = properties.quotas().pro().aiQaPerDay();
+            dailyRadarDigestLimit = properties.quotas().pro().radarDigestsPerDay();
+        }
+
+        double typicalMonthlyCostCny = round4(150 * qaUnitCostCny + 30 * digestUnitCostCny + 8 * reportUnitCostCny);
+        double typicalGrossMarginPct = round2(((PRO_MONTHLY_PRICE_CNY - typicalMonthlyCostCny) / PRO_MONTHLY_PRICE_CNY) * 100.0);
+        double fullLoadMonthlyCostCny = round4(
+                dailyAiQaLimit * 30L * qaUnitCostCny + dailyRadarDigestLimit * 30L * digestUnitCostCny
+        );
+        double fullLoadGrossMarginPct = round2(((PRO_MONTHLY_PRICE_CNY - fullLoadMonthlyCostCny) / PRO_MONTHLY_PRICE_CNY) * 100.0);
+
+        ProStressTestDto stressTest = new ProStressTestDto(
+                PRO_MONTHLY_PRICE_CNY,
+                dailyAiQaLimit,
+                dailyRadarDigestLimit,
+                qaUnitCostCny,
+                digestUnitCostCny,
+                reportUnitCostCny,
+                typicalMonthlyCostCny,
+                typicalGrossMarginPct,
+                fullLoadMonthlyCostCny,
+                fullLoadGrossMarginPct
+        );
+
+        return new AdminAiUnitEconomicsDto(
+                periodDays,
+                PRO_MONTHLY_PRICE_CNY,
+                activeProUsers,
+                totalReferenceRevenueCny,
+                periodCostCny,
+                netMarginCny,
+                costBasis,
+                operationUnitCosts,
+                stressTest
+        );
+    }
+
+    private long countActiveProUsers(Instant now) {
+        if (mongoTemplate == null) {
+            return 0L;
+        }
+        Query query = Query.query(new Criteria().andOperator(
+                Criteria.where("status").is("active"),
+                Criteria.where("plan_tier").is(EffectivePlanService.PLAN_PRO),
+                new Criteria().orOperator(
+                        Criteria.where("plan_expires_at").is(null),
+                        Criteria.where("plan_expires_at").gt(Date.from(now))
+                )
+        ));
+        return Math.max(0L, mongoTemplate.count(query, COLLECTION_USERS));
+    }
+
+    private double sumPeriodReferenceRevenueCny(Instant periodStart) {
+        if (mongoTemplate == null) {
+            return 0.0;
+        }
+        // Partial projection MUST map to org.bson.Document (database-guidelines §1.4).
+        Query revenueQuery = Query.query(Criteria.where("created_at").gte(Date.from(periodStart)));
+        revenueQuery.fields().include("reference_price_cny");
+        List<Document> orderDocs = mongoTemplate.find(revenueQuery, Document.class, COLLECTION_PLAN_ORDERS);
+        if (orderDocs == null || orderDocs.isEmpty()) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (Document doc : orderDocs) {
+            double price = toDouble(doc.get("reference_price_cny"), 0.0);
+            if (Double.isFinite(price) && price > 0.0) {
+                sum += price;
+            }
+        }
+        return round4(sum);
+    }
+
+    private static double theoreticalUnitCostCny(int promptTokens, int completionTokens, AdminAiBudgetConfigPayload config) {
+        double costUsd = (promptTokens * config.promptUsdPer1m() + completionTokens * config.completionUsdPer1m())
+                / 1_000_000.0;
+        return round6(costUsd * config.usdToCnyRate());
+    }
+
     private static double round1(double value) {
         return Math.round(value * 10.0) / 10.0;
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
     }
 
     private static double round4(double value) {

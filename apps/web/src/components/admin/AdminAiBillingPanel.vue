@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import AdminUnitEconomicsCard from '@/components/admin/AdminUnitEconomicsCard.vue';
 import AiBillingTrendChart from '@/components/admin/AiBillingTrendChart.vue';
 import PhStateCard from '@/components/common/PhStateCard.vue';
 import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
@@ -761,6 +762,12 @@ defineExpose({
           </div>
         </div>
       </article>
+
+      <!-- 3.5 Unit Economics & Pro Stress Test Card -->
+      <AdminUnitEconomicsCard
+        v-if="billing.unit_economics"
+        :unit-economics="billing.unit_economics"
+      />
 
       <!-- 4. Trend Chart & Daily Billing Ledger Table -->
       <article class="ph-card min-w-0 rounded-xl p-5">

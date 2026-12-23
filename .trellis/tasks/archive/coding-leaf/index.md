@@ -14,3 +14,4 @@
 | 2026-12-23 | slice16a-b2b-plan-redemption | slice16a-b2b-plan-redemption | [plan.md](2026-12-23-slice16a-b2b-plan-redemption/plan.md) |
 | 2026-12-23 | slice16b-scoped-openapi-platform | slice16b-scoped-openapi-platform | [plan.md](2026-12-23-slice16b-scoped-openapi-platform/plan.md) |
 | 2026-12-23 | slice17-intel-reports-share | slice17-intel-reports-share | [plan.md](2026-12-23-slice17-intel-reports-share/plan.md) |
+| 2026-12-23 | slice18-unit-economics-source-metrics | slice18-unit-economics-source-metrics | [plan.md](2026-12-23-slice18-unit-economics-source-metrics/plan.md) |

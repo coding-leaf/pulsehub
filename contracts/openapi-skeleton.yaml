@@ -4493,9 +4493,76 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AdminAiOperationBreakdownItem" }
 
+    AdminAiOperationUnitCost:
+      type: object
+      required:
+        - operation
+        - label
+        - calls
+        - avg_tokens_per_call
+        - avg_cost_usd_per_call
+        - avg_cost_cny_per_call
+      properties:
+        operation: { type: string }
+        label: { type: string }
+        calls: { type: integer }
+        avg_tokens_per_call: { type: integer }
+        avg_cost_usd_per_call: { type: number }
+        avg_cost_cny_per_call: { type: number }
+
+    AdminAiProStressTest:
+      type: object
+      required:
+        - pro_monthly_price_cny
+        - daily_ai_qa_limit
+        - daily_radar_digest_limit
+        - qa_unit_cost_cny
+        - digest_unit_cost_cny
+        - report_unit_cost_cny
+        - typical_monthly_cost_cny
+        - typical_gross_margin_pct
+        - full_load_monthly_cost_cny
+        - full_load_gross_margin_pct
+      properties:
+        pro_monthly_price_cny: { type: number }
+        daily_ai_qa_limit: { type: integer }
+        daily_radar_digest_limit: { type: integer }
+        qa_unit_cost_cny: { type: number }
+        digest_unit_cost_cny: { type: number }
+        report_unit_cost_cny: { type: number }
+        typical_monthly_cost_cny: { type: number }
+        typical_gross_margin_pct: { type: number }
+        full_load_monthly_cost_cny: { type: number }
+        full_load_gross_margin_pct: { type: number }
+
+    AdminAiUnitEconomicsDto:
+      type: object
+      required:
+        - period_days
+        - pro_monthly_price_cny
+        - active_pro_users
+        - total_reference_revenue_cny
+        - total_ai_cost_cny
+        - net_margin_cny
+        - cost_basis
+        - operation_unit_costs
+        - pro_stress_test
+      properties:
+        period_days: { type: integer }
+        pro_monthly_price_cny: { type: number }
+        active_pro_users: { type: integer }
+        total_reference_revenue_cny: { type: number }
+        total_ai_cost_cny: { type: number }
+        net_margin_cny: { type: number }
+        cost_basis: { type: string, enum: [observed, theoretical_baseline] }
+        operation_unit_costs:
+          type: array
+          items: { $ref: "#/components/schemas/AdminAiOperationUnitCost" }
+        pro_stress_test: { $ref: "#/components/schemas/AdminAiProStressTest" }
+
     AdminAiBillingPayload:
       type: object
-      required: [config, today, period_days, period_summary, daily]
+      required: [config, today, period_days, period_summary, daily, unit_economics]
       properties:
         config: { $ref: "#/components/schemas/AdminAiBudgetConfigPayload" }
         today: { $ref: "#/components/schemas/AdminAiDailyBillingItem" }
@@ -4504,6 +4571,7 @@ components:
         daily:
           type: array
           items: { $ref: "#/components/schemas/AdminAiDailyBillingItem" }
+        unit_economics: { $ref: "#/components/schemas/AdminAiUnitEconomicsDto" }
 
     AdminAiBudgetConfigApiResponse:
       allOf:
@@ -5327,6 +5395,10 @@ components:
         status: { type: string, enum: [healthy, degraded, cooldown] }
         last_fetched_at: { type: string, format: date-time, nullable: true }
         recent_event_count_7d: { type: integer }
+        run_count_7d: { type: integer }
+        fetch_success_rate_7d: { type: number, nullable: true }
+        effective_cluster_rate_7d: { type: number, nullable: true }
+        inserted_articles_7d: { type: integer }
 
     SourceDirectoryPayload:
       type: object

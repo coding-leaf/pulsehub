@@ -17,6 +17,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -124,6 +125,9 @@ public class DiscoveryService {
             }
         }
 
+        Map<String, SourceRunAgg> runAggBySourceId = aggregatePipelineRuns7d(sevenDaysAgo);
+        Map<String, SourceArticleAgg> articleAggBySourceId = aggregateRawArticles7d(sevenDaysAgo);
+
         Instant now = Instant.now();
         List<SourceDirectoryItem> items = new ArrayList<>();
         for (Document doc : sourceDocs) {
@@ -131,6 +135,7 @@ public class DiscoveryService {
             if (name.isBlank() || BuiltInSensitiveWordGuard.hasHardBlockSignal(name, rules)) {
                 continue;
             }
+            String sourceId = BsonDocumentUtils.asString(doc.get("source_id"), "");
             String circuitState = BsonDocumentUtils.asString(doc.get("circuit_state"), "closed");
             int failureCount = BsonDocumentUtils.toInt(doc.get("failure_count"), 0);
             Instant circuitOpenUntil = BsonDocumentUtils.toInstant(doc.get("circuit_open_until"));
@@ -145,19 +150,116 @@ public class DiscoveryService {
                 status = "healthy";
             }
 
+            SourceRunAgg runAgg = runAggBySourceId.get(sourceId);
+            long runCount7d = runAgg != null ? runAgg.runCount : 0L;
+            long insertedArticles7d = runAgg != null ? runAgg.insertedTotal : 0L;
+            Double fetchSuccessRate7d = runCount7d > 0L
+                    ? round1((runAgg.okRuns * 100.0) / runCount7d)
+                    : null;
+
+            SourceArticleAgg articleAgg = articleAggBySourceId.get(sourceId);
+            Double effectiveClusterRate7d = (articleAgg != null && articleAgg.total > 0L)
+                    ? round1((articleAgg.clusteredPassed * 100.0) / articleAgg.total)
+                    : null;
+
             items.add(new SourceDirectoryItem(
-                    BsonDocumentUtils.asString(doc.get("source_id"), ""),
+                    sourceId,
                     BuiltInSensitiveWordGuard.sanitizeLeaderNames(name),
                     BsonDocumentUtils.asString(doc.get("default_channel_key"), ""),
                     BsonDocumentUtils.asString(doc.get("region"), "domestic"),
                     BsonDocumentUtils.asString(doc.get("connector_type"), "rss"),
                     status,
                     BsonDocumentUtils.toInstant(doc.get("last_fetched_at")),
-                    countBySourceName.getOrDefault(name, 0L)
+                    countBySourceName.getOrDefault(name, 0L),
+                    runCount7d,
+                    fetchSuccessRate7d,
+                    effectiveClusterRate7d,
+                    insertedArticles7d
             ));
         }
 
         return new SourceDirectoryResponse(List.copyOf(items), items.size());
+    }
+
+    private Map<String, SourceRunAgg> aggregatePipelineRuns7d(Instant sevenDaysAgo) {
+        // Partial projection MUST map to org.bson.Document (database-guidelines §1.4).
+        Query runQuery = Query.query(Criteria.where("started_at").gte(Date.from(sevenDaysAgo)));
+        runQuery.fields().include("sources_stats");
+        List<Document> runDocs = mongoTemplate.find(runQuery, Document.class, "pipeline_runs");
+        if (runDocs == null || runDocs.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, SourceRunAgg> result = new HashMap<>();
+        for (Document runDoc : runDocs) {
+            if (runDoc == null) {
+                continue;
+            }
+            Object rawStats = runDoc.get("sources_stats");
+            if (!(rawStats instanceof List<?> statsList)) {
+                continue;
+            }
+            for (Object entry : statsList) {
+                if (!(entry instanceof Map<?, ?> stat)) {
+                    continue;
+                }
+                String sourceId = BsonDocumentUtils.asString(stat.get("source_id"), "").trim();
+                if (sourceId.isEmpty()) {
+                    continue;
+                }
+                SourceRunAgg agg = result.computeIfAbsent(sourceId, k -> new SourceRunAgg());
+                agg.runCount++;
+                String runStatus = BsonDocumentUtils.asString(stat.get("status"), "").trim().toLowerCase(Locale.ROOT);
+                if ("ok".equals(runStatus) || "succeeded".equals(runStatus) || "success".equals(runStatus)) {
+                    agg.okRuns++;
+                }
+                long inserted = Math.max(0L, BsonDocumentUtils.toLong(stat.get("inserted"), 0L));
+                agg.insertedTotal += inserted;
+            }
+        }
+        return result;
+    }
+
+    private Map<String, SourceArticleAgg> aggregateRawArticles7d(Instant sevenDaysAgo) {
+        // Partial projection MUST map to org.bson.Document (database-guidelines §1.4).
+        Query articleQuery = Query.query(Criteria.where("fetched_at").gte(Date.from(sevenDaysAgo)));
+        articleQuery.fields().include("source_id").include("safety_status").include("cluster_id");
+        List<Document> articleDocs = mongoTemplate.find(articleQuery, Document.class, "raw_articles");
+        if (articleDocs == null || articleDocs.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, SourceArticleAgg> result = new HashMap<>();
+        for (Document doc : articleDocs) {
+            if (doc == null) {
+                continue;
+            }
+            String sourceId = BsonDocumentUtils.asString(doc.get("source_id"), "").trim();
+            if (sourceId.isEmpty()) {
+                continue;
+            }
+            SourceArticleAgg agg = result.computeIfAbsent(sourceId, k -> new SourceArticleAgg());
+            agg.total++;
+            String safetyStatus = BsonDocumentUtils.asString(doc.get("safety_status"), "");
+            String clusterId = BsonDocumentUtils.asString(doc.get("cluster_id"), "");
+            if (SafetyStatus.PASSED.getValue().equals(safetyStatus) && !clusterId.isBlank()) {
+                agg.clusteredPassed++;
+            }
+        }
+        return result;
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
+    }
+
+    private static final class SourceRunAgg {
+        private long runCount;
+        private long okRuns;
+        private long insertedTotal;
+    }
+
+    private static final class SourceArticleAgg {
+        private long total;
+        private long clusteredPassed;
     }
 
     public TopicHubResponse getTopicHub(String rawTopic, int requestedLimit) {

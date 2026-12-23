@@ -268,12 +268,49 @@ export interface AdminAiBillingPeriodSummary {
   breakdown: AdminAiOperationBreakdownItem[];
 }
 
+export type AdminAiUnitCostBasis = 'observed' | 'theoretical_baseline';
+
+export interface AdminAiOperationUnitCostDto {
+  operation: AdminAiOperationKey;
+  label: string;
+  calls: number;
+  avg_tokens_per_call: number;
+  avg_cost_usd_per_call: number;
+  avg_cost_cny_per_call: number;
+}
+
+export interface AdminAiProStressTestDto {
+  pro_monthly_price_cny: number;
+  daily_ai_qa_limit: number;
+  daily_radar_digest_limit: number;
+  qa_unit_cost_cny: number;
+  digest_unit_cost_cny: number;
+  report_unit_cost_cny: number;
+  typical_monthly_cost_cny: number;
+  typical_gross_margin_pct: number;
+  full_load_monthly_cost_cny: number;
+  full_load_gross_margin_pct: number;
+}
+
+export interface AdminAiUnitEconomicsDto {
+  period_days: number;
+  pro_monthly_price_cny: number;
+  active_pro_users: number;
+  total_reference_revenue_cny: number;
+  total_ai_cost_cny: number;
+  net_margin_cny: number;
+  cost_basis: AdminAiUnitCostBasis;
+  operation_unit_costs: AdminAiOperationUnitCostDto[];
+  pro_stress_test: AdminAiProStressTestDto;
+}
+
 export interface AdminAiBillingPayload {
   config: AdminAiBudgetConfigPayload;
   today: AdminAiDailyBillingItem;
   period_days: number;
   period_summary: AdminAiBillingPeriodSummary;
   daily: AdminAiDailyBillingItem[];
+  unit_economics?: AdminAiUnitEconomicsDto | null;
 }
 
 export type AdminBlockReason =

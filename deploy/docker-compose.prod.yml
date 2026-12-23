@@ -30,6 +30,7 @@ services:
     image: mongo:7.0
     container_name: pulsehub-prod-mongo
     restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "${MONGO_WT_CACHE_GB:-0.25}"]
     environment:
       MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-pulsehub}
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-pulsehub_admin}
@@ -55,7 +56,12 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-change-redis-password-in-prod}
-    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    command:
+      [
+        "sh",
+        "-c",
+        "exec redis-server --appendonly yes --maxmemory ${REDIS_MAXMEMORY:-192mb} --maxmemory-policy noeviction --requirepass \"$$REDIS_PASSWORD\"",
+      ]
     volumes:
       - pulsehub_prod_redis_data:/data
     networks:
@@ -96,6 +102,7 @@ services:
     restart: unless-stopped
     environment:
       API_PORT: 8080
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m}
       PULSEHUB_ENV: ${PULSEHUB_ENV:-prod}
       MONGODB_URI: ${PROD_MONGODB_URI:-mongodb://${MONGO_ROOT_USER:-pulsehub_admin}:${MONGO_ROOT_PASSWORD:-change-mongo-root-password-in-prod}@mongo:27017/${MONGO_DATABASE:-pulsehub}?authSource=admin}
       REDIS_HOST: redis

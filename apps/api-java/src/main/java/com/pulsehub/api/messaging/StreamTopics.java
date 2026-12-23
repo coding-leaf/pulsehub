@@ -12,6 +12,7 @@ public final class StreamTopics {
     public static final String RADAR_MATCHES = "pulse:radar_matches";
     public static final String OPS_COMMANDS = "pulse:ops_commands";
     public static final String AI_REQUESTS = "pulse:ai_requests";
+    public static final String REPORT_REQUESTS = "pulse:report_requests";
 
     public static final String CG_API_EVENTS = "cg-api-events";
     public static final String CG_API_NOTIFICATIONS = "cg-api-notifications";
@@ -19,6 +20,7 @@ public final class StreamTopics {
     public static final String CG_WORKER_RADARS = "cg-worker-radars";
     public static final String CG_WORKER_OPS = "cg-worker-ops";
     public static final String CG_WORKER_AI = "cg-worker-ai";
+    public static final String CG_WORKER_REPORTS = "cg-worker-reports";
     public static final String CG_ADMIN_OPS = "cg-admin-ops";
     public static final String CACHE_EVENTS_VER_PREFIX = "pulse:cache:events:ver:";
     public static final String RPC_REPLY_PREFIX = "pulse:rpc:reply:";

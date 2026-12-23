@@ -56,6 +56,9 @@ public final class IntelReportDtos {
             @JsonProperty("cost_usd") double costUsd,
             @JsonProperty("cost_cny") double costCny,
             @JsonProperty("active_share_count") long activeShareCount,
+            @JsonProperty("status") String status,
+            @JsonProperty("error_code") String errorCode,
+            @JsonProperty("error_message") String errorMessage,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_at") Instant updatedAt
     ) {
@@ -109,6 +112,9 @@ public final class IntelReportDtos {
             @JsonProperty("cost_cny") double costCny,
             @JsonProperty("redacted_event_count") int redactedEventCount,
             @JsonProperty("redacted_notice") String redactedNotice,
+            @JsonProperty("status") String status,
+            @JsonProperty("error_code") String errorCode,
+            @JsonProperty("error_message") String errorMessage,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_at") Instant updatedAt
     ) {

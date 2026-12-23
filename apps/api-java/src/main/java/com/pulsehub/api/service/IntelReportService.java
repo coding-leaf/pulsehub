@@ -1,5 +1,7 @@
 package com.pulsehub.api.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.IntelReportDtos.CreateReportShareRequest;
 import com.pulsehub.api.api.dto.IntelReportDtos.CreateReportShareResponse;
 import com.pulsehub.api.api.dto.IntelReportDtos.DeleteReportResponse;
@@ -25,13 +27,14 @@ import com.pulsehub.api.domain.IntelReportDocument;
 import com.pulsehub.api.domain.IntelReportDocument.ReportBulletPoint;
 import com.pulsehub.api.domain.IntelReportDocument.ReportCitation;
 import com.pulsehub.api.domain.IntelReportDocument.ReportSection;
+import com.pulsehub.api.domain.QuotaUsageDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.ReportShareDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.UserDocument;
-import com.pulsehub.api.messaging.AiRpcClient;
-import com.pulsehub.api.messaging.AiRpcClient.IntelReportRpcData;
-import com.pulsehub.api.messaging.AiRpcClient.IntelReportRpcRequest;
+import com.pulsehub.api.messaging.RedisStreamPublisher;
+import com.pulsehub.api.messaging.StreamEnvelope;
+import com.pulsehub.api.messaging.StreamTopics;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
@@ -54,6 +57,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +98,8 @@ public class IntelReportService {
     private static final int MIN_PASSCODE_LENGTH = 4;
     private static final int MAX_PASSCODE_LENGTH = 32;
     private static final int MAX_SHARE_EXPIRY_DAYS = 365;
+    static final Duration STALE_JOB_THRESHOLD = Duration.ofMinutes(5);
+    static final String QUEUE_UNAVAILABLE_MESSAGE = "AI 任务队列暂时不可用，已退回本次额度，请稍后重试";
 
     private final IntelReportRepository reportRepository;
     private final ReportShareRepository shareRepository;
@@ -105,7 +111,8 @@ public class IntelReportService {
     private final EffectivePlanService effectivePlanService;
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
-    private final AiRpcClient aiRpcClient;
+    private final RedisStreamPublisher streamPublisher;
+    private final ObjectMapper objectMapper;
     private final MarkdownBriefRenderer markdownBriefRenderer;
     private final ComplianceLexiconService complianceLexiconService;
     private final MongoTemplate mongoTemplate;
@@ -123,7 +130,8 @@ public class IntelReportService {
             EffectivePlanService effectivePlanService,
             QuotaService quotaService,
             SlidingWindowRateLimiter rateLimiter,
-            AiRpcClient aiRpcClient,
+            RedisStreamPublisher streamPublisher,
+            ObjectMapper objectMapper,
             MarkdownBriefRenderer markdownBriefRenderer,
             ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
             MongoTemplate mongoTemplate
@@ -139,7 +147,8 @@ public class IntelReportService {
                 effectivePlanService,
                 quotaService,
                 rateLimiter,
-                aiRpcClient,
+                streamPublisher,
+                objectMapper,
                 markdownBriefRenderer,
                 complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
                 mongoTemplate
@@ -157,7 +166,8 @@ public class IntelReportService {
             EffectivePlanService effectivePlanService,
             QuotaService quotaService,
             SlidingWindowRateLimiter rateLimiter,
-            AiRpcClient aiRpcClient,
+            RedisStreamPublisher streamPublisher,
+            ObjectMapper objectMapper,
             MarkdownBriefRenderer markdownBriefRenderer,
             ComplianceLexiconService complianceLexiconService,
             MongoTemplate mongoTemplate
@@ -172,7 +182,8 @@ public class IntelReportService {
         this.effectivePlanService = effectivePlanService;
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
-        this.aiRpcClient = aiRpcClient;
+        this.streamPublisher = streamPublisher;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.markdownBriefRenderer = markdownBriefRenderer;
         this.complianceLexiconService = complianceLexiconService;
         this.mongoTemplate = mongoTemplate;
@@ -191,22 +202,32 @@ public class IntelReportService {
         DynamicRulesSnapshot rules = dynamicRules();
 
         List<ReportSummaryItem> items = docs.stream()
-                .map(doc -> new ReportSummaryItem(
-                        doc.reportId(),
-                        sanitizeHeaderText(doc.title(), rules, "专题研报"),
-                        doc.templateType(),
-                        doc.sourceMode(),
-                        doc.sourceRadarId(),
-                        doc.sourceEventIds() != null ? doc.sourceEventIds().size() : 0,
-                        sanitizeHeaderText(doc.executiveSummary(), rules, REDACTED_SUMMARY_FALLBACK),
-                        doc.model(),
-                        doc.totalTokens(),
-                        doc.costUsd(),
-                        doc.costCny(),
-                        activeShareCounts.getOrDefault(doc.reportId(), 0L),
-                        doc.createdAt(),
-                        doc.updatedAt()
-                ))
+                .map(doc -> {
+                    String status = doc.effectiveStatus();
+                    boolean completed = IntelReportDocument.STATUS_COMPLETED.equals(status);
+                    String summary = completed
+                            ? sanitizeHeaderText(doc.executiveSummary(), rules, REDACTED_SUMMARY_FALLBACK)
+                            : sanitizeOptionalSummary(doc.executiveSummary(), rules);
+                    return new ReportSummaryItem(
+                            doc.reportId(),
+                            sanitizeHeaderText(doc.title(), rules, "专题研报"),
+                            doc.templateType(),
+                            doc.sourceMode(),
+                            doc.sourceRadarId(),
+                            doc.sourceEventIds() != null ? doc.sourceEventIds().size() : 0,
+                            summary,
+                            doc.model(),
+                            doc.totalTokens(),
+                            doc.costUsd(),
+                            doc.costCny(),
+                            activeShareCounts.getOrDefault(doc.reportId(), 0L),
+                            status,
+                            doc.errorCode(),
+                            sanitizeErrorMessage(doc.errorMessage(), rules),
+                            doc.createdAt(),
+                            doc.updatedAt()
+                    );
+                })
                 .toList();
 
         return new ReportListResponse(items, safePage, safeSize, result.getTotalElements());
@@ -220,7 +241,7 @@ public class IntelReportService {
         String sourceMode = requireSourceMode(request.sourceMode());
         String focusNote = normalizeOptionalText(request.focusNote(), MAX_FOCUS_NOTE_LENGTH, "focus_note");
 
-        // Sensitive check BEFORE rate-limit, quota, and AI RPC.
+        // Sensitive check BEFORE rate-limit, quota, and queue enqueue.
         DynamicRulesSnapshot rules = dynamicRules();
         if (focusNote != null && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(focusNote, rules)) {
             throw new PulseHubException(
@@ -253,7 +274,7 @@ public class IntelReportService {
             }
         }
 
-        // Fail-Closed verification of EVERY requested event before rate-limit / quota / RPC.
+        // Fail-Closed verification of EVERY requested event before rate-limit / quota / enqueue.
         Set<String> blockedOrMissing = findBlockedOrMissingEventIds(resolvedEventIds, rules);
         if (!blockedOrMissing.isEmpty()) {
             throw new PulseHubException(
@@ -267,54 +288,125 @@ public class IntelReportService {
             rateLimiter.checkAllowed(RateLimitPolicies.REPORT_GENERATE, user.userId());
         }
         String effectivePlanTier = resolvePlanTier(user);
+        String quotaDay = null;
         if (quotaService != null) {
-            quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.RADAR_DIGESTS);
+            QuotaUsageDocument consumed = quotaService.consume(
+                    user.userId(), effectivePlanTier, QuotaMetric.RADAR_DIGESTS);
+            quotaDay = consumed != null ? consumed.day() : null;
         }
-
-        IntelReportRpcData rpcData = aiRpcClient.requestIntelReport(new IntelReportRpcRequest(
-                user.userId(),
-                templateType,
-                resolvedEventIds,
-                radarName,
-                focusNote,
-                null
-        ));
 
         Instant now = Instant.now();
         String reportId = "rpt_" + randomHex(6);
         String workspaceId = resolveWorkspaceId(user);
-        List<String> persistedEventIds = (rpcData.sourceEventIds() != null && !rpcData.sourceEventIds().isEmpty())
-                ? rpcData.sourceEventIds()
-                : resolvedEventIds;
+        String placeholderTitle = buildPlaceholderTitle(radarName, templateType);
 
         IntelReportDocument doc = new IntelReportDocument(
                 null,
                 reportId,
                 user.userId(),
                 workspaceId,
-                nonBlankOrDefault(rpcData.title(), "情报研报"),
+                placeholderTitle,
                 templateType,
                 sourceMode,
                 sourceRadarId,
-                List.copyOf(persistedEventIds),
+                List.copyOf(resolvedEventIds),
                 focusNote,
-                nonBlankOrDefault(rpcData.executiveSummary(), ""),
-                toDomainSections(rpcData.sections()),
-                toDomainBullets(rpcData.keyTakeaways()),
-                toDomainCitations(rpcData.citations()),
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
                 null,
-                nonBlankOrDefault(rpcData.model(), "unknown"),
-                Math.max(0, rpcData.promptTokens()),
-                Math.max(0, rpcData.completionTokens()),
-                Math.max(0, rpcData.totalTokens()),
-                Math.max(0.0, rpcData.costUsd()),
-                Math.max(0.0, rpcData.costCny()),
+                "",
+                0,
+                0,
+                0,
+                0.0,
+                0.0,
                 now,
                 now,
-                IntelReportDocument.CURRENT_SCHEMA_VERSION
+                IntelReportDocument.CURRENT_SCHEMA_VERSION,
+                IntelReportDocument.STATUS_QUEUED,
+                null,
+                null,
+                radarName,
+                quotaDay,
+                false
         );
         IntelReportDocument saved = reportRepository.save(doc);
+        publishReportRequestOrRollback(saved, user.userId(), quotaDay);
         return sanitizeReportForRead(saved, rules).detail();
+    }
+
+    public ReportDetailResponse retryReport(AuthenticatedUser user, String reportId) {
+        IntelReportDocument existing = requireOwnedReport(user.userId(), reportId);
+        Instant now = Instant.now();
+        Instant staleCutoff = now.minus(STALE_JOB_THRESHOLD);
+        if (!isRetryEligible(existing, staleCutoff)) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "该研报当前不可重试");
+        }
+
+        DynamicRulesSnapshot rules = dynamicRules();
+        if (existing.focusNote() != null
+                && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(existing.focusNote(), rules)) {
+            throw new PulseHubException(
+                    ErrorCode.CONTENT_MODERATION_BLOCKED,
+                    "输入内容「关注重点」包含受限或违规词汇，请修改后重试"
+            );
+        }
+        List<String> eventIds = existing.sourceEventIds();
+        if (eventIds == null || eventIds.isEmpty()) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "所选事件中包含已下线、未审校或受限内容，请重新选择");
+        }
+        Set<String> blockedOrMissing = findBlockedOrMissingEventIds(eventIds, rules);
+        if (!blockedOrMissing.isEmpty()) {
+            throw new PulseHubException(
+                    ErrorCode.BAD_REQUEST,
+                    "所选事件中包含已下线、未审校或受限内容，请重新选择"
+            );
+        }
+
+        if (rateLimiter != null) {
+            rateLimiter.checkAllowed(RateLimitPolicies.REPORT_GENERATE, user.userId());
+        }
+        String effectivePlanTier = resolvePlanTier(user);
+        String quotaDay = null;
+        if (quotaService != null) {
+            QuotaUsageDocument consumed = quotaService.consume(
+                    user.userId(), effectivePlanTier, QuotaMetric.RADAR_DIGESTS);
+            quotaDay = consumed != null ? consumed.day() : null;
+        }
+
+        Criteria retryableCriteria = new Criteria().orOperator(
+                Criteria.where("status").is(IntelReportDocument.STATUS_FAILED),
+                Criteria.where("status").in(IntelReportDocument.STATUS_QUEUED, IntelReportDocument.STATUS_GENERATING)
+                        .and("updated_at").lt(staleCutoff)
+        );
+        Query casQuery = Query.query(new Criteria().andOperator(
+                Criteria.where("report_id").is(existing.reportId()),
+                Criteria.where("user_id").is(user.userId()),
+                retryableCriteria
+        ));
+        Update casUpdate = new Update()
+                .set("status", IntelReportDocument.STATUS_QUEUED)
+                .set("error_code", null)
+                .set("error_message", null)
+                .set("quota_day", quotaDay)
+                .set("quota_refunded", false)
+                .set("updated_at", now);
+
+        IntelReportDocument requeued = mongoTemplate.findAndModify(
+                casQuery,
+                casUpdate,
+                FindAndModifyOptions.options().returnNew(true),
+                IntelReportDocument.class
+        );
+        if (requeued == null) {
+            refundQuotaSafely(user.userId(), quotaDay);
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "该研报当前不可重试");
+        }
+
+        publishReportRequestOrRollback(requeued, user.userId(), quotaDay);
+        return sanitizeReportForRead(requeued, rules).detail();
     }
 
     public ReportDetailResponse getReportDetail(AuthenticatedUser user, String reportId) {
@@ -327,6 +419,7 @@ public class IntelReportService {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "title or user_notes is required");
         }
         IntelReportDocument existing = requireOwnedReport(user.userId(), reportId);
+        requireCompletedReport(existing);
         DynamicRulesSnapshot rules = dynamicRules();
 
         String nextTitle = existing.title();
@@ -389,6 +482,7 @@ public class IntelReportService {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "only format=markdown is supported");
         }
         IntelReportDocument doc = requireOwnedReport(user.userId(), reportId);
+        requireCompletedReport(doc);
         ReportDetailResponse sanitized = sanitizeReportForRead(doc, dynamicRules()).detail();
         if (quotaService != null) {
             quotaService.consume(user.userId(), resolvePlanTier(user), QuotaMetric.EXPORTS);
@@ -412,6 +506,7 @@ public class IntelReportService {
             CreateReportShareRequest request
     ) {
         IntelReportDocument report = requireOwnedReport(user.userId(), reportId);
+        requireCompletedReport(report);
         Integer expiresInDays = request != null ? request.expiresInDays() : null;
         if (expiresInDays != null && (expiresInDays < 1 || expiresInDays > MAX_SHARE_EXPIRY_DAYS)) {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "expires_in_days must be between 1 and 365");
@@ -642,11 +737,15 @@ public class IntelReportService {
             }
         }
 
+        String status = doc.effectiveStatus();
+        boolean completed = IntelReportDocument.STATUS_COMPLETED.equals(status);
         String safeTitle = sanitizeHeaderText(doc.title(), rules, "专题研报");
-        String safeSummary = BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.executiveSummary(), rules)
-                ? REDACTED_SUMMARY_FALLBACK
-                : BuiltInSensitiveWordGuard.sanitizeLeaderNames(
-                        stripRemovedCitationRefs(doc.executiveSummary(), removedCiteIds));
+        String safeSummary = completed
+                ? (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.executiveSummary(), rules)
+                        ? REDACTED_SUMMARY_FALLBACK
+                        : BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                                stripRemovedCitationRefs(doc.executiveSummary(), removedCiteIds)))
+                : sanitizeOptionalSummary(doc.executiveSummary(), rules);
         String safeUserNotes = doc.userNotes() == null
                 ? null
                 : (BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.userNotes(), rules)
@@ -678,6 +777,9 @@ public class IntelReportService {
                 doc.costCny(),
                 redactedSourceCount,
                 redactedNotice,
+                status,
+                doc.errorCode(),
+                sanitizeErrorMessage(doc.errorMessage(), rules),
                 doc.createdAt(),
                 doc.updatedAt()
         );
@@ -954,48 +1056,6 @@ public class IntelReportService {
         );
     }
 
-    private static List<ReportBulletPoint> toDomainBullets(List<ReportBulletPointDto> dtos) {
-        if (dtos == null || dtos.isEmpty()) {
-            return List.of();
-        }
-        return dtos.stream()
-                .filter(d -> d != null && d.text() != null && !d.text().isBlank())
-                .map(d -> new ReportBulletPoint(d.text().trim(), d.citeId(), d.eventId()))
-                .toList();
-    }
-
-    private static List<ReportSection> toDomainSections(List<ReportSectionDto> dtos) {
-        if (dtos == null || dtos.isEmpty()) {
-            return List.of();
-        }
-        return dtos.stream()
-                .filter(d -> d != null)
-                .map(d -> new ReportSection(
-                        nonBlankOrDefault(d.heading(), "核心分析"),
-                        d.content() != null ? d.content().trim() : "",
-                        toDomainBullets(d.bulletPoints())
-                ))
-                .toList();
-    }
-
-    private static List<ReportCitation> toDomainCitations(List<ReportCitationDto> dtos) {
-        if (dtos == null || dtos.isEmpty()) {
-            return List.of();
-        }
-        return dtos.stream()
-                .filter(d -> d != null && d.citeId() != null && !d.citeId().isBlank())
-                .map(d -> new ReportCitation(
-                        d.citeId(),
-                        d.articleId(),
-                        d.eventId(),
-                        d.url(),
-                        d.sourceName(),
-                        d.title(),
-                        d.verbatimQuote()
-                ))
-                .toList();
-    }
-
     private static String requireTemplateType(String raw) {
         String normalized = raw == null ? "" : raw.trim();
         if (!VALID_TEMPLATES.contains(normalized)) {
@@ -1042,8 +1102,111 @@ public class IntelReportService {
         return trimmed;
     }
 
-    private static String nonBlankOrDefault(String value, String fallback) {
-        return (value == null || value.isBlank()) ? fallback : value.trim();
+    private void publishReportRequestOrRollback(IntelReportDocument doc, String userId, String quotaDay) {
+        try {
+            if (streamPublisher == null) {
+                throw new IllegalStateException("RedisStreamPublisher is not configured");
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("report_id", doc.reportId());
+            payload.put("user_id", userId);
+            payload.put("template_type", doc.templateType());
+            payload.put("event_ids", doc.sourceEventIds() != null ? doc.sourceEventIds() : List.of());
+            payload.put("radar_name", doc.radarName());
+            payload.put("focus_note", doc.focusNote());
+            payload.put("quota_day", quotaDay);
+            String payloadJson = objectMapper.writeValueAsString(payload);
+            StreamEnvelope envelope = StreamEnvelope.aiRequest("report.generate", null, payloadJson);
+            streamPublisher.publish(StreamTopics.REPORT_REQUESTS, envelope);
+        } catch (JsonProcessingException | RuntimeException ex) {
+            markQueuePublishFailed(doc.reportId(), userId);
+            refundQuotaSafely(userId, quotaDay);
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, QUEUE_UNAVAILABLE_MESSAGE, ex);
+        }
+    }
+
+    private void markQueuePublishFailed(String reportId, String userId) {
+        try {
+            if (mongoTemplate != null) {
+                mongoTemplate.updateFirst(
+                        Query.query(Criteria.where("report_id").is(reportId)
+                                .and("user_id").is(userId)),
+                        new Update()
+                                .set("status", IntelReportDocument.STATUS_FAILED)
+                                .set("error_code", ErrorCode.DEPENDENCY_UNAVAILABLE.name())
+                                .set("error_message", QUEUE_UNAVAILABLE_MESSAGE)
+                                .set("quota_refunded", true)
+                                .set("updated_at", Instant.now()),
+                        IntelReportDocument.class
+                );
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort status update; still refund quota and propagate 503.
+        }
+    }
+
+    private void refundQuotaSafely(String userId, String quotaDay) {
+        if (quotaService != null && quotaDay != null && !quotaDay.isBlank()) {
+            try {
+                quotaService.refund(userId, quotaDay, QuotaMetric.RADAR_DIGESTS);
+            } catch (RuntimeException ignored) {
+                // Avoid masking the primary failure response.
+            }
+        }
+    }
+
+    private static boolean isRetryEligible(IntelReportDocument doc, Instant staleCutoff) {
+        String status = doc.effectiveStatus();
+        if (IntelReportDocument.STATUS_FAILED.equals(status)) {
+            return true;
+        }
+        return (IntelReportDocument.STATUS_QUEUED.equals(status)
+                || IntelReportDocument.STATUS_GENERATING.equals(status))
+                && doc.updatedAt() != null
+                && doc.updatedAt().isBefore(staleCutoff);
+    }
+
+    private static void requireCompletedReport(IntelReportDocument doc) {
+        if (!IntelReportDocument.STATUS_COMPLETED.equals(doc.effectiveStatus())) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "仅已生成完成的研报支持该操作");
+        }
+    }
+
+    private static String buildPlaceholderTitle(String radarName, String templateType) {
+        String labelSource = (radarName != null && !radarName.isBlank())
+                ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(radarName.trim())
+                : templateLabel(templateType);
+        return labelSource + "（生成中…）";
+    }
+
+    private static String templateLabel(String templateType) {
+        if (templateType == null) {
+            return "专题研报";
+        }
+        return switch (templateType) {
+            case "weekly_brief" -> "周报简报";
+            case "competitor_watch" -> "竞品观察";
+            case "event_retrospective" -> "事件复盘";
+            case "policy_compliance" -> "政策合规";
+            default -> "专题研报";
+        };
+    }
+
+    private static String sanitizeOptionalSummary(String raw, DynamicRulesSnapshot rules) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return sanitizeHeaderText(raw, rules, REDACTED_SUMMARY_FALLBACK);
+    }
+
+    private static String sanitizeErrorMessage(String raw, DynamicRulesSnapshot rules) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(raw, rules)) {
+            return "研报生成失败，请稍后重试";
+        }
+        return BuiltInSensitiveWordGuard.sanitizeLeaderNames(raw);
     }
 
     private record SanitizedReportResult(ReportDetailResponse detail, boolean allSourceEventsBlocked) {

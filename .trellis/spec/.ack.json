@@ -3,9 +3,9 @@
     "specHash": "0236d07d96b444ab2e432c8f147611ec",
     "files": {
       "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "221e81da03f6f0dc3ee9ed182584664f",
-      "apps/worker-py/src/pulsehub_worker/storage/stores.py": "89cdd0650e81f0f67c641284513bbca5",
-      "contracts/mongodb-schema.md": "71a3c50434de63d58a160b6d69fb9fa9",
-      "contracts/redis-streams.md": "8a1e3e244e14feca573c0a4505e9a77e"
+      "apps/worker-py/src/pulsehub_worker/storage/stores.py": "eec32b7f44296e5198a9c2471247a586",
+      "contracts/mongodb-schema.md": "aa07d5a5e880d3396dbebc84fcb059f5",
+      "contracts/redis-streams.md": "2191bd08c187639c7275424fc625267d"
     }
   },
   ".trellis/spec/frontend/design-system.md": {

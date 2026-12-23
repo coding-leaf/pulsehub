@@ -75,7 +75,7 @@ class IntelReportControllerTest {
         when(reportService.listReports(any(), eq(1), eq(20))).thenReturn(new ReportListResponse(
                 List.of(new ReportSummaryItem(
                         "rpt_1", "周报标题", "weekly_brief", "events", null, 2,
-                        "摘要", "deepseek-chat", 1500, 0.001, 0.0072, 1L, now, now
+                        "摘要", "deepseek-chat", 1500, 0.001, 0.0072, 1L, "completed", null, null, now, now
                 )),
                 1, 20, 1L
         ));
@@ -85,14 +85,21 @@ class IntelReportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].report_id").value("rpt_1"))
                 .andExpect(jsonPath("$.data.items[0].cost_cny").value(0.0072))
-                .andExpect(jsonPath("$.data.items[0].active_share_count").value(1));
+                .andExpect(jsonPath("$.data.items[0].active_share_count").value(1))
+                .andExpect(jsonPath("$.data.items[0].status").value("completed"));
 
         ReportDetailResponse detail = new ReportDetailResponse(
                 "rpt_1", "周报标题", "weekly_brief", "events", null, List.of("evt_1"),
                 null, "摘要", List.of(), List.of(), List.of(), "我的批注",
-                "deepseek-chat", 1000, 500, 1500, 0.001, 0.0072, 0, null, now, now
+                "deepseek-chat", 1000, 500, 1500, 0.001, 0.0072, 0, null, "completed", null, null, now, now
         );
-        when(reportService.generateReport(any(), any())).thenReturn(detail);
+        ReportDetailResponse queuedDetail = new ReportDetailResponse(
+                "rpt_1", "周报简报（生成中…）", "weekly_brief", "events", null, List.of("evt_1"),
+                null, "", List.of(), List.of(), List.of(), null,
+                "", 0, 0, 0, 0.0, 0.0, 0, null, "queued", null, null, now, now
+        );
+        when(reportService.generateReport(any(), any())).thenReturn(queuedDetail);
+        when(reportService.retryReport(any(), eq("rpt_1"))).thenReturn(queuedDetail);
         when(reportService.getReportDetail(any(), eq("rpt_1"))).thenReturn(detail);
         when(reportService.updateReport(any(), eq("rpt_1"), any())).thenReturn(detail);
         when(reportService.deleteReport(any(), eq("rpt_1"))).thenReturn(new DeleteReportResponse(true, "rpt_1"));
@@ -103,9 +110,17 @@ class IntelReportControllerTest {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"template_type\":\"weekly_brief\",\"source_mode\":\"events\",\"event_ids\":[\"evt_1\"]}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.prompt_tokens").value(1000))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("queued"))
+                .andExpect(jsonPath("$.data.error_code").value(nullValue()))
+                .andExpect(jsonPath("$.data.error_message").value(nullValue()))
                 .andExpect(jsonPath("$.data.redacted_event_count").value(0));
+
+        mockMvc.perform(post("/api/v1/reports/rpt_1/retry")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.report_id").value("rpt_1"))
+                .andExpect(jsonPath("$.data.status").value("queued"));
 
         mockMvc.perform(patch("/api/v1/reports/rpt_1")
                         .header("Authorization", "Bearer " + token)

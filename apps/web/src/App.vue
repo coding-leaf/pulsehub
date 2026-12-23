@@ -31,6 +31,7 @@ const primaryNav: NavItem[] = [
   { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
   { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
   { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
+  { to: '/reports', label: '研报', matchPrefixes: ['/reports'], icon: 'document' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 
@@ -616,19 +617,19 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- Fixed Mobile Bottom 5-Tab Navigation (< 640px only) -->
+    <!-- Fixed Mobile Bottom Navigation (< 640px only) -->
     <nav
       aria-label="Primary"
       class="ph-no-print fixed inset-x-0 bottom-0 z-30 border-t border-[var(--ph-border)] bg-[var(--ph-surface)] pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
-      <div class="grid grid-cols-5">
+      <div class="grid grid-cols-6">
         <RouterLink
           v-for="item in primaryNav"
           :key="`mobile-${item.to}`"
           :to="item.to"
           :aria-current="isNavActive(item) ? 'page' : undefined"
           :class="[
-            'relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs transition-colors',
+            'relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-xs whitespace-nowrap transition-colors',
             isNavActive(item)
               ? 'bg-[var(--ph-accent-soft)]/60 font-semibold text-[var(--ph-accent)]'
               : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
@@ -675,6 +676,18 @@ onUnmounted(() => {
               aria-hidden="true"
             >
               <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-7-4-7 4V4z" />
+            </svg>
+            <svg
+              v-else-if="item.icon === 'document'"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6M8 13h8M8 17h6" />
             </svg>
             <svg
               v-else-if="item.icon === 'globe'"

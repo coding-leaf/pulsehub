@@ -152,6 +152,10 @@ class StorageContext:
     def saved_events(self) -> Any:
         return self.mongo_db["saved_events"]
 
+    @property
+    def intel_reports(self) -> Any:
+        return self.mongo_db["intel_reports"]
+
     def ensure_indexes_and_seeds(self) -> dict[str, Any]:
         """Idempotently create MongoDB indexes, Qdrant collections/indexes, and starter seeds."""
         self.mongo_store.ensure_indexes()

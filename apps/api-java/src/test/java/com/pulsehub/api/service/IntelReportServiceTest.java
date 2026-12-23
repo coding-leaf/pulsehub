@@ -9,15 +9,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.IntelReportDtos.CreateReportShareRequest;
 import com.pulsehub.api.api.dto.IntelReportDtos.CreateReportShareResponse;
 import com.pulsehub.api.api.dto.IntelReportDtos.DeleteReportResponse;
 import com.pulsehub.api.api.dto.IntelReportDtos.GenerateReportRequest;
 import com.pulsehub.api.api.dto.IntelReportDtos.PublicShareResponse;
-import com.pulsehub.api.api.dto.IntelReportDtos.ReportBulletPointDto;
 import com.pulsehub.api.api.dto.IntelReportDtos.ReportCitationDto;
 import com.pulsehub.api.api.dto.IntelReportDtos.ReportDetailResponse;
-import com.pulsehub.api.api.dto.IntelReportDtos.ReportSectionDto;
+import com.pulsehub.api.api.dto.IntelReportDtos.ReportListResponse;
+import com.pulsehub.api.api.dto.IntelReportDtos.UpdateReportRequest;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventClusterDocument;
@@ -26,11 +28,13 @@ import com.pulsehub.api.domain.IntelReportDocument;
 import com.pulsehub.api.domain.IntelReportDocument.ReportBulletPoint;
 import com.pulsehub.api.domain.IntelReportDocument.ReportCitation;
 import com.pulsehub.api.domain.IntelReportDocument.ReportSection;
+import com.pulsehub.api.domain.QuotaUsageDocument;
 import com.pulsehub.api.domain.ReportShareDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.UserDocument;
-import com.pulsehub.api.messaging.AiRpcClient;
-import com.pulsehub.api.messaging.AiRpcClient.IntelReportRpcData;
+import com.pulsehub.api.messaging.RedisStreamPublisher;
+import com.pulsehub.api.messaging.StreamEnvelope;
+import com.pulsehub.api.messaging.StreamTopics;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
@@ -49,6 +53,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
@@ -66,7 +72,8 @@ class IntelReportServiceTest {
     private EffectivePlanService effectivePlanService;
     private QuotaService quotaService;
     private SlidingWindowRateLimiter rateLimiter;
-    private AiRpcClient aiRpcClient;
+    private RedisStreamPublisher streamPublisher;
+    private ObjectMapper objectMapper;
     private MarkdownBriefRenderer markdownBriefRenderer;
     private MongoTemplate mongoTemplate;
     private IntelReportService service;
@@ -85,7 +92,8 @@ class IntelReportServiceTest {
         effectivePlanService = mock(EffectivePlanService.class);
         quotaService = mock(QuotaService.class);
         rateLimiter = mock(SlidingWindowRateLimiter.class);
-        aiRpcClient = mock(AiRpcClient.class);
+        streamPublisher = mock(RedisStreamPublisher.class);
+        objectMapper = new ObjectMapper();
         markdownBriefRenderer = new MarkdownBriefRenderer();
         mongoTemplate = mock(MongoTemplate.class);
 
@@ -94,6 +102,9 @@ class IntelReportServiceTest {
                 "m1", "usr_1", "ws_1", "alice@pulsehub.local", "Alice", "hash",
                 "user", "pro", List.of(), null, "active", Instant.now(), Instant.now(), "1.0"
         )));
+        when(quotaService.consume("usr_1", "pro", QuotaMetric.RADAR_DIGESTS)).thenReturn(new QuotaUsageDocument(
+                "q1", "usr_1", "2026-12-23", "radar_digests", 1, 20, Instant.now(), "1.0"
+        ));
         when(reportRepository.save(any(IntelReportDocument.class))).thenAnswer(inv -> inv.getArgument(0));
         when(shareRepository.save(any(ReportShareDocument.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -108,7 +119,8 @@ class IntelReportServiceTest {
                 effectivePlanService,
                 quotaService,
                 rateLimiter,
-                aiRpcClient,
+                streamPublisher,
+                objectMapper,
                 markdownBriefRenderer,
                 (ComplianceLexiconService) null,
                 mongoTemplate
@@ -116,32 +128,11 @@ class IntelReportServiceTest {
     }
 
     @Test
-    void generateReportPersistsRealTokenAndCostMetrics() {
+    void generateReportEnqueuesAsyncJobAndPublishesStreamEnvelope() throws Exception {
         EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
         EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
         when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
         when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
-
-        when(aiRpcClient.requestIntelReport(any())).thenReturn(new IntelReportRpcData(
-                "本周半导体产业链研报",
-                "总结多源半导体产能变化。",
-                List.of(new ReportSectionDto(
-                        "核心动态",
-                        "晶圆厂扩产节奏趋于稳定 [A1-S1]。",
-                        List.of(new ReportBulletPointDto("产能利用率回升", "A1-S1", "evt_1"))
-                )),
-                List.of(new ReportBulletPointDto("关注设备端交付周期", "A1-S1", "evt_1")),
-                List.of(new ReportCitationDto(
-                        "A1-S1", "art_1", "evt_1", "https://example.com/1", "权威科技媒体", "芯片动态", "产能利用率回升至85%。"
-                )),
-                List.of("evt_1"),
-                "deepseek-chat",
-                1200,
-                800,
-                2000,
-                0.001204,
-                0.008669
-        ));
 
         ReportDetailResponse res = service.generateReport(user, new GenerateReportRequest(
                 "weekly_brief", "events", List.of("evt_1"), null, "重点关注设备交付"
@@ -154,20 +145,59 @@ class IntelReportServiceTest {
         verify(reportRepository).save(captor.capture());
         IntelReportDocument saved = captor.getValue();
         assertThat(saved.reportId()).startsWith("rpt_");
-        assertThat(saved.model()).isEqualTo("deepseek-chat");
-        assertThat(saved.promptTokens()).isEqualTo(1200);
-        assertThat(saved.completionTokens()).isEqualTo(800);
-        assertThat(saved.totalTokens()).isEqualTo(2000);
-        assertThat(saved.costUsd()).isEqualTo(0.001204);
-        assertThat(saved.costCny()).isEqualTo(0.008669);
+        assertThat(saved.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+        assertThat(saved.title()).isEqualTo("周报简报（生成中…）");
+        assertThat(saved.quotaDay()).isEqualTo("2026-12-23");
+        assertThat(saved.quotaRefunded()).isFalse();
+        assertThat(saved.executiveSummary()).isEmpty();
+        assertThat(saved.sections()).isEmpty();
+        assertThat(saved.keyTakeaways()).isEmpty();
+        assertThat(saved.citations()).isEmpty();
+        assertThat(saved.model()).isEmpty();
+        assertThat(saved.totalTokens()).isZero();
+        assertThat(saved.costUsd()).isZero();
+        assertThat(saved.costCny()).isZero();
 
-        assertThat(res.redactedEventCount()).isZero();
-        assertThat(res.redactedNotice()).isNull();
-        assertThat(res.citations()).hasSize(1);
+        ArgumentCaptor<StreamEnvelope> envCaptor = ArgumentCaptor.forClass(StreamEnvelope.class);
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), envCaptor.capture());
+        StreamEnvelope envelope = envCaptor.getValue();
+        assertThat(envelope.eventType()).isEqualTo("report.generate");
+        JsonNode payload = objectMapper.readTree(envelope.payload());
+        assertThat(payload.get("report_id").asText()).isEqualTo(saved.reportId());
+        assertThat(payload.get("user_id").asText()).isEqualTo("usr_1");
+        assertThat(payload.get("template_type").asText()).isEqualTo("weekly_brief");
+        assertThat(payload.get("event_ids").get(0).asText()).isEqualTo("evt_1");
+        assertThat(payload.get("focus_note").asText()).isEqualTo("重点关注设备交付");
+        assertThat(payload.get("quota_day").asText()).isEqualTo("2026-12-23");
+
+        assertThat(res.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+        assertThat(res.executiveSummary()).isEmpty();
+        assertThat(res.errorCode()).isNull();
+        assertThat(res.errorMessage()).isNull();
     }
 
     @Test
-    void generateReportRejectsBlockedEventsBeforeQuotaOrRpc() {
+    void generateReportMarksFailedAndRefundsQuotaWhenPublishThrows() {
+        EventDocument evt1 = sampleEvent("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        EventClusterDocument cl1 = sampleCluster("evt_1", SafetyStatus.PASSED.getValue(), "芯片供应链动态");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+        when(streamPublisher.publish(eq(StreamTopics.REPORT_REQUESTS), any(StreamEnvelope.class)))
+                .thenThrow(new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "Redis down"));
+
+        assertThatThrownBy(() -> service.generateReport(user, new GenerateReportRequest(
+                "weekly_brief", "events", List.of("evt_1"), null, null
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.DEPENDENCY_UNAVAILABLE));
+
+        verify(mongoTemplate).updateFirst(any(Query.class), any(Update.class), eq(IntelReportDocument.class));
+        verify(quotaService).refund("usr_1", "2026-12-23", QuotaMetric.RADAR_DIGESTS);
+    }
+
+    @Test
+    void generateReportRejectsBlockedEventsBeforeQuotaOrPublish() {
         EventClusterDocument blockedCluster = sampleCluster("evt_bad", SafetyStatus.BLOCKED.getValue(), "违规标题");
         when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(blockedCluster));
         when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of());
@@ -180,7 +210,130 @@ class IntelReportServiceTest {
 
         verify(rateLimiter, never()).checkAllowed(any(), any());
         verify(quotaService, never()).consume(any(), any(), any());
-        verify(aiRpcClient, never()).requestIntelReport(any());
+        verify(streamPublisher, never()).publish(any(), any());
+    }
+
+    @Test
+    void retryReportAllowedForFailedAndStaleGeneratingAndRefundsOnCasMiss() {
+        EventDocument evt1 = sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        EventClusterDocument cl1 = sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件");
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(cl1));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(evt1));
+
+        Instant now = Instant.now();
+        IntelReportDocument failed = reportWithStatus("rpt_fail", IntelReportDocument.STATUS_FAILED, now, "PARSE_TRUNCATED", "截断失败");
+        IntelReportDocument requeued = reportWithStatus("rpt_fail", IntelReportDocument.STATUS_QUEUED, now, null, null);
+        when(reportRepository.findByReportIdAndUserId("rpt_fail", "usr_1")).thenReturn(Optional.of(failed));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(IntelReportDocument.class)))
+                .thenReturn(requeued);
+
+        ReportDetailResponse res = service.retryReport(user, "rpt_fail");
+        assertThat(res.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+        assertThat(res.errorCode()).isNull();
+        verify(streamPublisher).publish(eq(StreamTopics.REPORT_REQUESTS), any(StreamEnvelope.class));
+
+        // Stale generating (> 5m) is eligible
+        IntelReportDocument staleGen = reportWithStatus(
+                "rpt_stale", IntelReportDocument.STATUS_GENERATING, now.minus(Duration.ofMinutes(6)), null, null);
+        IntelReportDocument staleRequeued = reportWithStatus(
+                "rpt_stale", IntelReportDocument.STATUS_QUEUED, now, null, null);
+        when(reportRepository.findByReportIdAndUserId("rpt_stale", "usr_1")).thenReturn(Optional.of(staleGen));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(IntelReportDocument.class)))
+                .thenReturn(staleRequeued);
+
+        ReportDetailResponse staleRes = service.retryReport(user, "rpt_stale");
+        assertThat(staleRes.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
+
+        // Concurrent CAS miss refunds quota
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class),
+                eq(IntelReportDocument.class)))
+                .thenReturn(null);
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_fail"))
+                .isInstanceOf(PulseHubException.class)
+                .satisfies(ex -> assertThat(((PulseHubException) ex).getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+        verify(quotaService).refund("usr_1", "2026-12-23", QuotaMetric.RADAR_DIGESTS);
+    }
+
+    @Test
+    void retryReportRejectsCompletedAndFreshGenerating() {
+        Instant now = Instant.now();
+        IntelReportDocument completed = sampleReport(List.of("evt_ok"));
+        IntelReportDocument freshGenerating = reportWithStatus(
+                "rpt_gen", IntelReportDocument.STATUS_GENERATING, now.minus(Duration.ofMinutes(2)), null, null);
+        when(reportRepository.findByReportIdAndUserId("rpt_done", "usr_1")).thenReturn(Optional.of(completed));
+        when(reportRepository.findByReportIdAndUserId("rpt_gen", "usr_1")).thenReturn(Optional.of(freshGenerating));
+
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_done"))
+                .isInstanceOf(PulseHubException.class)
+                .hasMessageContaining("不可重试");
+        assertThatThrownBy(() -> service.retryReport(user, "rpt_gen"))
+                .isInstanceOf(PulseHubException.class)
+                .hasMessageContaining("不可重试");
+
+        verify(quotaService, never()).consume(any(), any(), any());
+        verify(streamPublisher, never()).publish(any(), any());
+    }
+
+    @Test
+    void nonCompletedReportsRejectEditExportAndCreateShare() {
+        Instant now = Instant.now();
+        for (String status : List.of(
+                IntelReportDocument.STATUS_QUEUED,
+                IntelReportDocument.STATUS_GENERATING,
+                IntelReportDocument.STATUS_FAILED)) {
+            IntelReportDocument doc = reportWithStatus("rpt_" + status, status, now, null, null);
+            when(reportRepository.findByReportIdAndUserId("rpt_" + status, "usr_1")).thenReturn(Optional.of(doc));
+
+            assertThatThrownBy(() -> service.updateReport(user, "rpt_" + status, new UpdateReportRequest("新标题", null)))
+                    .isInstanceOf(PulseHubException.class)
+                    .hasMessageContaining("仅已生成完成的研报支持该操作");
+            assertThatThrownBy(() -> service.exportReportMarkdown(user, "rpt_" + status, "markdown"))
+                    .isInstanceOf(PulseHubException.class)
+                    .hasMessageContaining("仅已生成完成的研报支持该操作");
+            assertThatThrownBy(() -> service.createShare(user, "rpt_" + status, new CreateReportShareRequest(7, null)))
+                    .isInstanceOf(PulseHubException.class)
+                    .hasMessageContaining("仅已生成完成的研报支持该操作");
+        }
+        verify(quotaService, never()).consume(eq("usr_1"), any(), eq(QuotaMetric.EXPORTS));
+    }
+
+    @Test
+    void legacyNullStatusDocumentTreatedAsCompletedAndEmptyQueuedSummaryPreserved() {
+        Instant now = Instant.parse("2026-12-23T08:00:00Z");
+        IntelReportDocument legacyNullStatus = new IntelReportDocument(
+                "m_leg", "rpt_legacy", "usr_1", "ws_1", "历史研报", "weekly_brief", "events", null,
+                List.of("evt_ok"), null, "历史摘要", List.of(), List.of(), List.of(), null,
+                "deepseek-chat", 100, 100, 200, 0.001, 0.007, now, now, "1.0",
+                null, null, null, null, null, false
+        );
+        IntelReportDocument queuedEmpty = reportWithStatus("rpt_q", IntelReportDocument.STATUS_QUEUED, now, null, null);
+
+        assertThat(legacyNullStatus.effectiveStatus()).isEqualTo(IntelReportDocument.STATUS_COMPLETED);
+
+        when(reportRepository.findByUserIdOrderByUpdatedAtDesc(eq("usr_1"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(legacyNullStatus, queuedEmpty)));
+        when(shareRepository.findByReportIdInAndStatus(any(), eq(ReportShareDocument.STATUS_ACTIVE)))
+                .thenReturn(List.of());
+
+        ReportListResponse list = service.listReports(user, 1, 20);
+        assertThat(list.items()).hasSize(2);
+        assertThat(list.items().get(0).status()).isEqualTo("completed");
+        assertThat(list.items().get(0).executiveSummary()).isEqualTo("历史摘要");
+        assertThat(list.items().get(1).status()).isEqualTo("queued");
+        assertThat(list.items().get(1).executiveSummary()).isEmpty();
+
+        when(reportRepository.findByReportIdAndUserId("rpt_legacy", "usr_1")).thenReturn(Optional.of(legacyNullStatus));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件")));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed")))
+                .thenReturn(List.of(sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件")));
+
+        ReportDetailResponse detail = service.getReportDetail(user, "rpt_legacy");
+        assertThat(detail.status()).isEqualTo("completed");
+        String md = service.exportReportMarkdown(user, "rpt_legacy", "markdown");
+        assertThat(md).contains("历史研报");
     }
 
     @Test
@@ -337,6 +490,47 @@ class IntelReportServiceTest {
                 Instant.parse("2026-12-23T08:00:00Z"),
                 Instant.parse("2026-12-23T08:00:00Z"),
                 "1.0"
+        );
+    }
+
+    private static IntelReportDocument reportWithStatus(
+            String reportId,
+            String status,
+            Instant updatedAt,
+            String errorCode,
+            String errorMessage
+    ) {
+        return new IntelReportDocument(
+                "m_" + reportId,
+                reportId,
+                "usr_1",
+                "ws_1",
+                "周报简报（生成中…）",
+                "weekly_brief",
+                "events",
+                null,
+                List.of("evt_ok"),
+                null,
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                "",
+                0,
+                0,
+                0,
+                0.0,
+                0.0,
+                updatedAt,
+                updatedAt,
+                "1.0",
+                status,
+                errorCode,
+                errorMessage,
+                null,
+                "2026-12-23",
+                false
         );
     }
 

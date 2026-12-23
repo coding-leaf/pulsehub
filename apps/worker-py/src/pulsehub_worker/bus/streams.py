@@ -37,6 +37,7 @@ from pulsehub_worker.bus.keys import (
     CONSUMER_GROUP_AI,
     CONSUMER_GROUP_OPS,
     CONSUMER_GROUP_RADARS,
+    CONSUMER_GROUP_REPORTS,
     CONSUMER_GROUP_SYNTHESIS,
     GROUP_AI_REQUESTS,
     RETRY_HASH_PREFIX,
@@ -46,6 +47,7 @@ from pulsehub_worker.bus.keys import (
     STREAM_OPS_COMMANDS,
     STREAM_RADAR_MATCHES,
     STREAM_RADAR_SYNC,
+    STREAM_REPORT_REQUESTS,
     STREAM_SUMMARY_COMPLETED,
     STREAM_SUMMARY_REQUESTS,
     WORKER_HEARTBEAT_KEY_PREFIX,
@@ -182,6 +184,50 @@ def consume_ops_commands(
     )
 
 
+def _make_report_handler(
+    stores: Any,
+    llm: Any,
+) -> Callable[[StreamEnvelope], None]:
+    from pulsehub_worker.ai.report_engine import IntelReportRequest, process_async_intel_report
+
+    def _handle(envelope: StreamEnvelope) -> None:
+        if envelope.event_type != "report.generate":
+            logger.warning(
+                "Ignoring unexpected event_type=%s on %s",
+                envelope.event_type,
+                STREAM_REPORT_REQUESTS,
+            )
+            return
+        req = IntelReportRequest.model_validate(envelope.payload_dict())
+        process_async_intel_report(stores, req, llm=llm)
+
+    return _handle
+
+
+def consume_report_requests(
+    stores: Any,
+    llm: Any = None,
+    *,
+    consumer_name: str = "worker-1",
+    count: int = 10,
+    block_ms: int = 1000,
+    min_idle_ms: int = 180_000,
+    max_iterations: int | None = None,
+) -> ConsumeStats:
+    """Consume pulse:report_requests via Consumer Group, XACK on success, DLQ after 3 failures."""
+    return consume_stream(
+        stores.redis,
+        STREAM_REPORT_REQUESTS,
+        CONSUMER_GROUP_REPORTS,
+        _make_report_handler(stores, llm),
+        consumer_name=consumer_name,
+        count=count,
+        block_ms=block_ms,
+        min_idle_ms=min_idle_ms,
+        max_iterations=max_iterations,
+    )
+
+
 def consume_worker_streams(
     stores: Any,
     llm: Any,
@@ -194,13 +240,14 @@ def consume_worker_streams(
     min_idle_ms: int = 60_000,
     max_iterations: int | None = None,
 ) -> dict[str, ConsumeStats]:
-    """Single-process alternating poller for summary_requests, radar_sync, and optional ops_commands."""
+    """Single-process alternating poller for summary_requests, radar_sync, report_requests, and optional ops_commands."""
     from pulsehub_worker.pipeline.radar_matcher import sync_radar_rule
 
     redis_client = stores.redis
     groups_ready = {
         STREAM_SUMMARY_REQUESTS: False,
         STREAM_RADAR_SYNC: False,
+        STREAM_REPORT_REQUESTS: False,
     }
     if ops_handler is not None:
         groups_ready[STREAM_OPS_COMMANDS] = False
@@ -212,18 +259,24 @@ def consume_worker_streams(
         if not groups_ready[STREAM_RADAR_SYNC]:
             _ensure_consumer_group(redis_client, STREAM_RADAR_SYNC, CONSUMER_GROUP_RADARS)
             groups_ready[STREAM_RADAR_SYNC] = True
+        if not groups_ready[STREAM_REPORT_REQUESTS]:
+            _ensure_consumer_group(redis_client, STREAM_REPORT_REQUESTS, CONSUMER_GROUP_REPORTS)
+            groups_ready[STREAM_REPORT_REQUESTS] = True
         if ops_handler is not None and not groups_ready[STREAM_OPS_COMMANDS]:
             _ensure_consumer_group(redis_client, STREAM_OPS_COMMANDS, CONSUMER_GROUP_OPS)
             groups_ready[STREAM_OPS_COMMANDS] = True
 
     handle_summary = _make_summary_handler(stores, llm, embedder=embedder)
+    handle_report = _make_report_handler(stores, llm)
 
     def _handle_radar(envelope: StreamEnvelope) -> None:
         sync_radar_rule(stores, envelope, embedder=embedder)
 
     summary_stats = ConsumeStats()
     radar_stats = ConsumeStats()
+    report_stats = ConsumeStats()
     ops_stats = ConsumeStats()
+    report_min_idle_ms = max(min_idle_ms, 180_000)
     iteration = 0
     last_heartbeat_mono: float | None = None
     heartbeat_interval_seconds = 30.0
@@ -260,6 +313,17 @@ def consume_worker_streams(
                 min_idle_ms=min_idle_ms,
                 stats=radar_stats,
             )
+            _poll_stream_once(
+                redis_client,
+                STREAM_REPORT_REQUESTS,
+                CONSUMER_GROUP_REPORTS,
+                handle_report,
+                consumer_name=consumer_name,
+                count=count,
+                block_ms=block_ms,
+                min_idle_ms=report_min_idle_ms,
+                stats=report_stats,
+            )
             if ops_handler is not None:
                 _poll_stream_once(
                     redis_client,
@@ -280,7 +344,11 @@ def consume_worker_streams(
             if max_iterations is None or iteration < max_iterations:
                 time.sleep(0.5)
 
-    results = {"summary_requests": summary_stats, "radar_sync": radar_stats}
+    results = {
+        "summary_requests": summary_stats,
+        "radar_sync": radar_stats,
+        "report_requests": report_stats,
+    }
     if ops_handler is not None:
         results["ops_commands"] = ops_stats
     return results
@@ -293,6 +361,7 @@ __all__ = [
     "CONSUMER_GROUP_AI",
     "CONSUMER_GROUP_OPS",
     "CONSUMER_GROUP_RADARS",
+    "CONSUMER_GROUP_REPORTS",
     "CONSUMER_GROUP_SYNTHESIS",
     "CURRENT_SCHEMA_VERSION",
     "ConsumeStats",
@@ -308,6 +377,7 @@ __all__ = [
     "STREAM_OPS_COMMANDS",
     "STREAM_RADAR_MATCHES",
     "STREAM_RADAR_SYNC",
+    "STREAM_REPORT_REQUESTS",
     "STREAM_SUMMARY_COMPLETED",
     "STREAM_SUMMARY_REQUESTS",
     "StreamEnvelope",
@@ -324,6 +394,7 @@ __all__ = [
     "consume_ai_requests_once",
     "consume_ops_commands",
     "consume_radar_sync",
+    "consume_report_requests",
     "consume_stream",
     "consume_summary_requests",
     "consume_worker_streams",

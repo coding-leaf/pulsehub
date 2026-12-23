@@ -35,6 +35,7 @@ class DeepSeekLlmClient:
         self.settings = settings
         self._client: Any | None = None
         self.last_usage: dict[str, int] | None = None
+        self.last_finish_reason: str | None = None
 
     @property
     def stage1_max_tokens(self) -> int:
@@ -51,6 +52,7 @@ class DeepSeekLlmClient:
             self._client = OpenAI(
                 base_url=self.settings.deepseek_base_url,
                 api_key=self.settings.deepseek_api_key or "missing-key",
+                timeout=90.0,
             )
         return self._client
 
@@ -64,6 +66,7 @@ class DeepSeekLlmClient:
         max_tokens: int | None = None,
     ) -> str | dict[str, Any]:
         self.last_usage = None
+        self.last_finish_reason = None
         client = self._get_client()
         resolved_max_tokens = (
             max_tokens if max_tokens is not None else self.settings.stage1_max_tokens
@@ -87,7 +90,11 @@ class DeepSeekLlmClient:
                 "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
                 "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
             }
-        return response.choices[0].message.content or "{}"
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            return "{}"
+        self.last_finish_reason = getattr(choices[0], "finish_reason", None)
+        return choices[0].message.content or "{}"
 
 
 def parse_json_object(raw: str | dict[str, Any]) -> dict[str, Any]:

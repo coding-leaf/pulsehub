@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 MAX_REPORT_EVENTS = 20
 MAX_REPORT_ARTICLES = 24
-REPORT_MAX_TOKENS = 2200
+REPORT_MAX_TOKENS = 6144
 
 VALID_TEMPLATE_TYPES = (
     "weekly_brief",
@@ -50,6 +51,15 @@ SENSITIVE_BLOCKED_MESSAGE = "补充关注点或主题包含受限敏感内容，
 INSUFFICIENT_EVIDENCE_MESSAGE = "所选事件暂无可核验的已放行报道素材，无法生成研报。"
 BUDGET_EXCEEDED_MESSAGE = "今日 AI 解读额度已用完，明天将自动恢复，欢迎届时再试。"
 SAFETY_BLOCKED_MESSAGE = "研报内容涉及投顾或敏感合规限制，暂无法输出，请调整素材或关注点后重试。"
+PARSE_TRUNCATED_MESSAGE = "研报内容较长导致结构解析未完成，请减少所选事件后点击重试。"
+
+_COMPACT_RETRY_INSTRUCTION = (
+    "\n\n【长度与JSON完整性约束】上一次输出因篇幅较长被截断或 JSON 结构不完整。"
+    "请精简措辞并重新输出完整、严格闭合的 JSON 对象："
+    "executive_summary 控制在 80-140 字；"
+    "sections 保留 3-4 节，每节 content 控制在 60-110 字、bullet_points 最多 2 条；"
+    "key_takeaways 最多 3 条；确保所有引号与括号完整闭合，不要输出 Markdown 围栏。"
+)
 
 _TEMPLATE_SPECS: dict[str, dict[str, str]] = {
     "weekly_brief": {
@@ -131,10 +141,12 @@ _COMMON_SYSTEM_RULES = """你是 PulseHub 的高级商业情报研报撰稿人�
 
 
 class IntelReportRequest(BaseModel):
-    """Typed RPC payload for pulse:ai_requests event_type='report.generate'."""
+    """Typed RPC / async stream payload for event_type='report.generate'."""
 
     request_id: str = ""
     reply_key: str = ""
+    report_id: str | None = None
+    quota_day: str | None = None
     user_id: str
     template_type: str
     event_ids: list[str] = Field(default_factory=list)
@@ -486,15 +498,32 @@ def generate_intel_report(
     model_name = settings.stage2_model
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     eff_budget = get_effective_budget_config(stores, settings)
+    eff_max_tokens = int(getattr(settings, "report_max_tokens", REPORT_MAX_TOKENS) or REPORT_MAX_TOKENS)
+
+    def _call_and_account(prompt: str, *, temperature: float) -> tuple[Any, int, int]:
+        resp = eff_llm.complete_json(
+            system_prompt,
+            prompt,
+            model=model_name,
+            temperature=temperature,
+            max_tokens=eff_max_tokens,
+        )
+        call_p, call_c = estimate_usage_tokens(eff_llm, f"{system_prompt}\n{prompt}", resp)
+        try:
+            record_ai_usage(
+                stores,
+                settings,
+                prompt_tokens=call_p,
+                completion_tokens=call_c,
+                operation="intel_report",
+                now=ref_now,
+            )
+        except Exception as usage_exc:
+            logger.warning("Failed recording AI usage for intel_report: %s", usage_exc)
+        return resp, call_p, call_c
 
     try:
-        raw_resp = eff_llm.complete_json(
-            system_prompt,
-            user_prompt,
-            model=model_name,
-            temperature=0.15,
-            max_tokens=REPORT_MAX_TOKENS,
-        )
+        raw_resp, p_tok, c_tok = _call_and_account(user_prompt, temperature=0.15)
     except Exception as exc:
         logger.warning(
             "report.generate LLM failed template=%s user_id=%s err=%s",
@@ -508,30 +537,70 @@ def generate_intel_report(
             "message": "研报暂时生成失败，请稍后重试。",
         }
 
-    p_tok, c_tok = estimate_usage_tokens(eff_llm, f"{system_prompt}\n{user_prompt}", raw_resp)
-    total_tokens = p_tok + c_tok
-    cost_usd, cost_cny = compute_usage_cost(eff_budget, p_tok, c_tok)
-    try:
-        record_ai_usage(
-            stores,
-            settings,
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
-            operation="intel_report",
-            now=ref_now,
-        )
-    except Exception as exc:
-        logger.warning("Failed recording AI usage for intel_report: %s", exc)
-
+    finish_reason = getattr(eff_llm, "last_finish_reason", None)
+    parsed: dict[str, Any] | None = None
+    parse_err: Exception | None = None
     try:
         parsed = parse_json_object(raw_resp)
     except Exception as exc:
-        logger.warning("report.generate JSON parse failed: %s", exc)
-        return {
-            "ok": False,
-            "error_code": "INTERNAL_ERROR",
-            "message": "研报结构解析失败，请稍后重试。",
-        }
+        parse_err = exc
+
+    if finish_reason == "length" or parse_err is not None or parsed is None:
+        raw_chars = len(raw_resp) if isinstance(raw_resp, str) else len(str(raw_resp))
+        logger.warning(
+            "report.generate truncated or JSON parse failed; running compact retry "
+            "template=%s user_id=%s finish_reason=%s chars=%d err=%s",
+            template_type,
+            request.user_id,
+            finish_reason,
+            raw_chars,
+            parse_err,
+        )
+        compact_prompt = user_prompt + _COMPACT_RETRY_INSTRUCTION
+        try:
+            retry_raw, retry_p, retry_c = _call_and_account(compact_prompt, temperature=0.1)
+        except Exception as exc:
+            logger.warning(
+                "report.generate compact retry LLM failed template=%s user_id=%s err=%s",
+                template_type,
+                request.user_id,
+                exc,
+            )
+            return {
+                "ok": False,
+                "error_code": "AI_UNAVAILABLE",
+                "message": "研报暂时生成失败，请稍后重试。",
+            }
+
+        p_tok += retry_p
+        c_tok += retry_c
+        retry_finish_reason = getattr(eff_llm, "last_finish_reason", None)
+        retry_err: Exception | None = None
+        parsed = None
+        try:
+            parsed = parse_json_object(retry_raw)
+        except Exception as exc:
+            retry_err = exc
+
+        if retry_finish_reason == "length" or retry_err is not None or parsed is None:
+            retry_chars = len(retry_raw) if isinstance(retry_raw, str) else len(str(retry_raw))
+            logger.warning(
+                "report.generate compact retry still truncated/unparseable "
+                "template=%s user_id=%s finish_reason=%s chars=%d err=%s",
+                template_type,
+                request.user_id,
+                retry_finish_reason,
+                retry_chars,
+                retry_err,
+            )
+            return {
+                "ok": False,
+                "error_code": "PARSE_TRUNCATED",
+                "message": PARSE_TRUNCATED_MESSAGE,
+            }
+
+    total_tokens = p_tok + c_tok
+    cost_usd, cost_cny = compute_usage_cost(eff_budget, p_tok, c_tok)
 
     if (
         str(parsed.get("safety_status") or "passed").strip().lower() == "refused"
@@ -594,3 +663,212 @@ def generate_intel_report(
             "cost_cny": cost_cny,
         },
     }
+
+
+def _insert_report_notification(
+    stores: Any,
+    *,
+    report_id: str,
+    user_id: str,
+    radar_id: str,
+    alert_type: str,
+    event_title: str,
+    summary_lead: str,
+    error_message: str | None,
+    alert_reason: str | None,
+    now: datetime,
+) -> None:
+    ts_ms = int(now.timestamp() * 1000)
+    doc = {
+        "delivery_id": f"del_{uuid4().hex[:12]}",
+        "idempotency_key": f"{alert_type}:{report_id}:{ts_ms}",
+        "user_id": user_id,
+        "radar_id": radar_id,
+        "radar_name": "AI 专题研报",
+        "event_id": report_id,
+        "event_title": event_title,
+        "event_summary_lead": summary_lead[:240],
+        "channel_key": "",
+        "channel_type": "in_app",
+        "channel_config_id": None,
+        "match_score": 1.0,
+        "matched_terms": [],
+        "status": "sent",
+        "read_at": None,
+        "attempt_count": 1,
+        "error_message": error_message,
+        "sent_at": now,
+        "created_at": now,
+        "schema_version": "1.0",
+        "alert_type": alert_type,
+        "alert_reason": alert_reason,
+    }
+    try:
+        stores.delivery_logs.insert_one(doc)
+    except Exception as exc:
+        logger.warning(
+            "Failed inserting %s notification for report_id=%s: %s",
+            alert_type,
+            report_id,
+            exc,
+        )
+
+
+def _refund_report_quota(stores: Any, *, report_id: str, user_id: str, now: datetime) -> bool:
+    refund_doc = stores.intel_reports.find_one_and_update(
+        {
+            "report_id": report_id,
+            "quota_refunded": {"$ne": True},
+            "quota_day": {"$type": "string", "$ne": ""},
+        },
+        {"$set": {"quota_refunded": True}},
+    )
+    if refund_doc is None:
+        return False
+    refund_day = str(refund_doc.get("quota_day") or "").strip()
+    if not refund_day:
+        return False
+    stores.quota_usage.update_one(
+        {
+            "user_id": user_id,
+            "day": refund_day,
+            "metric": "radar_digests",
+            "used": {"$gt": 0},
+        },
+        {"$inc": {"used": -1}, "$set": {"updated_at": now}},
+    )
+    return True
+
+
+def process_async_intel_report(
+    stores: Any,
+    req: IntelReportRequest,
+    *,
+    llm: LlmClient | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Claim a queued intel report via atomic CAS, generate it, persist status/refund, and notify."""
+    ref_now = ensure_utc(now) or utc_now()
+    report_id = str(req.report_id or "").strip()
+    if not report_id:
+        return {
+            "ok": False,
+            "error_code": "VALIDATION_ERROR",
+            "message": "缺少研报任务 ID。",
+        }
+
+    claimed = stores.intel_reports.find_one_and_update(
+        {"report_id": report_id, "user_id": req.user_id, "status": "queued"},
+        {"$set": {"status": "generating", "updated_at": ref_now}},
+    )
+    if claimed is None:
+        existing = stores.intel_reports.find_one({"report_id": report_id, "user_id": req.user_id})
+        if existing is None:
+            logger.info("Async report skipped (missing) report_id=%s user_id=%s", report_id, req.user_id)
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "not_found",
+                "report_id": report_id,
+            }
+        status = str(existing.get("status") or "")
+        if status == "completed":
+            logger.info("Async report skipped (already completed) report_id=%s", report_id)
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": "already_completed",
+                "report_id": report_id,
+            }
+        logger.info("Async report skipped (status=%s) report_id=%s", status, report_id)
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": f"status_{status or 'unknown'}",
+            "report_id": report_id,
+        }
+
+    radar_id = str(claimed.get("source_radar_id") or "")
+    try:
+        res = generate_intel_report(stores, req, llm=llm, now=ref_now)
+    except Exception:
+        logger.exception("Unexpected error processing async report_id=%s", report_id)
+        res = {
+            "ok": False,
+            "error_code": "INTERNAL_ERROR",
+            "message": "研报暂时生成失败，请稍后重试。",
+        }
+
+    if res.get("ok") is True:
+        data = res["data"]
+        title = str(data.get("title") or "")
+        executive_summary = str(data.get("executive_summary") or "")
+        stores.intel_reports.update_one(
+            {"report_id": report_id, "user_id": req.user_id},
+            {
+                "$set": {
+                    "status": "completed",
+                    "title": title,
+                    "executive_summary": executive_summary,
+                    "sections": data.get("sections") or [],
+                    "key_takeaways": data.get("key_takeaways") or [],
+                    "citations": data.get("citations") or [],
+                    "source_event_ids": data.get("source_event_ids") or [],
+                    "model": data.get("model"),
+                    "prompt_tokens": int(data.get("prompt_tokens") or 0),
+                    "completion_tokens": int(data.get("completion_tokens") or 0),
+                    "total_tokens": int(data.get("total_tokens") or 0),
+                    "cost_usd": float(data.get("cost_usd") or 0.0),
+                    "cost_cny": float(data.get("cost_cny") or 0.0),
+                    "error_code": None,
+                    "error_message": None,
+                    "updated_at": ref_now,
+                }
+            },
+        )
+        _insert_report_notification(
+            stores,
+            report_id=report_id,
+            user_id=req.user_id,
+            radar_id=radar_id,
+            alert_type="report_ready",
+            event_title=title,
+            summary_lead=executive_summary,
+            error_message=None,
+            alert_reason=None,
+            now=ref_now,
+        )
+        return res
+
+    error_code = str(res.get("error_code") or "INTERNAL_ERROR")
+    error_message = str(res.get("message") or "研报暂时生成失败，请稍后重试。")
+    stores.intel_reports.update_one(
+        {"report_id": report_id, "user_id": req.user_id},
+        {
+            "$set": {
+                "status": "failed",
+                "error_code": error_code,
+                "error_message": error_message,
+                "updated_at": ref_now,
+            }
+        },
+    )
+    _refund_report_quota(stores, report_id=report_id, user_id=req.user_id, now=ref_now)
+    safe_title = (
+        "AI 专题研报"
+        if error_code == "SENSITIVE_CONTENT_BLOCKED"
+        else str(claimed.get("title") or "AI 专题研报")
+    )
+    _insert_report_notification(
+        stores,
+        report_id=report_id,
+        user_id=req.user_id,
+        radar_id=radar_id,
+        alert_type="report_failed",
+        event_title=safe_title,
+        summary_lead=error_message,
+        error_message=error_message,
+        alert_reason=error_code,
+        now=ref_now,
+    )
+    return res

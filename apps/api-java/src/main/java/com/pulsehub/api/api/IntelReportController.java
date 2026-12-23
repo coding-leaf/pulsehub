@@ -55,11 +55,19 @@ public class IntelReportController {
     }
 
     @PostMapping("/generate")
-    public ApiResponse<ReportDetailResponse> generateReport(
+    public ResponseEntity<ApiResponse<ReportDetailResponse>> generateReport(
             @RequestBody GenerateReportRequest request,
             @CurrentUser AuthenticatedUser user
     ) {
-        return ApiResponse.ok(reportService.generateReport(user, request));
+        return ResponseEntity.accepted().body(ApiResponse.ok(reportService.generateReport(user, request)));
+    }
+
+    @PostMapping("/{report_id}/retry")
+    public ResponseEntity<ApiResponse<ReportDetailResponse>> retryReport(
+            @PathVariable("report_id") String reportId,
+            @CurrentUser AuthenticatedUser user
+    ) {
+        return ResponseEntity.accepted().body(ApiResponse.ok(reportService.retryReport(user, reportId)));
     }
 
     @GetMapping("/{report_id}")

@@ -29,6 +29,15 @@ export async function generateReport(
   });
 }
 
+export async function retryReport(reportId: string): Promise<ReportDetailResponse> {
+  return requestApi<ReportDetailResponse>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/retry`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
 export async function fetchReportDetail(reportId: string): Promise<ReportDetailResponse> {
   return requestApi<ReportDetailResponse>(`/api/v1/reports/${encodeURIComponent(reportId)}`);
 }

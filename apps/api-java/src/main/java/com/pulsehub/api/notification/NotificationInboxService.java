@@ -11,12 +11,14 @@ import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
 import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.IntelReportDocument;
 import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.repository.IntelReportRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.security.SecretBox;
 import com.pulsehub.api.service.ComplianceLexiconService;
@@ -47,10 +49,12 @@ import org.springframework.stereotype.Service;
 public class NotificationInboxService {
 
     private static final int MAX_RETRY_ATTEMPTS = 3;
+    private static final Set<String> REPORT_ALERT_TYPES = Set.of("report_ready", "report_failed");
 
     private final MongoTemplate mongoTemplate;
     private final DeliveryLogRepository deliveryLogRepository;
     private final EventRepository eventRepository;
+    private final IntelReportRepository intelReportRepository;
     private final NotificationChannelRepository channelRepository;
     private final ExternalNotificationDispatcher dispatcher;
     private final SlidingWindowRateLimiter rateLimiter;
@@ -68,7 +72,8 @@ public class NotificationInboxService {
             WebhookClient webhookClient,
             SlidingWindowRateLimiter rateLimiter,
             PulseHubProperties properties,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<IntelReportRepository> intelReportRepositoryProvider
     ) {
         this(
                 mongoTemplate,
@@ -80,7 +85,8 @@ public class NotificationInboxService {
                 webhookClient,
                 rateLimiter,
                 properties,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                intelReportRepositoryProvider != null ? intelReportRepositoryProvider.getIfAvailable() : null
         );
     }
 
@@ -105,7 +111,8 @@ public class NotificationInboxService {
                 webhookClient,
                 rateLimiter,
                 properties,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                (IntelReportRepository) null
         );
     }
 
@@ -121,9 +128,38 @@ public class NotificationInboxService {
             PulseHubProperties properties,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                mongoTemplate,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                secretBox,
+                mailSender,
+                webhookClient,
+                rateLimiter,
+                properties,
+                complianceLexiconService,
+                (IntelReportRepository) null
+        );
+    }
+
+    public NotificationInboxService(
+            MongoTemplate mongoTemplate,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService,
+            IntelReportRepository intelReportRepository
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
+        this.intelReportRepository = intelReportRepository;
         this.channelRepository = channelRepository;
         this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.rateLimiter = rateLimiter;
@@ -151,11 +187,19 @@ public class NotificationInboxService {
             return new NotificationPageResponse(query.page(), query.pageSize(), total, unreadCount, List.of());
         }
 
-        // Fail-Closed: batch-load referenced events and exclude missing, unpassed, or hard-blocked notifications.
-        Set<String> eventIds = rawLogs.stream()
-                .map(DeliveryLogDocument::eventId)
-                .filter(id -> id != null && !id.isBlank())
-                .collect(Collectors.toCollection(LinkedHashSet::new));
+        // Fail-Closed: separate async report notifications from event notifications.
+        Set<String> eventIds = new LinkedHashSet<>();
+        Set<String> reportIds = new LinkedHashSet<>();
+        for (DeliveryLogDocument doc : rawLogs) {
+            if (doc.eventId() == null || doc.eventId().isBlank()) {
+                continue;
+            }
+            if (isReportAlert(doc)) {
+                reportIds.add(doc.eventId());
+            } else {
+                eventIds.add(doc.eventId());
+            }
+        }
 
         Map<String, EventDocument> passedEventsById = eventIds.isEmpty()
                 ? Map.of()
@@ -164,10 +208,27 @@ public class NotificationInboxService {
                         .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
                         .collect(Collectors.toMap(EventDocument::eventId, Function.identity(), (a, b) -> a));
 
+        Set<String> ownedReportIds = (intelReportRepository == null || reportIds.isEmpty())
+                ? Set.of()
+                : intelReportRepository.findByReportIdInAndUserId(reportIds, query.userId())
+                        .stream()
+                        .map(IntelReportDocument::reportId)
+                        .collect(Collectors.toSet());
+
         DynamicRulesSnapshot rules = dynamicRules();
         List<NotificationItemResponse> items = new ArrayList<>();
         int excludedCount = 0;
         for (DeliveryLogDocument doc : rawLogs) {
+            if (isReportAlert(doc)) {
+                boolean missingReportId = doc.eventId() == null || doc.eventId().isBlank();
+                boolean ownershipMissing = intelReportRepository != null && !ownedReportIds.contains(doc.eventId());
+                if (missingReportId || ownershipMissing || isBlockedDeliveryFields(doc, rules)) {
+                    excludedCount++;
+                    continue;
+                }
+                items.add(toItemResponse(doc));
+                continue;
+            }
             EventDocument event = doc.eventId() != null ? passedEventsById.get(doc.eventId()) : null;
             if (event == null || isBlockedNotification(doc, event, rules)) {
                 excludedCount++;
@@ -394,6 +455,10 @@ public class NotificationInboxService {
         return complianceLexiconService != null
                 ? complianceLexiconService.getDynamicRulesSnapshot()
                 : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private static boolean isReportAlert(DeliveryLogDocument doc) {
+        return REPORT_ALERT_TYPES.contains(doc.effectiveAlertType());
     }
 
     private static boolean isBlockedNotification(

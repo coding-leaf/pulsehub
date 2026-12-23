@@ -58,6 +58,27 @@ class QuotaAndRateLimitTest {
     }
 
     @Test
+    void quotaServiceRefundDecrementsAtomicallyOnlyWhenUsedPositive() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        QuotaUsageRepository repo = mock(QuotaUsageRepository.class);
+        QuotaService quotaService = new QuotaService(mongoTemplate, repo, PROPS);
+
+        String day = QuotaService.todayUtc();
+        QuotaUsageDocument decremented = new QuotaUsageDocument(
+                "id1", "usr_1", day, "radar_digests", 0, 10, Instant.now(), "1.0"
+        );
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(QuotaUsageDocument.class)))
+                .thenReturn(decremented)
+                .thenReturn(null);
+
+        assertThat(quotaService.refund("usr_1", day, QuotaMetric.RADAR_DIGESTS)).isTrue();
+        assertThat(quotaService.refund("usr_1", day, QuotaMetric.RADAR_DIGESTS)).isFalse();
+        assertThat(quotaService.refund("", day, QuotaMetric.RADAR_DIGESTS)).isFalse();
+        assertThat(quotaService.refund("usr_1", null, QuotaMetric.RADAR_DIGESTS)).isFalse();
+        assertThat(quotaService.refund("usr_1", day, null)).isFalse();
+    }
+
+    @Test
     void quotaServiceReturnsAllFourMetricsWithDefaults() {
         MongoTemplate mongoTemplate = mock(MongoTemplate.class);
         QuotaUsageRepository repo = mock(QuotaUsageRepository.class);

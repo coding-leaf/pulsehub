@@ -253,6 +253,14 @@ class MongoStore:
             name="idx_user_folder_updated",
         )
 
+        intel_reports = self.db["intel_reports"]
+        _safe_create_index(intel_reports, [("report_id", 1)], name="uk_report_id", unique=True)
+        _safe_create_index(
+            intel_reports,
+            [("user_id", 1), ("updated_at", -1)],
+            name="idx_user_updated",
+        )
+
     def _ensure_heat_timeseries_collection(self) -> None:
         try:
             if hasattr(self.db, "list_collection_names"):

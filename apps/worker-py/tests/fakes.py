@@ -66,6 +66,23 @@ def _match_filter(doc: dict[str, Any], query: dict[str, Any]) -> bool:
         actual = _get_nested(doc, key)
         if isinstance(expected, dict):
             for op, val in expected.items():
+                if op == "$type":
+                    if val == "string" and not isinstance(actual, str):
+                        return False
+                    if val == "int" and (not isinstance(actual, int) or isinstance(actual, bool)):
+                        return False
+                    if val == "bool" and not isinstance(actual, bool):
+                        return False
+                    if val == "number" and (
+                        not isinstance(actual, (int, float)) or isinstance(actual, bool)
+                    ):
+                        return False
+                    if val == "array" and not isinstance(actual, list):
+                        return False
+                    if val == "object" and not isinstance(actual, dict):
+                        return False
+                    if val == "null" and actual is not None:
+                        return False
                 if op == "$ne" and actual == val:
                     return False
                 if op == "$in" and actual not in val:
@@ -170,6 +187,48 @@ class FakeCollection:
                 _inc_nested(new_doc, k, v)
         self.docs.append(new_doc)
         return FakeUpdateResult(upserted_id=f"fake_{len(self.docs)}", modified_count=0)
+
+    def find_one_and_update(
+        self,
+        query: dict[str, Any],
+        update: dict[str, Any],
+        upsert: bool = False,
+        return_document: Any = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any] | None:
+        if self.raise_on_update is not None:
+            raise self.raise_on_update
+
+        for idx, d in enumerate(self.docs):
+            if _match_filter(d, query):
+                before = copy.deepcopy(d)
+                if "$set" in update:
+                    for k, v in update["$set"].items():
+                        _set_nested(d, k, copy.deepcopy(v))
+                if "$inc" in update:
+                    for k, v in update["$inc"].items():
+                        _inc_nested(d, k, v)
+                self.docs[idx] = d
+                return copy.deepcopy(d) if return_document else before
+
+        if not upsert:
+            return None
+
+        new_doc: dict[str, Any] = {}
+        for k, v in query.items():
+            if not k.startswith("$") and not isinstance(v, dict):
+                _set_nested(new_doc, k, copy.deepcopy(v))
+        if "$setOnInsert" in update:
+            for k, v in update["$setOnInsert"].items():
+                _set_nested(new_doc, k, copy.deepcopy(v))
+        if "$set" in update:
+            for k, v in update["$set"].items():
+                _set_nested(new_doc, k, copy.deepcopy(v))
+        if "$inc" in update:
+            for k, v in update["$inc"].items():
+                _inc_nested(new_doc, k, v)
+        self.docs.append(new_doc)
+        return copy.deepcopy(new_doc) if return_document else None
 
     def insert_one(self, doc: dict[str, Any]) -> Any:
         self.docs.append(copy.deepcopy(doc))

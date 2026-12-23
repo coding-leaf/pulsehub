@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
 import PaginationBar from '@/components/common/PaginationBar.vue';
 import PhStateCard from '@/components/common/PhStateCard.vue';
 import ReportCreateDialog from '@/components/reports/ReportCreateDialog.vue';
 import ReportReaderPane from '@/components/reports/ReportReaderPane.vue';
 import ReportShareDialog from '@/components/reports/ReportShareDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
-import { fetchReportDetail, fetchReports } from '@/services/reports';
+import { fetchReportDetail, fetchReports, retryReport } from '@/services/reports';
 import {
+  resolveReportStatus,
   resolveReportTemplateLabel,
   type ReportDetailResponse,
+  type ReportStatus,
   type ReportSummaryItem,
 } from '@/types/reports';
 import { formatDateTime } from '@/utils/format';
 
 const PAGE_SIZE = 20;
+const POLL_INTERVAL_MS = 3000;
+const MAX_POLL_ATTEMPTS = 60;
 
 const route = useRoute();
 const router = useRouter();
@@ -34,8 +39,102 @@ const mobileShowReader = ref(false);
 
 const createDialogOpen = ref(false);
 const shareDialogOpen = ref(false);
+const retryingReportId = ref<string | null>(null);
+const retryError = ref<string | null>(null);
+
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollAttempts = 0;
+let pollInFlight = false;
+let isUnmounted = false;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
+
+function isActiveStatus(status?: ReportStatus | null): boolean {
+  const resolved = resolveReportStatus(status);
+  return resolved === 'queued' || resolved === 'generating';
+}
+
+const hasActiveReports = computed(
+  () =>
+    items.value.some((item) => isActiveStatus(item.status)) ||
+    (selectedReport.value !== null && isActiveStatus(selectedReport.value.status)),
+);
+
+function stopPolling(): void {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+async function pollOnce(): Promise<void> {
+  if (isUnmounted || pollInFlight) return;
+  if (pollAttempts >= MAX_POLL_ATTEMPTS) {
+    stopPolling();
+    return;
+  }
+  pollAttempts += 1;
+  pollInFlight = true;
+  const activeId = selectedReportId.value;
+  const wasSelectedActive =
+    selectedReport.value !== null &&
+    selectedReport.value.report_id === activeId &&
+    isActiveStatus(selectedReport.value.status);
+
+  try {
+    const res = await fetchReports(page.value, PAGE_SIZE);
+    if (isUnmounted) return;
+    items.value = res.items;
+    total.value = res.total;
+    page.value = res.page || page.value;
+
+    const nextSelectedItem = activeId
+      ? res.items.find((item) => item.report_id === activeId)
+      : undefined;
+    const shouldRefreshDetail =
+      Boolean(activeId) &&
+      (wasSelectedActive || (nextSelectedItem ? isActiveStatus(nextSelectedItem.status) : false));
+
+    if (activeId && shouldRefreshDetail) {
+      const refreshedDetail = await fetchReportDetail(activeId);
+      if (!isUnmounted && selectedReportId.value === activeId) {
+        selectedReport.value = refreshedDetail;
+      }
+    }
+
+    if (!hasActiveReports.value) {
+      stopPolling();
+      pollAttempts = 0;
+    }
+  } catch {
+    // Keep current UI state on transient poll error until attempt cap is reached.
+  } finally {
+    pollInFlight = false;
+    if (pollAttempts >= MAX_POLL_ATTEMPTS) {
+      stopPolling();
+    }
+  }
+}
+
+function startPolling(resetAttempts = false): void {
+  if (isUnmounted) return;
+  if (resetAttempts) {
+    pollAttempts = 0;
+  }
+  if (pollTimer !== null || pollAttempts >= MAX_POLL_ATTEMPTS) return;
+  pollTimer = setInterval(() => {
+    void pollOnce();
+  }, POLL_INTERVAL_MS);
+}
+
+watch(hasActiveReports, (active) => {
+  if (active) {
+    startPolling(false);
+  } else {
+    stopPolling();
+    pollAttempts = 0;
+  }
+});
 
 function formatSummaryCostCny(value: number): string {
   if (value > 0 && value < 0.01) return `¥${value.toFixed(4)}`;
@@ -91,6 +190,7 @@ async function loadList(targetPage = page.value, preferredId?: string | null): P
 
 function handleSelectReport(reportId: string): void {
   mobileShowReader.value = true;
+  retryError.value = null;
   if (selectedReportId.value === reportId && selectedReport.value) return;
   void router.replace({ query: { ...route.query, reportId } });
   void loadDetail(reportId);
@@ -98,11 +198,51 @@ function handleSelectReport(reportId: string): void {
 
 function handleReportCreated(report: ReportDetailResponse): void {
   createDialogOpen.value = false;
+  retryError.value = null;
   selectedReport.value = report;
   selectedReportId.value = report.report_id;
   mobileShowReader.value = true;
   void router.replace({ query: { ...route.query, reportId: report.report_id } });
+  if (isActiveStatus(report.status)) {
+    startPolling(true);
+  }
   void loadList(1, report.report_id);
+}
+
+async function handleRetryReport(reportId: string): Promise<void> {
+  if (retryingReportId.value) return;
+  retryingReportId.value = reportId;
+  retryError.value = null;
+  try {
+    const updated = await retryReport(reportId);
+    if (selectedReportId.value === reportId) {
+      selectedReport.value = updated;
+    }
+    items.value = items.value.map((item) =>
+      item.report_id === reportId
+        ? {
+            ...item,
+            title: updated.title,
+            status: updated.status ?? 'queued',
+            error_code: null,
+            error_message: null,
+            updated_at: updated.updated_at,
+          }
+        : item,
+    );
+    if (isActiveStatus(updated.status ?? 'queued')) {
+      startPolling(true);
+    }
+    void handleSharesChanged();
+  } catch (err) {
+    retryError.value = formatApiErrorMessage(err, '重新生成研报失败，请稍后再试', {
+      quotaExceeded: '今日研报/简报生成次数已达上限，请明天再试',
+      rateLimited: '操作过于频繁，请稍后再试',
+      unavailable: 'AI 研报任务队列暂时不可用，请稍后再试',
+    });
+  } finally {
+    retryingReportId.value = null;
+  }
 }
 
 function handleReportUpdated(updated: ReportDetailResponse): void {
@@ -141,12 +281,28 @@ async function handleSharesChanged(): Promise<void> {
   }
 }
 
+watch(
+  () => route.query.reportId,
+  (nextQueryId) => {
+    const normalized = typeof nextQueryId === 'string' ? nextQueryId.trim() : null;
+    if (!normalized || normalized === selectedReportId.value) return;
+    mobileShowReader.value = true;
+    retryError.value = null;
+    void loadDetail(normalized);
+  },
+);
+
 onMounted(() => {
   const queryId = typeof route.query.reportId === 'string' ? route.query.reportId.trim() : null;
   if (queryId) {
     mobileShowReader.value = true;
   }
   void loadList(1, queryId);
+});
+
+onUnmounted(() => {
+  isUnmounted = true;
+  stopPolling();
 });
 </script>
 
@@ -230,9 +386,33 @@ onMounted(() => {
               @click="handleSelectReport(item.report_id)"
             >
               <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span class="rounded-md bg-[var(--ph-surface)] px-1.5 py-0.5 font-medium text-[var(--ph-accent)]">
-                  {{ resolveReportTemplateLabel(item.template_type) }}
-                </span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded-md bg-[var(--ph-surface)] px-1.5 py-0.5 font-medium text-[var(--ph-accent)]">
+                    {{ resolveReportTemplateLabel(item.template_type) }}
+                  </span>
+                  <span
+                    v-if="resolveReportStatus(item.status) === 'queued'"
+                    data-testid="report-list-status"
+                    class="rounded-md bg-[var(--ph-surface-subtle)] px-1.5 py-0.5 font-medium text-[var(--ph-text-secondary)]"
+                  >
+                    排队中
+                  </span>
+                  <span
+                    v-else-if="resolveReportStatus(item.status) === 'generating'"
+                    data-testid="report-list-status"
+                    class="inline-flex items-center gap-1 rounded-md bg-[var(--ph-accent-soft)] px-1.5 py-0.5 font-medium text-[var(--ph-accent)]"
+                  >
+                    <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ph-accent)]" aria-hidden="true" />
+                    AI 撰写中…
+                  </span>
+                  <span
+                    v-else-if="resolveReportStatus(item.status) === 'failed'"
+                    data-testid="report-list-status"
+                    class="rounded-md bg-[var(--ph-danger-soft)] px-1.5 py-0.5 font-medium text-[var(--ph-danger)]"
+                  >
+                    生成失败
+                  </span>
+                </div>
                 <time class="ph-tabular font-mono text-[var(--ph-text-muted)]">
                   {{ formatDateTime(item.updated_at) }}
                 </time>
@@ -242,14 +422,32 @@ onMounted(() => {
                 {{ item.title }}
               </p>
 
-              <p class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+              <p
+                v-if="resolveReportStatus(item.status) === 'failed'"
+                class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-danger)]"
+              >
+                {{ item.error_message || '研报生成未能完成，请重试' }}
+              </p>
+              <p
+                v-else-if="isActiveStatus(item.status)"
+                class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-muted)]"
+              >
+                {{ item.executive_summary || '后台生成中，完成后可阅读正文' }}
+              </p>
+              <p
+                v-else
+                class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]"
+              >
                 {{ item.executive_summary }}
               </p>
 
               <div class="ph-tabular mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ph-text-muted)]">
-                <span>{{ item.source_event_count }} 起事件 · {{ formatSummaryCostCny(item.cost_cny) }}</span>
+                <span v-if="resolveReportStatus(item.status) === 'completed'">
+                  {{ item.source_event_count }} 起事件 · {{ formatSummaryCostCny(item.cost_cny) }}
+                </span>
+                <span v-else>{{ item.source_event_count }} 起事件</span>
                 <span
-                  v-if="item.active_share_count > 0"
+                  v-if="resolveReportStatus(item.status) === 'completed' && item.active_share_count > 0"
                   class="rounded bg-[var(--ph-success-soft)] px-1.5 py-0.5 font-medium text-[var(--ph-success)]"
                 >
                   {{ item.active_share_count }} 个有效外链
@@ -295,14 +493,23 @@ onMounted(() => {
           </template>
         </PhStateCard>
 
-        <ReportReaderPane
-          v-else-if="selectedReport"
-          :report="selectedReport"
-          @updated="handleReportUpdated"
-          @deleted="handleReportDeleted"
-          @open-share="shareDialogOpen = true"
-          @back="mobileShowReader = false"
-        />
+        <div v-else-if="selectedReport" class="space-y-3">
+          <FeedbackBanner
+            v-if="retryError"
+            type="error"
+            :text="retryError"
+            @dismiss="retryError = null"
+          />
+          <ReportReaderPane
+            :report="selectedReport"
+            :retrying="retryingReportId === selectedReport.report_id"
+            @updated="handleReportUpdated"
+            @deleted="handleReportDeleted"
+            @retry="handleRetryReport"
+            @open-share="shareDialogOpen = true"
+            @back="mobileShowReader = false"
+          />
+        </div>
 
         <PhStateCard
           v-else

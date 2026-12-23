@@ -385,9 +385,9 @@ def test_cli_consume_once_polls_all_three_streams(monkeypatch, capsys) -> None:
         lambda _settings: _OkSummaryLlm(),
     )
 
-    # Backward-compatible 2-stream call without ops_handler still works
+    # Backward-compatible call without ops_handler polls summary_requests, radar_sync, and report_requests
     res_two = consume_worker_streams(stores, _OkSummaryLlm(), max_iterations=1, block_ms=0)
-    assert set(res_two.keys()) == {"summary_requests", "radar_sync"}
+    assert set(res_two.keys()) == {"summary_requests", "radar_sync", "report_requests"}
     assert res_two["summary_requests"].acked == 1
     assert res_two["radar_sync"].acked == 1
     assert len(stores.redis.streams.get(STREAM_SUMMARY_COMPLETED, [])) == 1
@@ -405,7 +405,7 @@ def test_cli_consume_once_polls_all_three_streams(monkeypatch, capsys) -> None:
     exit_code = main(["consume", "--once", "--consumer", "worker-test"])
     assert exit_code == 0
     out = json.loads(capsys.readouterr().out)
-    assert set(out.keys()) == {"summary_requests", "radar_sync", "ops_commands"}
+    assert set(out.keys()) == {"summary_requests", "radar_sync", "report_requests", "ops_commands"}
     assert out["radar_sync"]["acked"] == 1
     assert out["ops_commands"]["acked"] == 1
     ithome = stores.sources.find_one({"source_id": "ithome"})

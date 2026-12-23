@@ -135,11 +135,11 @@ async function handleSubmit(): Promise<void> {
     });
     emit('created', report);
   } catch (err) {
-    submitError.value = formatApiErrorMessage(err, '生成研报失败，请稍后重试', {
+    submitError.value = formatApiErrorMessage(err, '提交研报生成任务失败，请稍后重试', {
       quotaExceeded: '今日研报/简报生成次数已达上限，请明天再试',
       rateLimited: '研报生成过于频繁，请稍后再试',
-      unavailable: 'AI 研报服务当前繁忙，请稍后再试',
-      timeout: '研报生成耗时较长，请稍后在列表查看或重试',
+      unavailable: 'AI 研报任务队列暂时不可用，请稍后再试',
+      timeout: '提交研报请求超时，请稍后在列表查看或重试',
     });
   } finally {
     generating.value = false;
@@ -380,7 +380,7 @@ async function handleSubmit(): Promise<void> {
           :disabled="!canSubmit"
           class="ph-btn ph-btn-primary"
         >
-          {{ generating ? '正在生成研报…' : '生成专题研报' }}
+          {{ generating ? '提交中…' : '生成专题研报' }}
         </button>
       </div>
     </form>

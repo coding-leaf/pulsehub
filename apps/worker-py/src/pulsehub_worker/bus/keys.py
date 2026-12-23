@@ -9,6 +9,7 @@ STREAM_RADAR_SYNC = "pulse:radar_sync"
 STREAM_RADAR_MATCHES = "pulse:radar_matches"
 STREAM_OPS_COMMANDS = "pulse:ops_commands"
 STREAM_AI_REQUESTS = "pulse:ai_requests"
+STREAM_REPORT_REQUESTS = "pulse:report_requests"
 STREAM_DLQ = "pulse:dlq"
 
 # Consumer groups
@@ -16,6 +17,7 @@ CONSUMER_GROUP_SYNTHESIS = "cg-worker-synthesis"
 CONSUMER_GROUP_RADARS = "cg-worker-radars"
 CONSUMER_GROUP_OPS = "cg-worker-ops"
 CONSUMER_GROUP_AI = "cg-worker-ai"
+CONSUMER_GROUP_REPORTS = "cg-worker-reports"
 GROUP_AI_REQUESTS = CONSUMER_GROUP_AI  # backward-compatible alias
 
 # Non-stream Redis key prefixes & TTLs

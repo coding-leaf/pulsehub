@@ -11,13 +11,18 @@ import pytest
 from fakes import make_fake_stores
 from pulsehub_worker.ai.budget import compute_usage_cost, get_effective_budget_config
 from pulsehub_worker.ai.report_engine import (
+    PARSE_TRUNCATED_MESSAGE,
     REPORT_MAX_TOKENS,
     VALID_TEMPLATE_TYPES,
     IntelReportRequest,
+    _refund_report_quota,
     generate_intel_report,
+    process_async_intel_report,
 )
-from pulsehub_worker.bus.envelope import StreamEnvelope
+from pulsehub_worker.bus.envelope import StreamEnvelope, publish_event
+from pulsehub_worker.bus.keys import CONSUMER_GROUP_REPORTS, STREAM_REPORT_REQUESTS
 from pulsehub_worker.bus.rpc import handle_ai_request
+from pulsehub_worker.bus.streams import consume_report_requests, consume_worker_streams
 from pulsehub_worker.config import WorkerSettings
 
 
@@ -591,3 +596,440 @@ def test_handle_ai_request_rpc_roundtrip() -> None:
     assert decoded["data"]["key_takeaways"]
     assert decoded["data"]["citations"]
     assert stores.redis.ttls.get(reply_key, 0) > 0
+
+
+class _SequenceSpyLlm:
+    def __init__(self, responses: list[tuple[Any, str | None, int, int]]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+        self.prompts: list[str] = []
+        self.max_tokens_seen: list[int | None] = []
+        self.last_usage: dict[str, int] | None = None
+        self.last_finish_reason: str | None = None
+
+    def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+        resp, finish_reason, p_tok, c_tok = self._responses[self.calls]
+        self.calls += 1
+        self.prompts.append(user_prompt)
+        self.max_tokens_seen.append(max_tokens)
+        self.last_finish_reason = finish_reason
+        self.last_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok}
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+
+def test_settings_report_max_tokens_and_llm_client_timeout_finish_reason(monkeypatch) -> None:
+    import sys
+    import types
+
+    from pulsehub_worker.ai.llm_client import DeepSeekLlmClient
+
+    default_settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    assert default_settings.report_max_tokens == 6144
+    assert REPORT_MAX_TOKENS == 6144
+
+    custom_settings = WorkerSettings(
+        _env_file=None,
+        DEEPSEEK_API_KEY="sk-test",
+        REPORT_MAX_TOKENS="8192",
+    )
+    assert custom_settings.report_max_tokens == 8192
+
+    captured_init: dict[str, Any] = {}
+
+    class _FakeChoices:
+        def __init__(self) -> None:
+            self.finish_reason = "length"
+            self.message = types.SimpleNamespace(content='{"ok": true}')
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            return types.SimpleNamespace(
+                choices=[_FakeChoices()],
+                usage=types.SimpleNamespace(prompt_tokens=11, completion_tokens=22, total_tokens=33),
+            )
+
+    class _FakeOpenAI:
+        def __init__(self, **kwargs: Any) -> None:
+            captured_init.update(kwargs)
+            self.chat = types.SimpleNamespace(completions=_FakeCompletions())
+
+    fake_openai_mod = types.ModuleType("openai")
+    fake_openai_mod.OpenAI = _FakeOpenAI  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "openai", fake_openai_mod)
+
+    client = DeepSeekLlmClient(custom_settings)
+    raw = client.complete_json("sys", "usr", model="deepseek-chat", max_tokens=custom_settings.report_max_tokens)
+    assert raw == '{"ok": true}'
+    assert captured_init["timeout"] == 90.0
+    assert client.last_finish_reason == "length"
+    assert client.last_usage == {"prompt_tokens": 11, "completion_tokens": 22, "total_tokens": 33}
+
+
+def test_truncation_unterminated_json_triggers_compact_retry_and_succeeds() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test", REPORT_MAX_TOKENS=7000)
+    stores.settings = settings
+    now = datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    truncated = '{"safety_status":"passed","title":"过长被截断","executive_summary":"尚未闭合'
+    llm = _SequenceSpyLlm(
+        [
+            (truncated, "stop", 1000, 1800),
+            (_valid_llm_response(), "stop", 1100, 700),
+        ]
+    )
+    res = generate_intel_report(
+        stores,
+        IntelReportRequest(user_id="usr_1", template_type="weekly_brief", event_ids=["evt_ok_1", "evt_ok_2"]),
+        llm=llm,
+        now=now,
+    )
+
+    assert res["ok"] is True
+    assert llm.calls == 2
+    assert llm.max_tokens_seen == [7000, 7000]
+    assert "长度与JSON完整性约束" in llm.prompts[1]
+    assert res["data"]["prompt_tokens"] == 2100
+    assert res["data"]["completion_tokens"] == 2500
+    assert res["data"]["total_tokens"] == 4600
+
+    ledger = stores.ai_budget_daily.find_one({"day": "2026-12-23"})
+    assert ledger is not None
+    assert ledger["breakdown"]["intel_report"]["calls"] == 2
+    assert ledger["breakdown"]["intel_report"]["total_tokens"] == 4600
+
+
+def test_finish_reason_length_triggers_compact_retry_and_double_failure_returns_parse_truncated() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    # First call parses as JSON dict, but finish_reason == "length" -> must retry once
+    llm_retry_ok = _SequenceSpyLlm(
+        [
+            (_valid_llm_response(), "length", 500, 500),
+            (_valid_llm_response(), "stop", 550, 400),
+        ]
+    )
+    res_ok = generate_intel_report(
+        stores,
+        IntelReportRequest(user_id="usr_1", template_type="weekly_brief", event_ids=["evt_ok_1"]),
+        llm=llm_retry_ok,
+        now=now,
+    )
+    assert res_ok["ok"] is True
+    assert llm_retry_ok.calls == 2
+
+    # Both calls truncated/unparseable -> PARSE_TRUNCATED with safe Chinese message
+    llm_both_bad = _SequenceSpyLlm(
+        [
+            ('{"title":"cut', "length", 500, 500),
+            ('{"title":"still cut', "length", 500, 500),
+        ]
+    )
+    res_bad = generate_intel_report(
+        stores,
+        IntelReportRequest(user_id="usr_1", template_type="weekly_brief", event_ids=["evt_ok_1"]),
+        llm=llm_both_bad,
+        now=now,
+    )
+    assert res_bad["ok"] is False
+    assert res_bad["error_code"] == "PARSE_TRUNCATED"
+    assert res_bad["message"] == PARSE_TRUNCATED_MESSAGE
+    assert llm_both_bad.calls == 2
+
+
+def test_process_async_intel_report_cas_complete_and_idempotent_skip() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_async_ok1",
+            "user_id": "usr_1",
+            "status": "queued",
+            "title": "待生成研报",
+            "template_type": "weekly_brief",
+            "source_radar_id": "rad_42",
+            "source_event_ids": ["evt_ok_1", "evt_ok_2"],
+            "quota_day": "2026-12-23",
+            "quota_refunded": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    llm = _SpyLlm(_valid_llm_response(), prompt_tokens=1000, completion_tokens=500)
+    req = IntelReportRequest(
+        report_id="rpt_async_ok1",
+        quota_day="2026-12-23",
+        user_id="usr_1",
+        template_type="weekly_brief",
+        event_ids=["evt_ok_1", "evt_ok_2"],
+        radar_name="AI追踪",
+    )
+    res = process_async_intel_report(stores, req, llm=llm, now=now)
+    assert res["ok"] is True
+    assert llm.calls == 1
+
+    saved = stores.intel_reports.find_one({"report_id": "rpt_async_ok1"})
+    assert saved is not None
+    assert saved["status"] == "completed"
+    assert saved["title"] == "AI 模型与数据要素周度情报简报"
+    assert saved["total_tokens"] == 1500
+    assert saved["error_code"] is None
+    assert saved["error_message"] is None
+    assert saved["sections"]
+    assert saved["citations"]
+
+    logs = stores.delivery_logs.find({"user_id": "usr_1"})
+    assert len(logs) == 1
+    log = logs[0]
+    assert log["alert_type"] == "report_ready"
+    assert log["channel_type"] == "in_app"
+    assert log["radar_id"] == "rad_42"
+    assert log["radar_name"] == "AI 专题研报"
+    assert log["event_id"] == "rpt_async_ok1"
+    assert log["event_title"] == saved["title"]
+    assert log["status"] == "sent"
+    assert log["read_at"] is None
+    assert log["idempotency_key"].startswith("report_ready:rpt_async_ok1:")
+
+    # Idempotent skip when already completed (no second LLM call, no duplicate notification)
+    llm_skip = _SpyLlm(_valid_llm_response())
+    res_skip = process_async_intel_report(stores, req, llm=llm_skip, now=now + timedelta(seconds=5))
+    assert res_skip["ok"] is True
+    assert res_skip["skipped"] is True
+    assert llm_skip.calls == 0
+    assert len(stores.delivery_logs.find({"user_id": "usr_1"})) == 1
+
+    # Idempotent skip when report doc is missing
+    res_missing = process_async_intel_report(
+        stores,
+        IntelReportRequest(
+            report_id="rpt_nonexistent",
+            user_id="usr_1",
+            template_type="weekly_brief",
+            event_ids=["evt_ok_1"],
+        ),
+        llm=llm_skip,
+        now=now,
+    )
+    assert res_missing["ok"] is False
+    assert res_missing["skipped"] is True
+    assert llm_skip.calls == 0
+
+
+def test_process_async_intel_report_failure_refunds_quota_once_and_never_negative() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 23, 11, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    stores.quota_usage.insert_one(
+        {
+            "user_id": "usr_1",
+            "day": "2026-12-23",
+            "metric": "radar_digests",
+            "used": 2,
+            "limit": 10,
+            "updated_at": now,
+        }
+    )
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_async_fail1",
+            "user_id": "usr_1",
+            "status": "queued",
+            "title": "待生成长研报",
+            "template_type": "weekly_brief",
+            "source_radar_id": "rad_9",
+            "source_event_ids": ["evt_ok_1"],
+            "quota_day": "2026-12-23",
+            "quota_refunded": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    llm_fail = _SequenceSpyLlm(
+        [
+            ('{"bad":', "length", 400, 600),
+            ('{"still_bad":', "length", 400, 600),
+        ]
+    )
+    req = IntelReportRequest(
+        report_id="rpt_async_fail1",
+        quota_day="2026-12-23",
+        user_id="usr_1",
+        template_type="weekly_brief",
+        event_ids=["evt_ok_1"],
+    )
+    res = process_async_intel_report(stores, req, llm=llm_fail, now=now)
+    assert res["ok"] is False
+    assert res["error_code"] == "PARSE_TRUNCATED"
+
+    saved = stores.intel_reports.find_one({"report_id": "rpt_async_fail1"})
+    assert saved is not None
+    assert saved["status"] == "failed"
+    assert saved["error_code"] == "PARSE_TRUNCATED"
+    assert saved["error_message"] == PARSE_TRUNCATED_MESSAGE
+    assert saved["quota_refunded"] is True
+
+    quota = stores.quota_usage.find_one(
+        {"user_id": "usr_1", "day": "2026-12-23", "metric": "radar_digests"}
+    )
+    assert quota is not None
+    assert quota["used"] == 1
+
+    logs = stores.delivery_logs.find({"user_id": "usr_1"})
+    assert len(logs) == 1
+    assert logs[0]["alert_type"] == "report_failed"
+    assert logs[0]["channel_type"] == "in_app"
+    assert logs[0]["error_message"] == PARSE_TRUNCATED_MESSAGE
+    assert logs[0]["alert_reason"] == "PARSE_TRUNCATED"
+
+    # Re-running refund helper must be idempotent (no double refund)
+    assert _refund_report_quota(stores, report_id="rpt_async_fail1", user_id="usr_1", now=now) is False
+    quota_after = stores.quota_usage.find_one(
+        {"user_id": "usr_1", "day": "2026-12-23", "metric": "radar_digests"}
+    )
+    assert quota_after is not None
+    assert quota_after["used"] == 1
+
+    # Zero-used quota must never decrement below zero
+    stores.quota_usage.update_one(
+        {"user_id": "usr_1", "day": "2026-12-23", "metric": "radar_digests"},
+        {"$set": {"used": 0}},
+    )
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_async_zero",
+            "user_id": "usr_1",
+            "status": "failed",
+            "quota_day": "2026-12-23",
+            "quota_refunded": False,
+        }
+    )
+    assert _refund_report_quota(stores, report_id="rpt_async_zero", user_id="usr_1", now=now) is True
+    quota_zero = stores.quota_usage.find_one(
+        {"user_id": "usr_1", "day": "2026-12-23", "metric": "radar_digests"}
+    )
+    assert quota_zero is not None
+    assert quota_zero["used"] == 0
+
+
+def test_consume_report_requests_and_worker_streams_integration() -> None:
+    stores = make_fake_stores()
+    settings = WorkerSettings(_env_file=None, DEEPSEEK_API_KEY="sk-test")
+    stores.settings = settings
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    _seed_report_corpus(stores, now)
+
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_stream_1",
+            "user_id": "usr_1",
+            "status": "queued",
+            "title": "流式队列研报",
+            "template_type": "weekly_brief",
+            "source_event_ids": ["evt_ok_1"],
+            "quota_day": "2026-12-23",
+            "quota_refunded": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    publish_event(
+        stores.redis,
+        STREAM_REPORT_REQUESTS,
+        StreamEnvelope.create(
+            event_type="report.generate",
+            producer="api-java",
+            payload={
+                "report_id": "rpt_stream_1",
+                "user_id": "usr_1",
+                "template_type": "weekly_brief",
+                "event_ids": ["evt_ok_1"],
+                "radar_name": None,
+                "focus_note": None,
+                "quota_day": "2026-12-23",
+            },
+        ),
+    )
+
+    llm = _SpyLlm(_valid_llm_response())
+    stats = consume_worker_streams(stores, llm, max_iterations=1, block_ms=0)
+    assert (STREAM_REPORT_REQUESTS, CONSUMER_GROUP_REPORTS) in stores.redis.groups
+    assert stats["report_requests"].acked == 1
+    assert llm.calls == 1
+    saved = stores.intel_reports.find_one({"report_id": "rpt_stream_1"})
+    assert saved is not None
+    assert saved["status"] == "completed"
+
+    # Also smoke-test standalone consume_report_requests helper on unexpected exception path
+    stores.intel_reports.insert_one(
+        {
+            "report_id": "rpt_stream_err",
+            "user_id": "usr_1",
+            "status": "queued",
+            "title": "异常研报",
+            "template_type": "weekly_brief",
+            "source_event_ids": ["evt_ok_1"],
+            "quota_day": "2026-12-23",
+            "quota_refunded": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    stores.quota_usage.insert_one(
+        {
+            "user_id": "usr_1",
+            "day": "2026-12-23",
+            "metric": "radar_digests",
+            "used": 1,
+            "limit": 10,
+            "updated_at": now,
+        }
+    )
+    publish_event(
+        stores.redis,
+        STREAM_REPORT_REQUESTS,
+        StreamEnvelope.create(
+            event_type="report.generate",
+            producer="api-java",
+            payload={
+                "report_id": "rpt_stream_err",
+                "user_id": "usr_1",
+                "template_type": "weekly_brief",
+                "event_ids": ["evt_ok_1"],
+                "quota_day": "2026-12-23",
+            },
+        ),
+    )
+    stats_err = consume_report_requests(
+        stores,
+        _SpyLlm(None, exc=RuntimeError("boom")),
+        max_iterations=1,
+        block_ms=0,
+    )
+    assert stats_err.acked == 1
+    failed_doc = stores.intel_reports.find_one({"report_id": "rpt_stream_err"})
+    assert failed_doc is not None
+    assert failed_doc["status"] == "failed"
+    assert failed_doc["quota_refunded"] is True
+    assert (
+        stores.quota_usage.find_one(
+            {"user_id": "usr_1", "day": "2026-12-23", "metric": "radar_digests"}
+        )["used"]
+        == 0
+    )

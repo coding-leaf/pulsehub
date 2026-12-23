@@ -2723,7 +2723,7 @@ paths:
   /api/v1/reports/generate:
     post:
       tags: [Reports]
-      summary: 生成跨事件或跨雷达 AI 情报研报
+      summary: 提交异步 AI 情报研报生成任务
       operationId: generateReport
       security:
         - BearerAuth: []
@@ -2733,8 +2733,8 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/GenerateReportRequest" }
       responses:
-        "200":
-          description: 研报生成成功并落库
+        "202":
+          description: 研报任务已入队，后台异步生成中（status=queued）
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReportDetailApiResponse" }
@@ -2745,7 +2745,36 @@ paths:
         "429":
           description: 超出生成频率限制（5 / 60s，code=42901）
         "503":
-          description: 今日 AI 预算已熔断（code=50302）
+          description: 任务队列不可用（已退回额度，code=50301）或今日 AI 预算已熔断（code=50302）
+
+  /api/v1/reports/{report_id}/retry:
+    post:
+      tags: [Reports]
+      summary: 重新入队生成失败或长时间滞留的研报任务
+      operationId: retryReport
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "202":
+          description: 研报重试任务已入队（status=queued）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportDetailApiResponse" }
+        "400":
+          description: 研报当前状态不可重试或关联事件不可用（40001 / 40006）
+        "403":
+          description: 今日研报/简报配额耗尽（40302）
+        "404":
+          description: 研报不存在（40401）
+        "429":
+          description: 超出生成频率限制（5 / 60s，code=42901）
+        "503":
+          description: 任务队列不可用（已退回额度，code=50301）
 
   /api/v1/reports/{report_id}:
     get:
@@ -5881,6 +5910,7 @@ components:
         - cost_usd
         - cost_cny
         - active_share_count
+        - status
         - created_at
         - updated_at
       properties:
@@ -5896,6 +5926,9 @@ components:
         cost_usd: { type: number, format: double }
         cost_cny: { type: number, format: double }
         active_share_count: { type: integer, format: int64 }
+        status: { type: string, enum: [queued, generating, completed, failed] }
+        error_code: { type: string, nullable: true }
+        error_message: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -5955,6 +5988,7 @@ components:
         - cost_usd
         - cost_cny
         - redacted_event_count
+        - status
         - created_at
         - updated_at
       properties:
@@ -5986,6 +6020,9 @@ components:
         cost_cny: { type: number, format: double }
         redacted_event_count: { type: integer }
         redacted_notice: { type: string, nullable: true }
+        status: { type: string, enum: [queued, generating, completed, failed] }
+        error_code: { type: string, nullable: true }
+        error_message: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 

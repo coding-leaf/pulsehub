@@ -8,6 +8,8 @@ export type ReportTemplateType =
 
 export type ReportSourceMode = 'events' | 'radar';
 
+export type ReportStatus = 'queued' | 'generating' | 'completed' | 'failed';
+
 export type ReportShareStatus = 'active' | 'revoked';
 
 export interface ReportTemplateMeta {
@@ -44,6 +46,10 @@ export function resolveReportTemplateLabel(type: ReportTemplateType | string): s
   return found ? found.label : type;
 }
 
+export function resolveReportStatus(status?: ReportStatus | null): ReportStatus {
+  return status ?? 'completed';
+}
+
 export interface ReportBulletPoint {
   text: string;
   cite_id?: string | null;
@@ -69,6 +75,9 @@ export interface ReportSummaryItem {
   cost_usd: number;
   cost_cny: number;
   active_share_count: number;
+  status?: ReportStatus;
+  error_code?: string | null;
+  error_message?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -101,6 +110,9 @@ export interface ReportDetailResponse {
   cost_cny: number;
   redacted_event_count: number;
   redacted_notice?: string | null;
+  status?: ReportStatus;
+  error_code?: string | null;
+  error_message?: string | null;
   created_at: string;
   updated_at: string;
 }

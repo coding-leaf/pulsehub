@@ -10,6 +10,7 @@ import {
   fetchReports,
   fetchReportShares,
   generateReport,
+  retryReport,
   revokeReportShare,
   unlockPublicShare,
   updateReport,
@@ -140,5 +141,26 @@ describe('services/reports', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ passcode: 'wrong' });
     expect(new Headers(init?.headers).has('Authorization')).toBe(false);
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('supports HTTP 202 queued responses for generateReport and retryReport', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonEnvelope({ report_id: 'rpt_async', status: 'queued' }, 202))
+      .mockResolvedValueOnce(jsonEnvelope({ report_id: 'rpt/async', status: 'queued' }, 202));
+
+    const created = await generateReport({
+      template_type: 'weekly_brief',
+      source_mode: 'events',
+      event_ids: ['evt_1'],
+    });
+    expect(created.status).toBe('queued');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/reports/generate');
+
+    const retried = await retryReport('rpt/async');
+    expect(retried.status).toBe('queued');
+    const [retryUrl, retryInit] = fetchMock.mock.calls[1]!;
+    expect(retryUrl).toBe('/api/v1/reports/rpt%2Fasync/retry');
+    expect(retryInit?.method).toBe('POST');
+    expect(new Headers(retryInit?.headers).get('Authorization')).toBe('Bearer jwt-secret-token');
   });
 });

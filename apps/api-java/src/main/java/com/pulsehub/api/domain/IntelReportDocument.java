@@ -36,14 +36,91 @@ public record IntelReportDocument(
         @Field("cost_cny") double costCny,
         @Field("created_at") Instant createdAt,
         @Field("updated_at") Instant updatedAt,
-        @Field("schema_version") String schemaVersion
+        @Field("schema_version") String schemaVersion,
+        @Field("status") String status,
+        @Field("error_code") String errorCode,
+        @Field("error_message") String errorMessage,
+        @Field("radar_name") String radarName,
+        @Field("quota_day") String quotaDay,
+        @Field("quota_refunded") boolean quotaRefunded
 ) {
 
     public static final String COLLECTION = "intel_reports";
     public static final String CURRENT_SCHEMA_VERSION = "1.0";
+    public static final String STATUS_QUEUED = "queued";
+    public static final String STATUS_GENERATING = "generating";
+    public static final String STATUS_COMPLETED = "completed";
+    public static final String STATUS_FAILED = "failed";
 
     @PersistenceCreator
     public IntelReportDocument {
+    }
+
+    /**
+     * Backward-compatible constructor for legacy documents and existing callers/tests.
+     */
+    public IntelReportDocument(
+            String id,
+            String reportId,
+            String userId,
+            String workspaceId,
+            String title,
+            String templateType,
+            String sourceMode,
+            String sourceRadarId,
+            List<String> sourceEventIds,
+            String focusNote,
+            String executiveSummary,
+            List<ReportSection> sections,
+            List<ReportBulletPoint> keyTakeaways,
+            List<ReportCitation> citations,
+            String userNotes,
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            double costUsd,
+            double costCny,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id,
+                reportId,
+                userId,
+                workspaceId,
+                title,
+                templateType,
+                sourceMode,
+                sourceRadarId,
+                sourceEventIds,
+                focusNote,
+                executiveSummary,
+                sections,
+                keyTakeaways,
+                citations,
+                userNotes,
+                model,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                costUsd,
+                costCny,
+                createdAt,
+                updatedAt,
+                schemaVersion,
+                STATUS_COMPLETED,
+                null,
+                null,
+                null,
+                null,
+                false
+        );
+    }
+
+    public String effectiveStatus() {
+        return (status == null || status.isBlank()) ? STATUS_COMPLETED : status.trim();
     }
 
     public IntelReportDocument withEdits(String nextTitle, String nextUserNotes, Instant nextUpdatedAt) {
@@ -71,7 +148,13 @@ public record IntelReportDocument(
                 costCny,
                 createdAt,
                 nextUpdatedAt,
-                schemaVersion
+                schemaVersion,
+                status,
+                errorCode,
+                errorMessage,
+                radarName,
+                quotaDay,
+                quotaRefunded
         );
     }
 

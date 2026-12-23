@@ -75,6 +75,27 @@ public class QuotaService {
         return updated;
     }
 
+    public boolean refund(String userId, String day, QuotaMetric metric) {
+        if (userId == null || userId.isBlank() || day == null || day.isBlank() || metric == null) {
+            return false;
+        }
+        Query guardedQuery = Query.query(Criteria.where("user_id").is(userId)
+                .and("day").is(day)
+                .and("metric").is(metric.key())
+                .and("used").gt(0));
+        Update decrement = new Update()
+                .inc("used", -1)
+                .set("updated_at", Instant.now());
+
+        QuotaUsageDocument updated = mongoTemplate.findAndModify(
+                guardedQuery,
+                decrement,
+                FindAndModifyOptions.options().returnNew(true),
+                QuotaUsageDocument.class
+        );
+        return updated != null;
+    }
+
     public List<QuotaItemResponse> getTodayQuotas(String userId, String planTier) {
         String day = todayUtc();
         Map<String, QuotaUsageDocument> existingByMetric = quotaUsageRepository.findByUserIdAndDay(userId, day)

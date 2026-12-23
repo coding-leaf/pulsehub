@@ -21,6 +21,7 @@ import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
 import com.pulsehub.api.domain.EventDocument;
+import com.pulsehub.api.domain.IntelReportDocument;
 import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.UserDocument;
@@ -31,6 +32,7 @@ import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.repository.IntelReportRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
@@ -472,5 +474,70 @@ class NotificationAndDeliveryTest {
         assertThat(retried.attemptCount()).isEqualTo(2);
         assertThat(retried.errorMessage()).isNull();
         verify(mailSender).send(any());
+    }
+
+    @Test
+    void inboxServiceIncludesOwnedReportAlertsAndBlocksUnownedOrUnsafeOnes() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        IntelReportRepository reportRepo = mock(IntelReportRepository.class);
+        NotificationChannelRepository channelRepo = mock(NotificationChannelRepository.class);
+        SecretBox secretBox = new SecretBox(PROPS);
+        MailSender mailSender = mock(MailSender.class);
+        WebhookClient webhookClient = mock(WebhookClient.class);
+        SlidingWindowRateLimiter rateLimiter = mock(SlidingWindowRateLimiter.class);
+
+        NotificationInboxService inboxService = new NotificationInboxService(
+                mongoTemplate, deliveryRepo, eventRepo, channelRepo,
+                secretBox, mailSender, webhookClient, rateLimiter, PROPS,
+                null, reportRepo
+        );
+
+        Instant now = Instant.now();
+        DeliveryLogDocument readyOwned = new DeliveryLogDocument(
+                "d1", "dlv_r1", "report_ready:rpt_owned:1", "usr_1", "", "AI 专题研报",
+                "rpt_owned", "半导体产业链周报", "研报已生成完成。", "", "in_app", null,
+                1.0, List.of(), "sent", null, 1, null, now, now, "1.0", "report_ready", null
+        );
+        DeliveryLogDocument failedUnowned = new DeliveryLogDocument(
+                "d2", "dlv_r2", "report_failed:rpt_other:1", "usr_1", "", "AI 专题研报",
+                "rpt_other", "他人研报标题", "不应泄露。", "", "in_app", null,
+                1.0, List.of(), "sent", null, 1, null, now, now, "1.0", "report_failed", null
+        );
+        DeliveryLogDocument readyUnsafe = new DeliveryLogDocument(
+                "d3", "dlv_r3", "report_ready:rpt_unsafe:1", "usr_1", "", "AI 专题研报",
+                "rpt_unsafe", "法轮功邪教宣称", "违规内容", "", "in_app", null,
+                1.0, List.of(), "sent", null, 1, null, now, now, "1.0", "report_ready", null
+        );
+
+        when(mongoTemplate.count(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(3L);
+        when(deliveryRepo.countByUserIdAndChannelTypeAndReadAtIsNull("usr_1", "in_app")).thenReturn(3L);
+        when(mongoTemplate.find(any(Query.class), eq(DeliveryLogDocument.class)))
+                .thenReturn(List.of(readyOwned, failedUnowned, readyUnsafe));
+
+        IntelReportDocument ownedDoc = new IntelReportDocument(
+                "m1", "rpt_owned", "usr_1", "ws_1", "半导体产业链周报", "weekly_brief", "events", null,
+                List.of("evt_1"), null, "摘要", List.of(), List.of(), List.of(), null,
+                "deepseek-chat", 100, 200, 300, 0.001, 0.007, now, now, "1.0",
+                "completed", null, null, null, "2026-12-23", false
+        );
+        IntelReportDocument unsafeDoc = new IntelReportDocument(
+                "m2", "rpt_unsafe", "usr_1", "ws_1", "违规研报", "weekly_brief", "events", null,
+                List.of("evt_1"), null, "摘要", List.of(), List.of(), List.of(), null,
+                "deepseek-chat", 100, 200, 300, 0.001, 0.007, now, now, "1.0",
+                "completed", null, null, null, "2026-12-23", false
+        );
+        when(reportRepo.findByReportIdInAndUserId(anyCollection(), eq("usr_1")))
+                .thenReturn(List.of(ownedDoc, unsafeDoc));
+
+        NotificationPageResponse page = inboxService.listNotifications(
+                new NotificationQuery("usr_1", false, null, "in_app", null, 1, 20)
+        );
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().get(0).deliveryId()).isEqualTo("dlv_r1");
+        assertThat(page.items().get(0).eventId()).isEqualTo("rpt_owned");
+        assertThat(page.items().get(0).alertType()).isEqualTo("report_ready");
+        verify(eventRepo, never()).findByEventIdInAndSafetyStatus(anyCollection(), any());
     }
 }

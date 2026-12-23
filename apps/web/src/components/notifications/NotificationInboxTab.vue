@@ -145,9 +145,17 @@ async function handleMarkRead(item: NotificationItem): Promise<void> {
   }
 }
 
+function isReportNotification(item: NotificationItem): boolean {
+  return item.alert_type === 'report_ready' || item.alert_type === 'report_failed';
+}
+
 async function handleOpenEvent(item: NotificationItem): Promise<void> {
   if (!item.is_read) {
     await handleMarkRead(item);
+  }
+  if (isReportNotification(item)) {
+    await router.push(`/reports?reportId=${encodeURIComponent(item.event_id)}`);
+    return;
   }
   await router.push(`/events/${encodeURIComponent(item.event_id)}`);
 }
@@ -312,7 +320,19 @@ onMounted(() => {
               {{ resolveDeliveryChannelLabel(item.channel_type) }}
             </span>
             <span
-              v-if="item.alert_type === 'evolution_update'"
+              v-if="item.alert_type === 'report_ready'"
+              class="rounded-md bg-[var(--ph-success-soft)] px-2 py-0.5 font-semibold text-[var(--ph-success)]"
+            >
+              研报就绪
+            </span>
+            <span
+              v-else-if="item.alert_type === 'report_failed'"
+              class="rounded-md bg-[var(--ph-danger-soft)] px-2 py-0.5 font-semibold text-[var(--ph-danger)]"
+            >
+              研报失败
+            </span>
+            <span
+              v-else-if="item.alert_type === 'evolution_update'"
               :title="item.alert_reason || undefined"
               class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-semibold text-[var(--ph-accent)]"
             >
@@ -325,8 +345,12 @@ onMounted(() => {
             >
               热度异动
             </span>
-            <span>{{ channelsStore.resolveLabel(item.channel_key) }}</span>
-            <span class="ph-tabular">匹配度 {{ Math.round(item.match_score * 100) }}%</span>
+            <span v-if="!isReportNotification(item)">
+              {{ channelsStore.resolveLabel(item.channel_key) }}
+            </span>
+            <span v-if="!isReportNotification(item)" class="ph-tabular">
+              匹配度 {{ Math.round(item.match_score * 100) }}%
+            </span>
             <span
               v-if="channelScope === 'external'"
               class="ph-tabular rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[var(--ph-text-secondary)]"
@@ -413,7 +437,7 @@ onMounted(() => {
               class="font-medium text-[var(--ph-accent)] hover:underline"
               @click.stop="handleOpenEvent(item)"
             >
-              查看详情 →
+              {{ isReportNotification(item) ? '查看研报 →' : '查看详情 →' }}
             </button>
           </div>
         </div>

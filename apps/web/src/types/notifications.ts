@@ -39,6 +39,8 @@ export interface ChannelTestPayload {
   message: string;
 }
 
+export type NotificationAlertType = RadarAlertType | 'report_ready' | 'report_failed';
+
 export interface NotificationItem {
   delivery_id: string;
   radar_id: string;
@@ -52,7 +54,7 @@ export interface NotificationItem {
   error_message?: string | null;
   match_score: number;
   matched_terms: string[];
-  alert_type?: RadarAlertType;
+  alert_type?: NotificationAlertType;
   alert_reason?: string | null;
   status: DeliveryStatus;
   is_read: boolean;

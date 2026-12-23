@@ -60,6 +60,7 @@ class WorkerSettings(BaseSettings):
     stage2_model: str = Field(default="deepseek-chat", alias="STAGE2_MODEL")
     stage1_max_tokens: int = Field(default=2048, alias="STAGE1_MAX_TOKENS")
     stage2_max_tokens: int = Field(default=4096, alias="STAGE2_MAX_TOKENS")
+    report_max_tokens: int = Field(default=6144, alias="REPORT_MAX_TOKENS")
 
     ai_daily_budget_usd: float = Field(default=5.0, alias="AI_DAILY_BUDGET_USD")
     ai_daily_token_limit: int = Field(

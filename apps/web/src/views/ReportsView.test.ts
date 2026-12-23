@@ -1,0 +1,421 @@
+// @vitest-environment happy-dom
+import { createPinia, setActivePinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, defineComponent, nextTick, type App } from 'vue';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
+import ReportCreateDialog from '@/components/reports/ReportCreateDialog.vue';
+import ReportsView from '@/views/ReportsView.vue';
+import type { ReportDetailResponse, ReportSummaryItem } from '@/types/reports';
+
+function jsonEnvelope(data: unknown, status = 200, code = 0, message = 'ok'): Response {
+  return new Response(
+    JSON.stringify({
+      code,
+      message,
+      data,
+      trace_id: 'tr_rpt_view',
+      timestamp: '2026-12-23T00:00:00Z',
+    }),
+    { status, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+function makeSummary(overrides: Partial<ReportSummaryItem> = {}): ReportSummaryItem {
+  return {
+    report_id: 'rpt_1',
+    title: '半导体产业周报',
+    template_type: 'weekly_brief',
+    source_mode: 'events',
+    source_radar_id: null,
+    source_event_count: 3,
+    executive_summary: '摘要内容',
+    model: 'deepseek-chat',
+    total_tokens: 1200,
+    cost_usd: 0.01,
+    cost_cny: 0.07,
+    active_share_count: 0,
+    created_at: '2026-12-23T09:00:00Z',
+    updated_at: '2026-12-23T09:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeDetail(overrides: Partial<ReportDetailResponse> = {}): ReportDetailResponse {
+  return {
+    report_id: 'rpt_1',
+    title: '半导体产业周报',
+    template_type: 'weekly_brief',
+    source_mode: 'events',
+    source_radar_id: null,
+    source_event_ids: ['evt_1', 'evt_2', 'evt_3'],
+    focus_note: null,
+    executive_summary: '核心摘要内容',
+    sections: [],
+    key_takeaways: [],
+    citations: [],
+    user_notes: null,
+    model: 'deepseek-chat',
+    prompt_tokens: 800,
+    completion_tokens: 400,
+    total_tokens: 1200,
+    cost_usd: 0.01,
+    cost_cny: 0.07,
+    redacted_event_count: 0,
+    redacted_notice: null,
+    created_at: '2026-12-23T09:00:00Z',
+    updated_at: '2026-12-23T09:00:00Z',
+    ...overrides,
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 16; i += 1) {
+    await Promise.resolve();
+  }
+  await nextTick();
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve();
+  }
+  await nextTick();
+}
+
+describe('ReportsView async lifecycle', () => {
+  let container: HTMLDivElement;
+  let app: App<Element> | null = null;
+  let router: Router | null = null;
+  const fetchMock = vi.fn<typeof fetch>();
+
+  async function mountReports(initialPath = '/reports'): Promise<HTMLDivElement> {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/reports', name: 'reports', component: ReportsView },
+        { path: '/events/:id', component: defineComponent({ template: '<div>event</div>' }) },
+      ],
+    });
+    await router.push(initialPath);
+    await router.isReady();
+
+    app = createApp(defineComponent({ template: '<RouterView />' }));
+    app.use(pinia);
+    app.use(router);
+    app.mount(container);
+    await flushMicrotasks();
+    return container;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    if (app) {
+      app.unmount();
+      app = null;
+    }
+    router = null;
+    container?.remove();
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders status pills for queued/generating/failed and treats missing status as completed', async () => {
+    const queuedItem = makeSummary({ report_id: 'rpt_q', title: '排队研报', status: 'queued', executive_summary: '' });
+    const genItem = makeSummary({ report_id: 'rpt_g', title: '撰写研报', status: 'generating', executive_summary: '' });
+    const failedItem = makeSummary({
+      report_id: 'rpt_f',
+      title: '失败研报',
+      status: 'failed',
+      executive_summary: '',
+      error_message: '研报内容较长导致结构解析未完成，请减少所选事件后点击重试。',
+    });
+    const legacyItem = makeSummary({ report_id: 'rpt_legacy', title: '历史研报' });
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [queuedItem, genItem, failedItem, legacyItem], page: 1, size: 20, total: 4 });
+      }
+      if (url === '/api/v1/reports/rpt_q') {
+        return jsonEnvelope(makeDetail({ ...queuedItem, status: 'queued', executive_summary: '' }));
+      }
+      if (url === '/api/v1/reports/rpt_f') {
+        return jsonEnvelope(
+          makeDetail({
+            ...failedItem,
+            status: 'failed',
+            executive_summary: '',
+            error_message: failedItem.error_message,
+          }),
+        );
+      }
+      if (url === '/api/v1/reports/rpt_legacy') {
+        return jsonEnvelope(makeDetail({ ...legacyItem }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountReports();
+
+    expect(el.querySelector('[data-testid="report-item-rpt_q"]')?.textContent).toContain('排队中');
+    expect(el.querySelector('[data-testid="report-item-rpt_g"]')?.textContent).toContain('AI 撰写中…');
+    expect(el.querySelector('[data-testid="report-item-rpt_f"]')?.textContent).toContain('生成失败');
+    expect(el.querySelector('[data-testid="report-item-rpt_legacy"] [data-testid="report-list-status"]')).toBeNull();
+    expect(el.querySelector('[data-testid="report-item-rpt_legacy"]')?.textContent).toContain('¥0.07');
+
+    // Queued reader hides completed actions
+    expect(el.querySelector('[data-testid="report-progress-card"]')?.textContent).toContain(
+      '后台正在生成专题研报，您可以自由切换页面，完成后将通过站内消息通知您',
+    );
+    expect(el.querySelector('[data-testid="export-report-md-btn"]')).toBeNull();
+    expect(el.querySelector('[data-testid="open-share-dialog-btn"]')).toBeNull();
+
+    // Switch to failed report
+    el.querySelector<HTMLButtonElement>('[data-testid="report-item-rpt_f"]')?.click();
+    await flushMicrotasks();
+    const errorCard = el.querySelector('[data-testid="report-error-card"]');
+    expect(errorCard?.textContent).toContain('研报内容较长导致结构解析未完成');
+    expect(errorCard?.textContent).toContain('本次失败未消耗您的每日额度');
+    expect(el.querySelector('[data-testid="retry-report-btn"]')?.textContent).toContain('重新生成');
+    expect(el.querySelector('[data-testid="delete-report-btn"]')?.textContent).toContain('删除');
+    expect(el.querySelector('[data-testid="export-report-md-btn"]')).toBeNull();
+
+    // Switch to legacy completed report (no status field)
+    el.querySelector<HTMLButtonElement>('[data-testid="report-item-rpt_legacy"]')?.click();
+    await flushMicrotasks();
+    expect(el.querySelector('[data-testid="export-report-md-btn"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="open-share-dialog-btn"]')).not.toBeNull();
+  });
+
+  it('polls queued -> generating -> completed and stops polling once complete', async () => {
+    let phase: 'queued' | 'generating' | 'completed' = 'queued';
+    let listCalls = 0;
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        listCalls += 1;
+        return jsonEnvelope({
+          items: [makeSummary({ report_id: 'rpt_live', status: phase })],
+          page: 1,
+          size: 20,
+          total: 1,
+        });
+      }
+      if (url === '/api/v1/reports/rpt_live') {
+        return jsonEnvelope(
+          makeDetail({
+            report_id: 'rpt_live',
+            status: phase,
+            title: phase === 'completed' ? '已完成研报' : '生成中研报',
+          }),
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountReports();
+    expect(listCalls).toBe(1);
+    expect(el.querySelector('[data-testid="report-progress-card"]')).not.toBeNull();
+
+    phase = 'generating';
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushMicrotasks();
+    expect(listCalls).toBe(2);
+    expect(el.querySelector('[data-testid="report-status-pill"]')?.textContent).toContain('AI 撰写中…');
+
+    phase = 'completed';
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+    expect(el.querySelector('[data-testid="report-progress-card"]')).toBeNull();
+    expect(el.querySelector('[data-testid="export-report-md-btn"]')).not.toBeNull();
+    expect(el.textContent).toContain('已完成研报');
+
+    // Polling must stop automatically after completion
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushMicrotasks();
+    expect(listCalls).toBe(3);
+  });
+
+  it('caps polling at 60 attempts and cleans up timer on unmount', async () => {
+    let listCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        listCalls += 1;
+        return jsonEnvelope({
+          items: [makeSummary({ report_id: 'rpt_stuck', status: 'generating' })],
+          page: 1,
+          size: 20,
+          total: 1,
+        });
+      }
+      if (url === '/api/v1/reports/rpt_stuck') {
+        return jsonEnvelope(makeDetail({ report_id: 'rpt_stuck', status: 'generating' }));
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await mountReports();
+    expect(listCalls).toBe(1);
+
+    // Advance past 60 poll intervals
+    await vi.advanceTimersByTimeAsync(3000 * 65);
+    await flushMicrotasks();
+    // 1 initial load + 60 bounded polls = 61
+    expect(listCalls).toBe(61);
+
+    // Unmount cleanup check on a fresh mount
+    function unmountCurrent(): void {
+      if (app) {
+        app.unmount();
+        app = null;
+      }
+    }
+    unmountCurrent();
+    listCalls = 0;
+    await mountReports();
+    expect(listCalls).toBe(1);
+    unmountCurrent();
+    await vi.advanceTimersByTimeAsync(12000);
+    await flushMicrotasks();
+    expect(listCalls).toBe(1);
+  });
+
+  it('retries a failed report, transitions to queued, and restarts polling', async () => {
+    let status: 'failed' | 'queued' = 'failed';
+    let retryCalled = 0;
+    let listCalls = 0;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.startsWith('/api/v1/reports?')) {
+        listCalls += 1;
+        return jsonEnvelope({
+          items: [makeSummary({ report_id: 'rpt_retry', status, error_message: status === 'failed' ? '解析未完成' : null })],
+          page: 1,
+          size: 20,
+          total: 1,
+        });
+      }
+      if (url === '/api/v1/reports/rpt_retry' && method === 'GET') {
+        return jsonEnvelope(
+          makeDetail({
+            report_id: 'rpt_retry',
+            status,
+            error_message: status === 'failed' ? '解析未完成' : null,
+          }),
+        );
+      }
+      if (url === '/api/v1/reports/rpt_retry/retry' && method === 'POST') {
+        retryCalled += 1;
+        status = 'queued';
+        return jsonEnvelope(makeDetail({ report_id: 'rpt_retry', status: 'queued' }), 202);
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    const el = await mountReports();
+    const retryBtn = el.querySelector<HTMLButtonElement>('[data-testid="retry-report-btn"]')!;
+    retryBtn.click();
+    await flushMicrotasks();
+
+    expect(retryCalled).toBe(1);
+    expect(el.querySelector('[data-testid="report-progress-card"]')).not.toBeNull();
+
+    const beforeTick = listCalls;
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushMicrotasks();
+    expect(listCalls).toBeGreaterThan(beforeTick);
+  });
+
+  it('shows 提交中… in ReportCreateDialog and immediately emits created on HTTP 202', async () => {
+    let resolveGenerate: ((resp: Response) => void) | undefined;
+    const onCreated = vi.fn();
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope({ items: [{ key: 'ai_tech', label: 'AI 科技' }] });
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '模型发布', channel_key: 'ai_tech', source_count: 5 },
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') {
+        return jsonEnvelope([]);
+      }
+      if (url === '/api/v1/reports/generate' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveGenerate = resolve;
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+
+    const Wrapper = defineComponent({
+      components: { ReportCreateDialog },
+      data() {
+        return { open: false };
+      },
+      mounted() {
+        this.open = true;
+      },
+      methods: {
+        handleCreated(report: ReportDetailResponse) {
+          onCreated(report);
+          this.open = false;
+        },
+      },
+      template: '<ReportCreateDialog :open="open" @close="open = false" @created="handleCreated" />',
+    });
+
+    app = createApp(Wrapper);
+    app.use(pinia);
+    app.mount(container);
+    await flushMicrotasks();
+
+    const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change'));
+    await nextTick();
+
+    const form = document.body.querySelector('form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+
+    const submitBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="submit-generate-report-btn"]',
+    );
+    expect(submitBtn?.textContent?.trim()).toBe('提交中…');
+
+    expect(resolveGenerate).toBeDefined();
+    resolveGenerate!(jsonEnvelope(makeDetail({ report_id: 'rpt_new', status: 'queued' }), 202));
+    await flushMicrotasks();
+
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onCreated.mock.calls[0]?.[0]?.status).toBe('queued');
+  });
+});

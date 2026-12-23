@@ -11,3 +11,4 @@
 | 2026-12-23 | ui-design-system-p1 | ui-design-system-p1 | [plan.md](2026-12-23-ui-design-system-p1/plan.md) |
 | 2026-12-23 | ui-design-system-p0 | ui-design-system-p0 | [plan.md](2026-12-23-ui-design-system-p0/plan.md) |
 | 2026-12-23 | compliance-lexicon-hardening | compliance-lexicon-hardening | [plan.md](2026-12-23-compliance-lexicon-hardening/plan.md) |
+| 2026-12-23 | slice16a-b2b-plan-redemption | slice16a-b2b-plan-redemption | [plan.md](2026-12-23-slice16a-b2b-plan-redemption/plan.md) |

@@ -65,6 +65,7 @@ public class LibraryService {
     private final EventClusterRepository eventClusterRepository;
     private final QuotaService quotaService;
     private final ComplianceLexiconService complianceLexiconService;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public LibraryService(
@@ -72,14 +73,16 @@ public class LibraryService {
             EventRepository eventRepository,
             EventClusterRepository eventClusterRepository,
             ObjectProvider<QuotaService> quotaServiceProvider,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 savedEventRepository,
                 eventRepository,
                 eventClusterRepository,
                 quotaServiceProvider != null ? quotaServiceProvider.getIfAvailable() : null,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -90,11 +93,23 @@ public class LibraryService {
             QuotaService quotaService,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(savedEventRepository, eventRepository, eventClusterRepository, quotaService, complianceLexiconService, null);
+    }
+
+    public LibraryService(
+            SavedEventRepository savedEventRepository,
+            EventRepository eventRepository,
+            EventClusterRepository eventClusterRepository,
+            QuotaService quotaService,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService
+    ) {
         this.savedEventRepository = savedEventRepository;
         this.eventRepository = eventRepository;
         this.eventClusterRepository = eventClusterRepository;
         this.quotaService = quotaService;
         this.complianceLexiconService = complianceLexiconService;
+        this.effectivePlanService = effectivePlanService;
     }
 
     public LibraryListResponse listLibrary(
@@ -314,7 +329,10 @@ public class LibraryService {
         }
         // Charge EXPORTS quota strictly AFTER verifying at least one passed event is available.
         if (quotaService != null) {
-            quotaService.consume(user.userId(), user.planTier(), QuotaMetric.EXPORTS);
+            String effectivePlanTier = effectivePlanService != null
+                    ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                    : user.planTier();
+            quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.EXPORTS);
         }
 
         String briefTitle = blankToNull(req.title()) != null

@@ -100,6 +100,7 @@ public class RadarWorkspaceService {
     private final RadarSyncPublisher radarSyncPublisher;
     private final ObjectMapper objectMapper;
     private final ComplianceLexiconService complianceLexiconService;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public RadarWorkspaceService(
@@ -118,7 +119,8 @@ public class RadarWorkspaceService {
             WebhookClient webhookClient,
             PulseHubProperties properties,
             ObjectMapper objectMapper,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 radarRuleRepository,
@@ -136,7 +138,8 @@ public class RadarWorkspaceService {
                 webhookClient,
                 properties,
                 objectMapper,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -173,7 +176,8 @@ public class RadarWorkspaceService {
                 webhookClient,
                 properties,
                 objectMapper,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                (EffectivePlanService) null
         );
     }
 
@@ -195,6 +199,46 @@ public class RadarWorkspaceService {
             ObjectMapper objectMapper,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                radarSyncPublisher,
+                aiRpcClient,
+                secretBox,
+                mailSender,
+                webhookClient,
+                properties,
+                objectMapper,
+                complianceLexiconService,
+                null
+        );
+    }
+
+    public RadarWorkspaceService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            AiRpcClient aiRpcClient,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            PulseHubProperties properties,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
@@ -206,6 +250,7 @@ public class RadarWorkspaceService {
         this.radarSyncPublisher = radarSyncPublisher;
         this.objectMapper = objectMapper;
         this.complianceLexiconService = complianceLexiconService;
+        this.effectivePlanService = effectivePlanService;
         this.digestService = new RadarDigestService(
                 radarRuleRepository,
                 deliveryLogRepository,
@@ -218,7 +263,8 @@ public class RadarWorkspaceService {
                 aiRpcClient,
                 new com.pulsehub.api.notification.ExternalNotificationDispatcher(secretBox, mailSender, webhookClient),
                 properties,
-                complianceLexiconService
+                complianceLexiconService,
+                effectivePlanService
         );
     }
 
@@ -301,7 +347,10 @@ public class RadarWorkspaceService {
 
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_CREATE, user.userId());
         long currentCount = radarRuleRepository.countByUserId(user.userId());
-        int radarLimit = quotaService.getRadarLimit(user.planTier());
+        String effectivePlanTier = effectivePlanService != null
+                ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                : user.planTier();
+        int radarLimit = quotaService.getRadarLimit(effectivePlanTier);
         if (currentCount >= radarLimit) {
             throw new PulseHubException(
                     ErrorCode.QUOTA_EXCEEDED,

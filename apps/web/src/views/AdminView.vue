@@ -9,6 +9,7 @@ import AdminDlqPanel from '@/components/admin/AdminDlqPanel.vue';
 import AdminModerationPanel from '@/components/admin/AdminModerationPanel.vue';
 import AdminOverviewPanel from '@/components/admin/AdminOverviewPanel.vue';
 import AdminPipelineRunsPanel from '@/components/admin/AdminPipelineRunsPanel.vue';
+import AdminRedemptionsPanel from '@/components/admin/AdminRedemptionsPanel.vue';
 import AdminSourcesPanel from '@/components/admin/AdminSourcesPanel.vue';
 import AdminSystemHealthPanel from '@/components/admin/AdminSystemHealthPanel.vue';
 import AdminUsersPanel from '@/components/admin/AdminUsersPanel.vue';
@@ -24,6 +25,7 @@ type AdminTab =
   | 'overview'
   | 'system'
   | 'billing'
+  | 'redemptions'
   | 'moderation'
   | 'compliance'
   | 'users'
@@ -70,6 +72,7 @@ const tabGroups: ReadonlyArray<AdminTabGroup> = [
     label: '配额与账户',
     items: [
       { key: 'billing', label: 'AI 计费与上限' },
+      { key: 'redemptions', label: '兑换码与订阅' },
       { key: 'users', label: '用户管理' },
       { key: 'audit', label: '审计日志' },
     ],
@@ -105,6 +108,7 @@ const tabButtonRefs = new Map<AdminTab, HTMLButtonElement>();
 const overviewPanelRef = ref<InstanceType<typeof AdminOverviewPanel> | null>(null);
 const systemHealthPanelRef = ref<InstanceType<typeof AdminSystemHealthPanel> | null>(null);
 const billingPanelRef = ref<InstanceType<typeof AdminAiBillingPanel> | null>(null);
+const redemptionsPanelRef = ref<InstanceType<typeof AdminRedemptionsPanel> | null>(null);
 const moderationPanelRef = ref<InstanceType<typeof AdminModerationPanel> | null>(null);
 const complianceTabRef = ref<InstanceType<typeof AdminComplianceTab> | null>(null);
 const usersPanelRef = ref<InstanceType<typeof AdminUsersPanel> | null>(null);
@@ -160,6 +164,7 @@ async function refreshActive(): Promise<void> {
     overview: overviewPanelRef.value,
     system: systemHealthPanelRef.value,
     billing: billingPanelRef.value,
+    redemptions: redemptionsPanelRef.value,
     moderation: moderationPanelRef.value,
     compliance: complianceTabRef.value,
     users: usersPanelRef.value,
@@ -518,6 +523,16 @@ onMounted(() => {
       class="min-w-0"
     >
       <AdminAiBillingPanel ref="billingPanelRef" @updated="loadOverview" />
+    </section>
+
+    <section
+      v-else-if="activeTab === 'redemptions'"
+      id="admin-panel-redemptions"
+      role="tabpanel"
+      aria-labelledby="admin-tab-redemptions"
+      class="min-w-0"
+    >
+      <AdminRedemptionsPanel ref="redemptionsPanelRef" @updated="loadOverview" />
     </section>
 
     <section

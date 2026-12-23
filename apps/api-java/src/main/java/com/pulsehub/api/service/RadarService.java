@@ -50,6 +50,7 @@ public class RadarService {
     private final ComplianceLexiconService complianceLexiconService;
     private final NotificationChannelRepository notificationChannelRepository;
     private final MongoTemplate mongoTemplate;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public RadarService(
@@ -60,7 +61,8 @@ public class RadarService {
             ObjectMapper objectMapper,
             ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
             ObjectProvider<NotificationChannelRepository> notificationChannelRepositoryProvider,
-            ObjectProvider<MongoTemplate> mongoTemplateProvider
+            ObjectProvider<MongoTemplate> mongoTemplateProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 radarRuleRepository,
@@ -70,7 +72,8 @@ public class RadarService {
                 objectMapper,
                 complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
                 notificationChannelRepositoryProvider != null ? notificationChannelRepositoryProvider.getIfAvailable() : null,
-                mongoTemplateProvider != null ? mongoTemplateProvider.getIfAvailable() : null
+                mongoTemplateProvider != null ? mongoTemplateProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -82,7 +85,7 @@ public class RadarService {
             ObjectMapper objectMapper
     ) {
         this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
-                (ComplianceLexiconService) null, null, null);
+                (ComplianceLexiconService) null, null, null, null);
     }
 
     public RadarService(
@@ -94,7 +97,7 @@ public class RadarService {
             ComplianceLexiconService complianceLexiconService
     ) {
         this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
-                complianceLexiconService, null, null);
+                complianceLexiconService, null, null, null);
     }
 
     public RadarService(
@@ -107,6 +110,21 @@ public class RadarService {
             NotificationChannelRepository notificationChannelRepository,
             MongoTemplate mongoTemplate
     ) {
+        this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
+                complianceLexiconService, notificationChannelRepository, mongoTemplate, null);
+    }
+
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService,
+            NotificationChannelRepository notificationChannelRepository,
+            MongoTemplate mongoTemplate,
+            EffectivePlanService effectivePlanService
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
@@ -115,6 +133,7 @@ public class RadarService {
         this.complianceLexiconService = complianceLexiconService;
         this.notificationChannelRepository = notificationChannelRepository;
         this.mongoTemplate = mongoTemplate;
+        this.effectivePlanService = effectivePlanService;
     }
 
     public RadarResponse createRadar(AuthenticatedUser user, RadarUpsertRequest request) {
@@ -132,7 +151,10 @@ public class RadarService {
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_CREATE, user.userId());
 
         long currentCount = radarRuleRepository.countByUserId(user.userId());
-        int radarLimit = quotaService.getRadarLimit(user.planTier());
+        String effectivePlanTier = effectivePlanService != null
+                ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                : user.planTier();
+        int radarLimit = quotaService.getRadarLimit(effectivePlanTier);
         if (currentCount >= radarLimit) {
             throw new PulseHubException(
                     ErrorCode.QUOTA_EXCEEDED,

@@ -10,11 +10,13 @@ import com.pulsehub.api.api.dto.AdminUserRevokeSessionsPayload;
 import com.pulsehub.api.api.dto.AdminUserRevokeSessionsRequest;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.PlanOrderDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.messaging.OpsCommandPublisher;
 import com.pulsehub.api.messaging.OpsCommandPublisher.PublishedOpsCommand;
 import com.pulsehub.api.messaging.StreamTopics;
+import com.pulsehub.api.repository.PlanOrderRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.AuthSessionService;
@@ -28,10 +30,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -70,6 +75,33 @@ public class AdminGovernanceService {
     private final StringRedisTemplate redisTemplate;
     private final OpsCommandPublisher opsCommandPublisher;
     private final AdminAuditLogService auditLogService;
+    private final EffectivePlanService effectivePlanService;
+    private final PlanOrderRepository planOrderRepository;
+
+    @Autowired
+    public AdminGovernanceService(
+            MongoTemplate mongoTemplate,
+            UserRepository userRepository,
+            RadarRuleRepository radarRuleRepository,
+            AuthSessionService authSessionService,
+            StringRedisTemplate redisTemplate,
+            OpsCommandPublisher opsCommandPublisher,
+            AdminAuditLogService auditLogService,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider,
+            ObjectProvider<PlanOrderRepository> planOrderRepositoryProvider
+    ) {
+        this(
+                mongoTemplate,
+                userRepository,
+                radarRuleRepository,
+                authSessionService,
+                redisTemplate,
+                opsCommandPublisher,
+                auditLogService,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null,
+                planOrderRepositoryProvider != null ? planOrderRepositoryProvider.getIfAvailable() : null
+        );
+    }
 
     public AdminGovernanceService(
             MongoTemplate mongoTemplate,
@@ -80,6 +112,30 @@ public class AdminGovernanceService {
             OpsCommandPublisher opsCommandPublisher,
             AdminAuditLogService auditLogService
     ) {
+        this(
+                mongoTemplate,
+                userRepository,
+                radarRuleRepository,
+                authSessionService,
+                redisTemplate,
+                opsCommandPublisher,
+                auditLogService,
+                (EffectivePlanService) null,
+                (PlanOrderRepository) null
+        );
+    }
+
+    public AdminGovernanceService(
+            MongoTemplate mongoTemplate,
+            UserRepository userRepository,
+            RadarRuleRepository radarRuleRepository,
+            AuthSessionService authSessionService,
+            StringRedisTemplate redisTemplate,
+            OpsCommandPublisher opsCommandPublisher,
+            AdminAuditLogService auditLogService,
+            EffectivePlanService effectivePlanService,
+            PlanOrderRepository planOrderRepository
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.userRepository = userRepository;
         this.radarRuleRepository = radarRuleRepository;
@@ -87,6 +143,8 @@ public class AdminGovernanceService {
         this.redisTemplate = redisTemplate;
         this.opsCommandPublisher = opsCommandPublisher;
         this.auditLogService = auditLogService;
+        this.effectivePlanService = effectivePlanService;
+        this.planOrderRepository = planOrderRepository;
     }
 
     public AdminEventBlockPayload blockEvent(String eventId, AdminEventBlockRequest request, AdminActor actor) {
@@ -320,14 +378,47 @@ public class AdminGovernanceService {
 
         boolean statusChangedToDisabled = !"disabled".equals(existing.status()) && "disabled".equals(targetStatus);
         boolean roleChanged = !targetRole.equals(existing.role());
+        boolean planTierChanged = !targetPlanTier.equalsIgnoreCase(existing.planTier());
         boolean shouldBumpTokenVersion = statusChangedToDisabled || roleChanged;
         long nextTokenVersion = shouldBumpTokenVersion
                 ? existing.effectiveTokenVersion() + 1L
                 : existing.effectiveTokenVersion();
 
+        Instant now = Instant.now();
+        // Admin manual grant to pro -> permanent (plan_expires_at = null); downgrade to beta_free -> null.
+        Instant targetPlanExpiresAt = planTierChanged ? null : existing.planExpiresAt();
+
         UserDocument updated = existing.withGovernanceUpdate(
-                targetRole, targetPlanTier, targetStatus, nextTokenVersion, Instant.now());
+                targetRole, targetPlanTier, targetPlanExpiresAt, targetStatus, nextTokenVersion, now);
         UserDocument saved = userRepository.save(updated);
+
+        if (planTierChanged) {
+            if (effectivePlanService != null) {
+                effectivePlanService.evict(saved.userId());
+            }
+            if (planOrderRepository != null) {
+                planOrderRepository.save(new PlanOrderDocument(
+                        null,
+                        "ord_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                        saved.userId(),
+                        saved.email(),
+                        saved.workspaceId() != null ? saved.workspaceId() : saved.userId(),
+                        PlanOrderDocument.SOURCE_ADMIN_GRANT,
+                        null,
+                        null,
+                        null,
+                        existing.planTier(),
+                        saved.planTier(),
+                        0,
+                        now,
+                        null,
+                        0.0,
+                        PlanOrderDocument.STATUS_COMPLETED,
+                        now,
+                        PlanOrderDocument.CURRENT_SCHEMA_VERSION
+                ));
+            }
+        }
 
         if (shouldBumpTokenVersion && authSessionService != null) {
             authSessionService.cacheTokenVersion(saved.userId(), nextTokenVersion);

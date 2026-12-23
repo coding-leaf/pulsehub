@@ -1,6 +1,6 @@
-# MongoDB 7.0 Schema Contract (`v0.9`)
+# MongoDB 7.0 Schema Contract (`v0.10`)
 
-> **版本**：`v0.9`（Slice 1–13 全量数据：求是网直连源、雷达追踪台与定时主题简报、库内 AI 追问、管理员动态 AI Token 计费/上限/急停、账号安全加固/邮箱 OTP/会话吊销、外部渠道失败投递自愈重试、人工应急下架与后台用户治理/管理员操作审计日志契约冻结）  
+> **版本**：`v0.10`（Slice 1–16a 全量数据：求是网直连源、雷达追踪台与定时主题简报、库内 AI 追问、管理员动态 AI Token 计费/上限/急停、账号安全加固/邮箱 OTP/会话吊销、外部渠道失败投递自愈重试、人工应急下架与后台用户治理/管理员操作审计日志、B2B 席位兑换码与套餐升级流水契约冻结）  
 > **数据库**：`pulsehub`（MongoDB 7.0）  
 > **字段命名**：全部 BSON 字段名强制使用 **`snake_case`**，Java 端须通过 `@Field("...")` 显式映射。
 
@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 集合清单与核心规划（19 Collections）
+## 2. 集合清单与核心规划（22 Collections）
 
 ### 2.1 内容、配置与运维审计域（9 个集合）
 
@@ -39,11 +39,13 @@
 
 ---
 
-### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（11 个集合，含 `ai_budget_config`、`ops_alert_config` 与个人情报库 `saved_events`）
+### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（13 个集合，含 `ai_budget_config`、`ops_alert_config`、个人情报库 `saved_events`、B2B 兑换码 `redemption_codes` 与套餐流水 `plan_orders`）
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
-| **`users`** | 个人账号、邮箱+密码登录、邮箱验证与会话版本吊销、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `email_verified` (`boolean`, 老文档缺省默认 `true`), `display_name`, `password_hash`, `password_updated_at` (可空 ISO-8601 / UTC `Date`), `token_version` (`int64`, 老文档缺省/<=0 默认 `1`), `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
+| **`users`** | 个人账号、邮箱+密码登录、邮箱验证与会话版本吊销、RBAC 角色与公测套餐层（预留 `workspace_id`） | `user_id`, `workspace_id`, `email`, `email_verified` (`boolean`, 老文档缺省默认 `true`), `display_name`, `password_hash`, `password_updated_at` (可空 ISO-8601 / UTC `Date`), `token_version` (`int64`, 老文档缺省/<=0 默认 `1`), `role` (`user`\|`admin`), `plan_tier` (`beta_free`\|`pro`), `plan_expires_at` (可空 UTC `Date` / ISO-8601，`null` 表示无到期限制或免费版), `preferred_channels`, `rss_token`, `status` (`active`\|`disabled`), `created_at`, `updated_at`, `schema_version` | `uk_user_id`: `{ user_id: 1 }` (unique)<br>`uk_email`: `{ email: 1 }` (unique)<br>`uk_rss_token`: `{ rss_token: 1 }` (unique, sparse) |
+| **`redemption_codes`** | **B2B 席位兑换码**（仅存纯 JDK SHA-256 哈希与脱敏码，绝不落库明文；单文档原子核销防双花） | `code_id` (`rcd_<12hex>`), `batch_id` (`bat_<12hex>`), `code_hash` (SHA-256 hex), `code_masked` (如 `PH-PRO-****-7A9F`), `target_plan_tier` (`pro`), `duration_days` (`1..3650`), `seat_note` (可空), `status` (`active`\|`redeemed`\|`revoked`\|`expired`), `expires_at` (可空 UTC `Date`), `redeemed_by_user_id` (可空), `redeemed_by_email` (可空), `redeemed_at` (可空 UTC `Date`), `revoked_by` (可空), `revoked_at` (可空 UTC `Date`), `revoke_reason` (可空), `created_by`, `created_at`, `schema_version` (`"1.0"`) | `uk_code_id`: `{ code_id: 1 }` (unique)<br>`uk_code_hash`: `{ code_hash: 1 }` (unique)<br>`idx_batch_created`: `{ batch_id: 1, created_at: -1 }`<br>`idx_status_created`: `{ status: 1, created_at: -1 }` |
+| **`plan_orders`** | **套餐升级与参考营收流水**（记录用户兑换码核销与管理员手动授权变更，供 C 端账单与后台统计） | `order_id` (`ord_<12hex>`), `user_id`, `user_email`, `workspace_id`, `source` (`redemption_code`\|`admin_grant`), `code_id` (可空), `batch_id` (可空), `code_masked` (可空), `from_plan_tier`, `to_plan_tier`, `duration_days` (`int`, 管理员直授永久时为 `0`), `effective_from` (UTC `Date`), `effective_until` (可空 UTC `Date`), `reference_price_cny` (`double`), `status` (`completed`), `created_at` (UTC `Date`), `schema_version` (`"1.0"`) | `uk_order_id`: `{ order_id: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_created_at`: `{ created_at: -1 }` |
 | **`radar_rules`** | 个人主题雷达规则与追踪台状态（一键追踪源事件、未读水位线、绑定推送渠道、同步状态、定时每日简报配置与最新阶段综述快照） | `radar_id`, `user_id`, `workspace_id`, `name`, `keywords`, `entities`, `semantic_query`, `channel_keys`, `notification_channel_ids` (`string[]`, 默认 `[]` 表示全部已启用外部渠道), `qdrant_point_id`, `last_sync_status` (`"synced"\|"lexical_only"\|"pending"`), `last_synced_at` (可空 UTC `Date`), `min_match_score`, `enabled`, `origin_cluster_id`, `digest_schedule_enabled` (`boolean`, 默认 `false`), `digest_schedule_time` (`HH:mm`, `Asia/Shanghai`, 默认 `"08:00"`), `last_scheduled_digest_day` (`YYYY-MM-DD`, 可空), `last_viewed_at`, `last_matched_at`, `latest_digest` (`{ digest_id, summary, key_changes, citations, covered_event_count, source_event_ids, generated_at }`), `created_at`, `updated_at`, `schema_version` | `uk_radar_id`: `{ radar_id: 1 }` (unique)<br>`idx_user_enabled`: `{ user_id: 1, enabled: 1 }`<br>`idx_user_origin`: `{ user_id: 1, origin_cluster_id: 1 }`<br>`idx_schedule_enabled`: `{ enabled: 1, digest_schedule_enabled: 1 }` |
 | **`notification_channels`** | 用户通知渠道配置（站内 / 飞书 / 钉钉 / 企微 Webhook / 可选邮件 / 个人 RSS） | `channel_config_id`, `user_id`, `workspace_id`, `channel_type` (`in_app`\|`feishu`\|`dingtalk`\|`wecom`\|`email`\|`rss`), `label`, `target_masked`, `target_encrypted`, `enabled`, `verified`, `created_at`, `updated_at`, `schema_version` | `uk_channel_config_id`: `{ channel_config_id: 1 }` (unique)<br>`idx_user_type`: `{ user_id: 1, channel_type: 1 }` |
 | **`delivery_logs`** | 站内雷达命中消息、追踪台进展流与多渠道投递幂等审计日志（防重复告警、进展更新/热度异动标记、已读状态管理与失败重试） | `delivery_id`, `idempotency_key`, `user_id`, `radar_id`, `radar_name`, `event_id`, `event_title`, `event_summary_lead`, `channel_key`, `channel_type`, `channel_config_id` (可选), `match_score`, `matched_terms`, `alert_type` (`"new_match"\|"evolution_update"\|"heat_spike"`, 默认 `"new_match"`), `alert_reason` (可空), `status` (`queued`\|`retrying`\|`sent`\|`failed`\|`skipped`), `read_at`, `attempt_count`, `error_message`, `sent_at`, `created_at`, `schema_version` | `uk_idempotency_key`: `{ idempotency_key: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`idx_user_inapp_read`: `{ user_id: 1, channel_type: 1, read_at: 1, created_at: -1 }`<br>`idx_user_radar_inapp`: `{ user_id: 1, radar_id: 1, channel_type: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 7776000`, 90 天) |
@@ -70,6 +72,7 @@
 | **`pulse:auth:otp_cd:{purpose}:{email}`** | `"1"` | `60s`（可配置 `PULSEHUB_AUTH_OTP_COOLDOWN_SECONDS`） | 按 `(purpose, email)` 维度强制发送冷却窗口（冷却期内返回 `42901`） |
 | **`pulse:auth:revoked_jti:{jti}`** | `"1"` | 剩余 JWT TTL（最小 `60s`） | 单设备登出（`all_devices=false`）JWT `jti` 吊销黑名单 |
 | **`pulse:auth:tv:{user_id}`** | `"{token_version}"` | `300s` | `token_version` 高频校验缓存（缓存未命中或 Redis 异常时回源 MongoDB `users` 校验） |
+| **`pulse:auth:plan:{user_id}`** | `"{plan_tier}\|{expires_epoch_ms\|perm}"` | `60s`（不超过剩余有效期） | 实时有效套餐缓存（兑换码核销或后台修改套餐时主动失效，到期回源原子降级回 `beta_free`） |
 
 ---
 

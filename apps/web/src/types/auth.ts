@@ -11,6 +11,7 @@ export interface UserProfile {
   display_name: string;
   role: UserRole;
   plan_tier: PlanTier;
+  plan_expires_at?: string | null;
   preferred_channels: string[];
   email_verified: boolean;
   created_at: string;

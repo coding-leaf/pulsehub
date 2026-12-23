@@ -69,6 +69,7 @@ public class AuthService {
     private final TurnstileVerifier turnstileVerifier;
     private final MailSender mailSender;
     private final ComplianceLexiconService complianceLexiconService;
+    private final EffectivePlanService effectivePlanService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Autowired
@@ -87,7 +88,8 @@ public class AuthService {
             LoginLockoutService loginLockoutService,
             TurnstileVerifier turnstileVerifier,
             MailSender mailSender,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 userRepository,
@@ -104,7 +106,8 @@ public class AuthService {
                 loginLockoutService,
                 turnstileVerifier,
                 mailSender,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -139,7 +142,8 @@ public class AuthService {
                 loginLockoutService,
                 turnstileVerifier,
                 mailSender,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                (EffectivePlanService) null
         );
     }
 
@@ -160,6 +164,44 @@ public class AuthService {
             MailSender mailSender,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                userRepository,
+                notificationChannelRepository,
+                radarRuleRepository,
+                deliveryLogRepository,
+                passwordHasher,
+                jwtTokenProvider,
+                quotaService,
+                rateLimiter,
+                properties,
+                authOtpService,
+                authSessionService,
+                loginLockoutService,
+                turnstileVerifier,
+                mailSender,
+                complianceLexiconService,
+                null
+        );
+    }
+
+    public AuthService(
+            UserRepository userRepository,
+            NotificationChannelRepository notificationChannelRepository,
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            PasswordHasher passwordHasher,
+            JwtTokenProvider jwtTokenProvider,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            AuthOtpService authOtpService,
+            AuthSessionService authSessionService,
+            LoginLockoutService loginLockoutService,
+            TurnstileVerifier turnstileVerifier,
+            MailSender mailSender,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService
+    ) {
         this.userRepository = userRepository;
         this.notificationChannelRepository = notificationChannelRepository;
         this.radarRuleRepository = radarRuleRepository;
@@ -175,6 +217,7 @@ public class AuthService {
         this.turnstileVerifier = turnstileVerifier;
         this.mailSender = mailSender;
         this.complianceLexiconService = complianceLexiconService;
+        this.effectivePlanService = effectivePlanService;
     }
 
     public AuthConfigResponse getAuthConfig() {
@@ -392,13 +435,14 @@ public class AuthService {
                 .filter(u -> "active".equals(u.status()))
                 .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
 
-        List<QuotaItemResponse> quotas = quotaService.getTodayQuotas(user.userId(), user.planTier());
+        EffectivePlanService.EffectivePlan effectivePlan = resolveEffectivePlan(user);
+        List<QuotaItemResponse> quotas = quotaService.getTodayQuotas(user.userId(), effectivePlan.planTier());
         long unreadCount = deliveryLogRepository.countByUserIdAndChannelTypeAndReadAtIsNull(user.userId(), "in_app");
         long radarCount = radarRuleRepository.countByUserId(user.userId());
-        int radarLimit = quotaService.getRadarLimit(user.planTier());
+        int radarLimit = quotaService.getRadarLimit(effectivePlan.planTier());
         String rssUrl = buildRssUrl(user.rssToken());
 
-        return new AuthMeResponse(toProfile(user), quotas, unreadCount, radarCount, radarLimit, rssUrl);
+        return new AuthMeResponse(toProfile(user, effectivePlan), quotas, unreadCount, radarCount, radarLimit, rssUrl);
     }
 
     public RssTokenResponse rotateRssToken(String userId) {
@@ -428,15 +472,16 @@ public class AuthService {
     }
 
     private AuthTokenResponse issueTokenResponse(UserDocument user) {
+        EffectivePlanService.EffectivePlan effectivePlan = resolveEffectivePlan(user);
         AuthenticatedUser principal = new AuthenticatedUser(
                 user.userId(),
                 user.email(),
                 user.role(),
-                user.planTier(),
+                effectivePlan.planTier(),
                 user.effectiveTokenVersion()
         );
         String token = jwtTokenProvider.issueToken(principal);
-        return new AuthTokenResponse(token, "Bearer", jwtTokenProvider.getExpiresInSeconds(), toProfile(user));
+        return new AuthTokenResponse(token, "Bearer", jwtTokenProvider.getExpiresInSeconds(), toProfile(user, effectivePlan));
     }
 
     private void ensureDefaultInAppChannel(UserDocument user, Instant now) {
@@ -505,16 +550,28 @@ public class AuthService {
         return prefix.length() > 40 ? prefix.substring(0, 40) : prefix;
     }
 
-    private static UserProfileResponse toProfile(UserDocument user) {
+    private EffectivePlanService.EffectivePlan resolveEffectivePlan(UserDocument user) {
+        if (effectivePlanService != null) {
+            return effectivePlanService.resolveFromUser(user);
+        }
+        return EffectivePlanService.EffectivePlan.of(user.planTier(), user.planExpiresAt());
+    }
+
+    private UserProfileResponse toProfile(UserDocument user) {
+        return toProfile(user, resolveEffectivePlan(user));
+    }
+
+    private static UserProfileResponse toProfile(UserDocument user, EffectivePlanService.EffectivePlan effectivePlan) {
         return new UserProfileResponse(
                 user.userId(),
                 user.email(),
                 user.displayName(),
                 user.role(),
-                user.planTier(),
+                effectivePlan.planTier(),
                 user.preferredChannels() != null ? user.preferredChannels() : List.of(),
                 user.effectiveEmailVerified(),
-                user.createdAt()
+                user.createdAt(),
+                effectivePlan.planExpiresAt()
         );
     }
 }

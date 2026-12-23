@@ -14,6 +14,7 @@ import com.pulsehub.api.security.AuthContext;
 import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
+import com.pulsehub.api.service.EffectivePlanService;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
@@ -52,6 +53,7 @@ public class EventController {
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
     private final RelatedEventService relatedEventService;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public EventController(
@@ -60,7 +62,8 @@ public class EventController {
             MarkdownBriefRenderer markdownBriefRenderer,
             ObjectProvider<QuotaService> quotaServiceProvider,
             ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider,
-            ObjectProvider<RelatedEventService> relatedEventServiceProvider
+            ObjectProvider<RelatedEventService> relatedEventServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this.eventQueryService = eventQueryService;
         this.summaryCommandService = summaryCommandService;
@@ -68,6 +71,7 @@ public class EventController {
         this.quotaService = quotaServiceProvider != null ? quotaServiceProvider.getIfAvailable() : null;
         this.rateLimiter = rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null;
         this.relatedEventService = relatedEventServiceProvider != null ? relatedEventServiceProvider.getIfAvailable() : null;
+        this.effectivePlanService = effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null;
     }
 
     @GetMapping
@@ -134,7 +138,10 @@ public class EventController {
         if (currentUser.isPresent()) {
             if (quotaService != null) {
                 AuthenticatedUser user = currentUser.get();
-                quotaService.consume(user.userId(), user.planTier(), QuotaMetric.EXPORTS);
+                String effectivePlanTier = effectivePlanService != null
+                        ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                        : user.planTier();
+                quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.EXPORTS);
             }
         } else if (rateLimiter != null) {
             rateLimiter.checkAllowed(RateLimitPolicies.ANONYMOUS_EXPORT, AuthContext.clientIp(httpRequest));

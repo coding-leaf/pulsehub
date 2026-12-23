@@ -48,7 +48,10 @@ public class AdminAuditLogService {
             "secret",
             "jwt_secret",
             "encryption_secret",
-            "api_key"
+            "api_key",
+            "redemption_code",
+            "raw_code",
+            "code_plaintext"
     );
 
     private final MongoTemplate mongoTemplate;

@@ -178,6 +178,16 @@ export const useAuthStore = defineStore('auth', () => {
     return hydratePromise;
   }
 
+  async function applyAccessToken(nextToken: string): Promise<void> {
+    const trimmed = nextToken.trim();
+    if (!trimmed) return;
+    token.value = trimmed;
+    writeStoredToken(trimmed);
+    hydrateError.value = null;
+    hydrated.value = false;
+    await hydrate();
+  }
+
   async function applyAuthTokenPayload(authPayload: AuthTokenPayload): Promise<void> {
     token.value = authPayload.access_token;
     user.value = authPayload.user;
@@ -256,6 +266,7 @@ export const useAuthStore = defineStore('auth', () => {
     userInitial,
     planTierLabel,
     hydrate,
+    applyAccessToken,
     login,
     register,
     logout,

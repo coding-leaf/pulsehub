@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import AccountBillingTab from '@/components/account/AccountBillingTab.vue';
 import PasswordInput from '@/components/common/PasswordInput.vue';
+import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import PersonalRssCard from '@/components/notifications/PersonalRssCard.vue';
 import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import { formatApiErrorMessage } from '@/services/api';
@@ -10,9 +12,46 @@ import { useNotificationChannelsStore } from '@/stores/notificationChannels';
 import type { QuotaItem, QuotaMetric } from '@/types/auth';
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from '@/utils/validation';
 
+type AccountTab = 'overview' | 'billing';
+
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const notificationChannelsStore = useNotificationChannelsStore();
+
+function resolveTabFromQuery(rawTab: unknown): AccountTab {
+  const first = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+  return first === 'billing' ? 'billing' : 'overview';
+}
+
+const activeTab = ref<AccountTab>(resolveTabFromQuery(route.query.tab));
+const billingTabRef = ref<InstanceType<typeof AccountBillingTab> | null>(null);
+
+const accountTabs: PhTabItem[] = [
+  { key: 'overview', label: '账户与配额' },
+  { key: 'billing', label: '套餐与兑换' },
+];
+
+function switchTab(tab: AccountTab): void {
+  activeTab.value = tab;
+  const nextQuery = { ...route.query };
+  if (tab === 'billing') {
+    nextQuery.tab = 'billing';
+  } else {
+    delete nextQuery.tab;
+  }
+  void router.replace({ query: nextQuery });
+}
+
+watch(
+  () => route.query.tab,
+  (rawTab) => {
+    const nextTab = resolveTabFromQuery(rawTab);
+    if (activeTab.value !== nextTab) {
+      activeTab.value = nextTab;
+    }
+  },
+);
 
 interface QuotaMeta {
   metric: QuotaMetric;
@@ -56,6 +95,23 @@ const confirmLogoutAll = ref(false);
 const userInitial = computed(() => authStore.userInitial);
 
 const planTierLabel = computed(() => authStore.planTierLabel);
+
+const planExpiresText = computed(() => {
+  const raw = authStore.user?.plan_expires_at;
+  if (raw) {
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw;
+    return `到期 ${date.toLocaleDateString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })}`;
+  }
+  if (authStore.user?.plan_tier === 'pro' && raw === null) {
+    return '永久有效';
+  }
+  return null;
+});
 
 const roleLabel = computed(() => (authStore.user?.role === 'admin' ? '管理员' : '成员'));
 
@@ -120,12 +176,14 @@ async function handleRefreshAccount(): Promise<void> {
   refreshing.value = true;
   refreshError.value = null;
   const channelsPromise = notificationChannelsStore.refresh();
+  const billingPromise =
+    activeTab.value === 'billing' ? billingTabRef.value?.reload() : Promise.resolve();
   try {
     await authStore.refreshMe();
   } catch (err) {
     refreshError.value = formatApiErrorMessage(err, '刷新账户与配额信息失败，请稍后重试');
   } finally {
-    await channelsPromise;
+    await Promise.allSettled([channelsPromise, billingPromise]);
     refreshing.value = false;
   }
 }
@@ -291,11 +349,21 @@ onMounted(() => {
     <header
       class="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--ph-border)] pb-5"
     >
-      <div class="min-w-0">
-        <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">个人中心</p>
-        <h1 class="mt-1 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
-          账户与配额中心
-        </h1>
+      <div class="min-w-0 space-y-3">
+        <div>
+          <p class="text-xs font-medium tracking-wide text-[var(--ph-accent)]">个人中心</p>
+          <h1 class="mt-1 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
+            账户与配额中心
+          </h1>
+        </div>
+        <PhTabs
+          :model-value="activeTab"
+          :tabs="accountTabs"
+          ariaLabel="账户中心栏目"
+          id-prefix="account"
+          size="sm"
+          @update:model-value="(key) => switchTab(key as AccountTab)"
+        />
       </div>
       <button
         type="button"
@@ -316,8 +384,24 @@ onMounted(() => {
       {{ refreshError }}
     </div>
 
-    <!-- Main 2-Column Responsive Layout -->
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <!-- Billing Tab Panel -->
+    <div
+      v-if="activeTab === 'billing'"
+      id="account-panel-billing"
+      role="tabpanel"
+      aria-labelledby="account-tab-billing"
+    >
+      <AccountBillingTab ref="billingTabRef" />
+    </div>
+
+    <!-- Main 2-Column Responsive Layout (Overview Tab) -->
+    <div
+      v-else
+      id="account-panel-overview"
+      role="tabpanel"
+      aria-labelledby="account-tab-overview"
+      class="grid grid-cols-1 gap-6 lg:grid-cols-12"
+    >
       <!-- Left Column: Profile + Quota -->
       <div class="min-w-0 space-y-6 lg:col-span-7">
         <!-- 1. Profile Card -->
@@ -340,6 +424,19 @@ onMounted(() => {
                   >
                     {{ planTierLabel }}
                   </span>
+                  <span
+                    v-if="planExpiresText"
+                    class="ph-tabular inline-flex shrink-0 items-center rounded-full bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+                  >
+                    {{ planExpiresText }}
+                  </span>
+                  <button
+                    type="button"
+                    class="shrink-0 text-[11px] font-medium text-[var(--ph-accent)] hover:underline"
+                    @click="switchTab('billing')"
+                  >
+                    兑换 / 升级
+                  </button>
                   <span
                     class="inline-flex shrink-0 items-center rounded-full border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
                   >

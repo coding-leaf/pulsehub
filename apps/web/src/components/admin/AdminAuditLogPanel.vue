@@ -101,6 +101,14 @@ const ACTION_META: Record<string, ActionBadgeMeta> = {
     label: '解除 AI 熔断',
     badgeClass: 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
   },
+  'redemption.batch_create': {
+    label: '签发兑换码',
+    badgeClass: 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
+  },
+  'redemption.revoke': {
+    label: '作废兑换码',
+    badgeClass: 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
+  },
 };
 
 const TARGET_TYPE_LABELS: Record<string, string> = {
@@ -111,6 +119,8 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   ops: '采集运维',
   dlq: '死信队列',
   ai_budget: 'AI 预算',
+  redemption_batch: '兑换码批次',
+  redemption_code: '兑换码',
 };
 
 const ACTION_OPTIONS = Object.entries(ACTION_META).map(([value, meta]) => ({

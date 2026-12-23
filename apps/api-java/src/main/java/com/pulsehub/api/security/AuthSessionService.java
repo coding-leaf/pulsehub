@@ -80,25 +80,7 @@ public class AuthSessionService {
                 .orElseThrow(() -> new PulseHubException(ErrorCode.UNAUTHORIZED, "account unavailable"));
 
         long nextVersion = existing.effectiveTokenVersion() + 1L;
-        UserDocument updated = new UserDocument(
-                existing.id(),
-                existing.userId(),
-                existing.workspaceId(),
-                existing.email(),
-                existing.displayName(),
-                existing.passwordHash(),
-                existing.role(),
-                existing.planTier(),
-                existing.preferredChannels(),
-                existing.rssToken(),
-                existing.status(),
-                existing.createdAt(),
-                Instant.now(),
-                "0.7",
-                existing.effectiveEmailVerified(),
-                nextVersion,
-                existing.passwordUpdatedAt()
-        );
+        UserDocument updated = existing.withTokenVersion(nextVersion, Instant.now());
         userRepository.save(updated);
         cacheTokenVersion(userId, nextVersion);
         return nextVersion;

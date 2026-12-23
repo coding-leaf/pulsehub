@@ -74,6 +74,7 @@ public class RadarDigestService {
     private final ExternalNotificationDispatcher dispatcher;
     private final PulseHubProperties properties;
     private final ComplianceLexiconService complianceLexiconService;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public RadarDigestService(
@@ -88,7 +89,8 @@ public class RadarDigestService {
             AiRpcClient aiRpcClient,
             ExternalNotificationDispatcher dispatcher,
             PulseHubProperties properties,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 radarRuleRepository,
@@ -102,7 +104,8 @@ public class RadarDigestService {
                 aiRpcClient,
                 dispatcher,
                 properties,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -131,7 +134,8 @@ public class RadarDigestService {
                 aiRpcClient,
                 dispatcher,
                 properties,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                (EffectivePlanService) null
         );
     }
 
@@ -149,6 +153,38 @@ public class RadarDigestService {
             PulseHubProperties properties,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                aiRpcClient,
+                dispatcher,
+                properties,
+                complianceLexiconService,
+                null
+        );
+    }
+
+    public RadarDigestService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            AiRpcClient aiRpcClient,
+            ExternalNotificationDispatcher dispatcher,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
@@ -161,6 +197,7 @@ public class RadarDigestService {
         this.dispatcher = dispatcher;
         this.properties = properties;
         this.complianceLexiconService = complianceLexiconService;
+        this.effectivePlanService = effectivePlanService;
     }
 
     public RadarDigestArchiveResponse listDigestArchive(AuthenticatedUser user, String radarId, int requestedLimit) {
@@ -270,7 +307,10 @@ public class RadarDigestService {
         }
 
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_DIGEST, user.userId());
-        quotaService.consume(user.userId(), user.planTier(), QuotaMetric.RADAR_DIGESTS);
+        String effectivePlanTier = effectivePlanService != null
+                ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                : user.planTier();
+        quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.RADAR_DIGESTS);
 
         RadarDigestResponse generated = aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
                 user.userId(),
@@ -309,7 +349,11 @@ public class RadarDigestService {
             }
             throw new PulseHubException(ErrorCode.FORBIDDEN, "account is inactive");
         }
-        String planTier = owner.planTier() != null ? owner.planTier() : "free";
+        String planTier = effectivePlanService != null
+                ? effectivePlanService.resolveFromUser(owner).planTier()
+                : (EffectivePlanService.EffectivePlan.of(owner.planTier(), owner.planExpiresAt()).isExpiredAt(Instant.now())
+                        ? EffectivePlanService.PLAN_FREE
+                        : (owner.planTier() != null ? owner.planTier() : EffectivePlanService.PLAN_FREE));
 
         RadarRuleDocument.RadarDigestSnapshot latest = radar.latestDigest();
         RadarDigestResponse digest;

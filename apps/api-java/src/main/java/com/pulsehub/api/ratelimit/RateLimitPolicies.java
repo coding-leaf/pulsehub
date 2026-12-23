@@ -27,6 +27,7 @@ public final class RateLimitPolicies {
     public static final RateLimitPolicy PERSONAL_RSS = new RateLimitPolicy("personal_rss", 60, Duration.ofMinutes(1));
     public static final RateLimitPolicy PUBLIC_EVENT_SEARCH = new RateLimitPolicy("public_event_search", 60, Duration.ofMinutes(1));
     public static final RateLimitPolicy ADMIN_SOURCE_TEST = new RateLimitPolicy("admin_source_test", 10, Duration.ofMinutes(5));
+    public static final RateLimitPolicy BILLING_REDEEM = new RateLimitPolicy("billing_redeem", 10, Duration.ofMinutes(10));
 
     private RateLimitPolicies() {
     }

@@ -45,6 +45,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureSlice14Indexes();
         ensureComplianceIndexes();
         ensureLibraryIndexes();
+        ensureCommercialRedemptionIndexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -228,5 +229,29 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("folder", Sort.Direction.ASC)
                 .on("updated_at", Sort.Direction.DESC)
                 .named("idx_user_folder_updated"));
+    }
+
+    private void ensureCommercialRedemptionIndexes() {
+        IndexOperations redemptionCodes = mongoTemplate.indexOps("redemption_codes");
+        redemptionCodes.ensureIndex(new Index().on("code_id", Sort.Direction.ASC).named("uk_code_id").unique());
+        redemptionCodes.ensureIndex(new Index().on("code_hash", Sort.Direction.ASC).named("uk_code_hash").unique());
+        redemptionCodes.ensureIndex(new Index()
+                .on("batch_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_batch_created"));
+        redemptionCodes.ensureIndex(new Index()
+                .on("status", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_status_created"));
+
+        IndexOperations planOrders = mongoTemplate.indexOps("plan_orders");
+        planOrders.ensureIndex(new Index().on("order_id", Sort.Direction.ASC).named("uk_order_id").unique());
+        planOrders.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_created"));
+        planOrders.ensureIndex(new Index()
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_created_at"));
     }
 }

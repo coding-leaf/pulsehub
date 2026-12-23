@@ -57,6 +57,7 @@ public class QaService {
     private final QuotaService quotaService;
     private final AiRpcClient aiRpcClient;
     private final ComplianceLexiconService complianceLexiconService;
+    private final EffectivePlanService effectivePlanService;
 
     @Autowired
     public QaService(
@@ -67,7 +68,8 @@ public class QaService {
             SlidingWindowRateLimiter rateLimiter,
             QuotaService quotaService,
             AiRpcClient aiRpcClient,
-            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
     ) {
         this(
                 eventRepository,
@@ -77,7 +79,8 @@ public class QaService {
                 rateLimiter,
                 quotaService,
                 aiRpcClient,
-                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -98,7 +101,8 @@ public class QaService {
                 rateLimiter,
                 quotaService,
                 aiRpcClient,
-                (ComplianceLexiconService) null
+                (ComplianceLexiconService) null,
+                (EffectivePlanService) null
         );
     }
 
@@ -112,6 +116,30 @@ public class QaService {
             AiRpcClient aiRpcClient,
             ComplianceLexiconService complianceLexiconService
     ) {
+        this(
+                eventRepository,
+                radarRuleRepository,
+                qaLogRepository,
+                radarWorkspaceService,
+                rateLimiter,
+                quotaService,
+                aiRpcClient,
+                complianceLexiconService,
+                null
+        );
+    }
+
+    public QaService(
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            QaLogRepository qaLogRepository,
+            RadarWorkspaceService radarWorkspaceService,
+            SlidingWindowRateLimiter rateLimiter,
+            QuotaService quotaService,
+            AiRpcClient aiRpcClient,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService
+    ) {
         this.eventRepository = eventRepository;
         this.radarRuleRepository = radarRuleRepository;
         this.qaLogRepository = qaLogRepository;
@@ -120,6 +148,7 @@ public class QaService {
         this.quotaService = quotaService;
         this.aiRpcClient = aiRpcClient;
         this.complianceLexiconService = complianceLexiconService;
+        this.effectivePlanService = effectivePlanService;
     }
 
     public QaAskResponse ask(AuthenticatedUser user, QaAskRequest request) {
@@ -225,7 +254,10 @@ public class QaService {
         }
 
         rateLimiter.checkAllowed(RateLimitPolicies.AI_QA, user.userId());
-        quotaService.consume(user.userId(), user.planTier(), QuotaMetric.AI_QA);
+        String effectivePlanTier = effectivePlanService != null
+                ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                : user.planTier();
+        quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.AI_QA);
 
         QaAskResponse response = aiRpcClient.requestQaAsk(new AiRpcClient.QaAskRpcRequest(
                 user.userId(),
@@ -293,7 +325,10 @@ public class QaService {
         }
 
         rateLimiter.checkAllowed(RateLimitPolicies.AI_QA, user.userId());
-        quotaService.consume(user.userId(), user.planTier(), QuotaMetric.AI_QA);
+        String effectivePlanTier = effectivePlanService != null
+                ? effectivePlanService.resolvePlanTier(user.userId(), user.planTier())
+                : user.planTier();
+        quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.AI_QA);
 
         QaCompareResponse raw = aiRpcClient.requestEventsCompare(new AiRpcClient.EventsCompareRpcRequest(
                 user.userId(),

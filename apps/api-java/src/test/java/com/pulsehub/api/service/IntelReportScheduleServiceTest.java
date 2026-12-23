@@ -282,6 +282,7 @@ class IntelReportScheduleServiceTest {
         ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
         verify(dispatcher).dispatch(eq(scopedWebhook), anyString(), msgCaptor.capture(), anyString(), anyString());
         assertThat(msgCaptor.getValue())
+                .contains("行业周报")
                 .contains("本期核心结论摘要")
                 .contains("https://pulsehub.example/reports?reportId=rpt_sched_1");
         verify(dispatcher, never()).dispatch(eq(unscopedWebhook), anyString(), anyString(), anyString(), anyString());
@@ -291,6 +292,55 @@ class IntelReportScheduleServiceTest {
         assertThat(logCaptor.getValue().idempotencyKey()).isEqualTo("report_ext:rpt_sched_1:nch_ok");
         assertThat(logCaptor.getValue().alertType()).isEqualTo("report_ready");
         assertThat(logCaptor.getValue().status()).isEqualTo("sent");
+    }
+
+    @Test
+    void externalNotificationUsesSmartTruncationTemplateLabelAndTopTakeawayPreview() {
+        String longSummary = "本周多个开源推理框架发布新版本，通过低比特量化和算子融合显著降低显存占用与单次调用延迟 [A1-S1]。"
+                + "同时头部云厂商持续推进多区域高可用部署方案，并公布了详细的性能压测与迁移指南。";
+        IntelReportDocument completed = new IntelReportDocument(
+                "m1", "rpt_sched_fmt", "usr_1", "ws_1", "政策合规跟踪", "policy_compliance",
+                "radar", "rad_1", List.of("evt_1"), null, longSummary,
+                List.of(),
+                List.of(new IntelReportDocument.ReportBulletPoint(
+                        "行业普遍优先落地可审计的本地推理方案【A1-S2】。", "A1-S2", "evt_1"
+                )),
+                List.of(), null, "deepseek-chat",
+                1000, 500, 1500, 0.001, 0.007, MONDAY_0930_CST, MONDAY_0930_CST, "1.0",
+                IntelReportDocument.STATUS_COMPLETED, null, null, "政策雷达", "2026-12-21", false,
+                null, null, List.of(), null, IntelReportDocument.TRIGGER_SCHEDULED, true, null
+        );
+        when(mongoTemplate.find(any(Query.class), eq(IntelReportDocument.class))).thenReturn(List.of(completed));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(IntelReportDocument.class)))
+                .thenReturn(completed);
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(passedEvent("evt_1")));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(passedCluster("evt_1")));
+        when(radarRuleRepository.findByRadarIdAndUserId("rad_1", "usr_1")).thenReturn(Optional.empty());
+
+        NotificationChannelDocument webhook = new NotificationChannelDocument(
+                "c1", "nch_ok", "usr_1", "ws_1", "feishu", "飞书群", "mask1", "enc1", true, true,
+                MONDAY_0930_CST, MONDAY_0930_CST, "1.0");
+        when(channelRepository.findByUserIdAndEnabledTrueOrderByCreatedAtAsc("usr_1")).thenReturn(List.of(webhook));
+        when(deliveryLogRepository.existsByIdempotencyKey("report_ext:rpt_sched_fmt:nch_ok")).thenReturn(false);
+        when(dispatcher.dispatch(eq(webhook), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new ExternalNotificationDispatcher.DispatchResult(true, null));
+
+        serviceAt(MONDAY_0930_CST).pollAndDeliverCompletedScheduledReports();
+
+        ArgumentCaptor<String> subjectCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
+        verify(dispatcher).dispatch(eq(webhook), subjectCaptor.capture(), msgCaptor.capture(), anyString(), anyString());
+
+        assertThat(subjectCaptor.getValue()).contains("定时政策合规简报");
+        assertThat(msgCaptor.getValue())
+                .contains("定时政策合规简报已生成")
+                .contains("核心摘要：")
+                .contains("核心结论：行业普遍优先落地可审计的本地推理方案。")
+                .doesNotContain("[A1-S1]")
+                .doesNotContain("【A1-S2】");
     }
 
     @Test

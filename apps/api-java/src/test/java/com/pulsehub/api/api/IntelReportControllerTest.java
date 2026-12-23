@@ -95,7 +95,7 @@ class IntelReportControllerTest {
                 "deepseek-chat", 1000, 500, 1500, 0.001, 0.0072, 0, null, "completed", null, null, now, now
         );
         ReportDetailResponse queuedDetail = new ReportDetailResponse(
-                "rpt_1", "周报简报（生成中…）", "weekly_brief", "events", null, List.of("evt_1"),
+                "rpt_1", "行业周报（生成中…）", "weekly_brief", "events", null, List.of("evt_1"),
                 null, "", List.of(), List.of(), List.of(), null,
                 "", 0, 0, 0, 0.0, 0.0, 0, null, "queued", null, null, now, now
         );

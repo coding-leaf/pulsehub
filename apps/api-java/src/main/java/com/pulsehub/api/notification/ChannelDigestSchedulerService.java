@@ -8,6 +8,7 @@ import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
+import com.pulsehub.api.domain.EventClusterDocument;
 import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
@@ -18,6 +19,7 @@ import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
+import com.pulsehub.api.repository.EventClusterRepository;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
@@ -81,6 +83,7 @@ public class ChannelDigestSchedulerService {
     private final NotificationChannelRepository channelRepository;
     private final RadarRuleRepository radarRuleRepository;
     private final EventRepository eventRepository;
+    private final EventClusterRepository eventClusterRepository;
     private final DeliveryLogRepository deliveryLogRepository;
     private final UserRepository userRepository;
     private final QuotaService quotaService;
@@ -96,6 +99,7 @@ public class ChannelDigestSchedulerService {
             NotificationChannelRepository channelRepository,
             RadarRuleRepository radarRuleRepository,
             EventRepository eventRepository,
+            ObjectProvider<EventClusterRepository> eventClusterRepositoryProvider,
             DeliveryLogRepository deliveryLogRepository,
             UserRepository userRepository,
             QuotaService quotaService,
@@ -109,6 +113,7 @@ public class ChannelDigestSchedulerService {
                 channelRepository,
                 radarRuleRepository,
                 eventRepository,
+                eventClusterRepositoryProvider != null ? eventClusterRepositoryProvider.getIfAvailable() : null,
                 deliveryLogRepository,
                 userRepository,
                 quotaService,
@@ -134,10 +139,43 @@ public class ChannelDigestSchedulerService {
             ComplianceLexiconService complianceLexiconService,
             Clock clock
     ) {
+        this(
+                mongoTemplate,
+                channelRepository,
+                radarRuleRepository,
+                eventRepository,
+                null,
+                deliveryLogRepository,
+                userRepository,
+                quotaService,
+                rateLimiter,
+                dispatcher,
+                properties,
+                complianceLexiconService,
+                clock
+        );
+    }
+
+    ChannelDigestSchedulerService(
+            MongoTemplate mongoTemplate,
+            NotificationChannelRepository channelRepository,
+            RadarRuleRepository radarRuleRepository,
+            EventRepository eventRepository,
+            EventClusterRepository eventClusterRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            UserRepository userRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            ExternalNotificationDispatcher dispatcher,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService,
+            Clock clock
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.channelRepository = channelRepository;
         this.radarRuleRepository = radarRuleRepository;
         this.eventRepository = eventRepository;
+        this.eventClusterRepository = eventClusterRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.userRepository = userRepository;
         this.quotaService = quotaService;
@@ -415,17 +453,58 @@ public class ChannelDigestSchedulerService {
         List<EventDocument> passedDocs = eventRepository.findByEventIdInAndSafetyStatus(
                 candidateEventIds, SafetyStatus.PASSED.getValue()
         );
-        Map<String, EventDocument> passedEvents = new HashMap<>();
+        Map<String, EventDocument> candidateEvents = new HashMap<>();
+        Set<String> clusterIds = new HashSet<>();
         if (passedDocs != null) {
             for (EventDocument ev : passedDocs) {
                 if (ev == null || !SafetyStatus.isPassed(ev.safetyStatus())) {
                     continue;
                 }
-                if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, ev.title(), ev.summaryLead())) {
+                if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, ev.title(), ev.summaryLead())
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(ev.title(), rules)
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(ev.summaryLead(), rules)) {
+                    continue;
+                }
+                candidateEvents.put(ev.eventId(), ev);
+                String clusterId = (ev.clusterId() != null && !ev.clusterId().isBlank())
+                        ? ev.clusterId()
+                        : ev.eventId();
+                if (clusterId != null && !clusterId.isBlank()) {
+                    clusterIds.add(clusterId);
+                }
+            }
+        }
+        if (candidateEvents.isEmpty()) {
+            return DigestAssembly.empty();
+        }
+
+        Map<String, EventDocument> passedEvents = new HashMap<>();
+        if (eventClusterRepository != null) {
+            Map<String, EventClusterDocument> clusterById = new HashMap<>();
+            List<EventClusterDocument> clusters = eventClusterRepository.findByClusterIdIn(clusterIds);
+            if (clusters != null) {
+                for (EventClusterDocument cluster : clusters) {
+                    if (cluster != null && cluster.clusterId() != null) {
+                        clusterById.put(cluster.clusterId(), cluster);
+                    }
+                }
+            }
+            for (EventDocument ev : candidateEvents.values()) {
+                String clusterId = (ev.clusterId() != null && !ev.clusterId().isBlank())
+                        ? ev.clusterId()
+                        : ev.eventId();
+                EventClusterDocument cluster = clusterId != null ? clusterById.get(clusterId) : null;
+                if (cluster == null || !SafetyStatus.isPassed(cluster.safetyStatus())) {
+                    continue;
+                }
+                if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, cluster.representativeTitle())
+                        || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(cluster.representativeTitle(), rules)) {
                     continue;
                 }
                 passedEvents.put(ev.eventId(), ev);
             }
+        } else {
+            passedEvents.putAll(candidateEvents);
         }
         if (passedEvents.isEmpty()) {
             return DigestAssembly.empty();
@@ -545,7 +624,8 @@ public class ChannelDigestSchedulerService {
         if (!snap.generatedAt().atZone(SHANGHAI_ZONE).toLocalDate().equals(todayDate)) {
             return null;
         }
-        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(snap.summary(), rules)) {
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(snap.summary(), rules)
+                || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(snap.summary(), rules)) {
             return null;
         }
         String snippet = cleanSnippet(snap.summary(), MAX_RADAR_HEADER_CHARS);
@@ -556,13 +636,9 @@ public class ChannelDigestSchedulerService {
         if (raw == null || raw.isBlank()) {
             return "";
         }
-        String cleaned = EditorialTextUtils.stripInlineCitations(raw);
-        cleaned = BuiltInSensitiveWordGuard.sanitizeLeaderNames(cleaned);
-        cleaned = cleaned.replaceAll("\\s+", " ").trim();
-        if (cleaned.length() > maxLen) {
-            return cleaned.substring(0, maxLen) + "…";
-        }
-        return cleaned;
+        String cleaned = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                EditorialTextUtils.stripInlineCitations(raw));
+        return EditorialTextUtils.smartTruncate(cleaned, maxLen);
     }
 
     private static int resolveSourceCount(EventDocument ev) {

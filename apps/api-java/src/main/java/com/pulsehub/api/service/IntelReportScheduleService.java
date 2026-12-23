@@ -82,6 +82,7 @@ public class IntelReportScheduleService {
     );
     private static final int MAX_NOTIFY_BATCH = 20;
     private static final int SUMMARY_PREVIEW_LIMIT = 240;
+    private static final int TAKEAWAY_PREVIEW_LIMIT = 120;
 
     private final MongoTemplate mongoTemplate;
     private final IntelReportRepository reportRepository;
@@ -432,11 +433,17 @@ public class IntelReportScheduleService {
 
         String safeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
                 EditorialTextUtils.stripInlineCitations(claimed.title()));
-        String safeSummary = truncate(BuiltInSensitiveWordGuard.sanitizeLeaderNames(
-                EditorialTextUtils.stripInlineCitations(claimed.executiveSummary())), SUMMARY_PREVIEW_LIMIT);
+        String templateLabel = EditorialTextUtils.reportTemplateDisplayName(
+                claimed.templateType(), claimed.templateName());
+        String safeSummary = EditorialTextUtils.smartTruncate(
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(claimed.executiveSummary()),
+                SUMMARY_PREVIEW_LIMIT
+        );
+        String topTakeaway = resolveTopTakeawayPreview(claimed.keyTakeaways(), safeSummary);
         String reportUrl = properties.webBaseUrl() + "/reports?reportId=" + claimed.reportId();
-        String subject = "【PulseHub 定时专题研报】" + safeTitle;
-        String messageText = buildExternalMessage(safeTitle, claimed.radarName(), safeSummary, reportUrl);
+        String subject = "【PulseHub 定时" + templateLabel + "】" + safeTitle;
+        String messageText = buildExternalMessage(
+                safeTitle, templateLabel, claimed.radarName(), safeSummary, topTakeaway, reportUrl);
 
         for (NotificationChannelDocument channel : externalChannels) {
             String idempotencyKey = "report_ext:" + claimed.reportId() + ":" + channel.channelConfigId();
@@ -708,12 +715,14 @@ public class IntelReportScheduleService {
 
     private static String buildExternalMessage(
             String safeTitle,
+            String templateLabel,
             String radarName,
             String safeSummary,
+            String topTakeaway,
             String reportUrl
     ) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【PulseHub 脉络智汇 · 定时专题研报已生成】\n");
+        sb.append("【PulseHub 脉络智汇 · 定时").append(templateLabel).append("已生成】\n");
         sb.append("研报标题：").append(safeTitle).append("\n");
         if (radarName != null && !radarName.isBlank()) {
             sb.append("关联雷达：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(radarName.trim())).append("\n");
@@ -721,8 +730,33 @@ public class IntelReportScheduleService {
         if (safeSummary != null && !safeSummary.isBlank()) {
             sb.append("核心摘要：").append(safeSummary).append("\n");
         }
+        if (topTakeaway != null && !topTakeaway.isBlank()) {
+            sb.append("核心结论：").append(topTakeaway).append("\n");
+        }
         sb.append("查看全文：").append(reportUrl);
         return sb.toString();
+    }
+
+    private static String resolveTopTakeawayPreview(
+            List<IntelReportDocument.ReportBulletPoint> keyTakeaways,
+            String safeSummary
+    ) {
+        if (keyTakeaways == null || keyTakeaways.isEmpty()) {
+            return "";
+        }
+        for (IntelReportDocument.ReportBulletPoint bp : keyTakeaways) {
+            if (bp == null || bp.text() == null || bp.text().isBlank()) {
+                continue;
+            }
+            String preview = EditorialTextUtils.smartTruncate(
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(bp.text()),
+                    TAKEAWAY_PREVIEW_LIMIT
+            );
+            if (!preview.isEmpty() && !preview.equals(safeSummary)) {
+                return preview;
+            }
+        }
+        return "";
     }
 
     private static boolean hasUnsafeExternalReportContent(
@@ -767,14 +801,6 @@ public class IntelReportScheduleService {
             }
         }
         return false;
-    }
-
-    private static String truncate(String text, int maxLen) {
-        if (text == null || text.isBlank()) {
-            return "";
-        }
-        String trimmed = text.trim();
-        return trimmed.length() <= maxLen ? trimmed : trimmed.substring(0, maxLen) + "…";
     }
 
     private record ResolvedTemplate(

@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, watch } from 'vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
+import { useCitationHighlight } from '@/composables/useCitationHighlight';
 import type { CitationItem } from '@/types/events';
 import type { ReportBulletPoint, ReportSection } from '@/types/reports';
 import {
   buildCitationIndex,
-  extractCitedIds,
-  lookupCitation,
-  type IndexedCitation,
+  citeIdsMatch,
+  resolveTrailingCitations,
 } from '@/utils/citations';
 
 const props = withDefaults(
@@ -20,29 +20,46 @@ const props = withDefaults(
     keyTakeaways: ReportBulletPoint[];
     citations: CitationItem[];
     idPrefix?: string;
+    reportId?: string | null;
   }>(),
   {
     idPrefix: 'report-cite',
+    reportId: null,
   },
 );
 
-const activeCiteId = ref<string | null>(null);
+const { activeCiteId, selectCite, clearHighlight } = useCitationHighlight({
+  idPrefix: props.idPrefix,
+});
+
 const citationIndex = computed(() => buildCitationIndex(props.citations));
 
-function resolveBulletChip(point: ReportBulletPoint): IndexedCitation | null {
-  const citeId = (point.cite_id ?? '').trim();
-  if (!citeId) return null;
-  if (extractCitedIds(point.text).has(citeId.toUpperCase())) return null;
-  return lookupCitation(citationIndex.value, citeId) ?? null;
-}
+const sectionTrailingChips = computed(() =>
+  props.sections.map((section) =>
+    (section.bullet_points ?? []).map((bp) =>
+      resolveTrailingCitations(citationIndex.value, bp.text, bp.cite_id),
+    ),
+  ),
+);
 
-async function handleSelectCite(citeId: string): Promise<void> {
-  activeCiteId.value = citeId;
-  await nextTick();
-  const target = document.getElementById(`${props.idPrefix}-${citeId}`);
-  if (target && typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
+const takeawayTrailingChips = computed(() =>
+  (props.keyTakeaways ?? []).map((item) =>
+    resolveTrailingCitations(citationIndex.value, item.text, item.cite_id),
+  ),
+);
+
+const reportIdentity = computed(() =>
+  props.reportId !== null && props.reportId !== undefined
+    ? `id:${props.reportId}`
+    : `cites:${props.citations.map((c) => c.cite_id).join('|')}`,
+);
+
+watch(reportIdentity, () => {
+  clearHighlight();
+});
+
+function isCiteActive(citeId: string): boolean {
+  return citeIdsMatch(activeCiteId.value, citeId);
 }
 </script>
 
@@ -55,7 +72,7 @@ async function handleSelectCite(citeId: string): Promise<void> {
         :active-cite-id="activeCiteId"
         :max-visible="6"
         label="引用来源"
-        @select-cite="handleSelectCite"
+        @select-cite="selectCite"
       />
     </div>
 
@@ -72,7 +89,7 @@ async function handleSelectCite(citeId: string): Promise<void> {
           :text="executiveSummary"
           :citations="citations"
           :active-cite-id="activeCiteId"
-          @select-cite="handleSelectCite"
+          @select-cite="selectCite"
         />
       </div>
     </section>
@@ -95,7 +112,7 @@ async function handleSelectCite(citeId: string): Promise<void> {
           :text="section.content"
           :citations="citations"
           :active-cite-id="activeCiteId"
-          @select-cite="handleSelectCite"
+          @select-cite="selectCite"
         />
       </div>
 
@@ -118,17 +135,18 @@ async function handleSelectCite(citeId: string): Promise<void> {
               :citations="citations"
               :active-cite-id="activeCiteId"
               inline
-              @select-cite="handleSelectCite"
+              @select-cite="selectCite"
             />
             <CiteChip
-              v-if="resolveBulletChip(bp)"
-              :cite-id="resolveBulletChip(bp)!.item.cite_id"
-              :display-number="resolveBulletChip(bp)!.index"
-              :source-name="resolveBulletChip(bp)!.item.source_name"
-              :source-title="resolveBulletChip(bp)!.item.title"
-              :active="activeCiteId === resolveBulletChip(bp)!.item.cite_id"
+              v-for="chip in sectionTrailingChips[sIdx]?.[bIdx] ?? []"
+              :key="chip.item.cite_id"
+              :cite-id="chip.item.cite_id"
+              :display-number="chip.index"
+              :source-name="chip.item.source_name"
+              :source-title="chip.item.title"
+              :active="isCiteActive(chip.item.cite_id)"
               compact
-              @select="handleSelectCite"
+              @select="selectCite"
             />
           </span>
         </li>
@@ -160,17 +178,18 @@ async function handleSelectCite(citeId: string): Promise<void> {
               :citations="citations"
               :active-cite-id="activeCiteId"
               inline
-              @select-cite="handleSelectCite"
+              @select-cite="selectCite"
             />
             <CiteChip
-              v-if="resolveBulletChip(item)"
-              :cite-id="resolveBulletChip(item)!.item.cite_id"
-              :display-number="resolveBulletChip(item)!.index"
-              :source-name="resolveBulletChip(item)!.item.source_name"
-              :source-title="resolveBulletChip(item)!.item.title"
-              :active="activeCiteId === resolveBulletChip(item)!.item.cite_id"
+              v-for="chip in takeawayTrailingChips[idx] ?? []"
+              :key="chip.item.cite_id"
+              :cite-id="chip.item.cite_id"
+              :display-number="chip.index"
+              :source-name="chip.item.source_name"
+              :source-title="chip.item.title"
+              :active="isCiteActive(chip.item.cite_id)"
               compact
-              @select="handleSelectCite"
+              @select="selectCite"
             />
           </span>
         </li>

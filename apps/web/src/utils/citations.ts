@@ -40,6 +40,16 @@ const INLINE_TOKEN_RE =
 const UL_ITEM_RE = /^\s*[-*•·]\s+(.+)$/;
 const OL_ITEM_RE = /^\s*\d+[.、)]\s+(.+)$/;
 
+export function normalizeCiteId(citeId?: string | null): string {
+  return (citeId ?? '').trim().toUpperCase();
+}
+
+export function citeIdsMatch(a?: string | null, b?: string | null): boolean {
+  const normA = normalizeCiteId(a);
+  if (!normA) return false;
+  return normA === normalizeCiteId(b);
+}
+
 export function isSafeHttpUrl(rawUrl?: string | null): boolean {
   return /^https?:\/\//i.test((rawUrl ?? '').trim());
 }
@@ -230,8 +240,8 @@ export function lookupCitation(
 function cleanSpacingAroundPunctuation(text: string): string {
   return text
     .replace(/[ \t]{2,}/g, ' ')
-    .replace(/\s+([，。！？；：、,.;!?）)])/g, '$1')
-    .replace(/([（(])\s+/g, '$1');
+    .replace(/\s+([，。！？；：、,.;!?）》」』)])/g, '$1')
+    .replace(/([（(《「『])\s+/g, '$1');
 }
 
 export function stripInlineCiteTags(text?: string | null): string {
@@ -246,6 +256,36 @@ export function stripInlineCiteTags(text?: string | null): string {
     .trim();
 
   return cleanSpacingAroundPunctuation(stripped).trim();
+}
+
+export function resolveTrailingCitations(
+  citationIndex: CitationIndex,
+  text?: string | null,
+  rawCiteId?: string | null,
+): IndexedCitation[] {
+  const raw = (rawCiteId ?? '').trim();
+  if (!raw) return [];
+
+  const unwrapped = raw.replace(/^[[【（(\s]+/, '').replace(/[\]】）)\s]+$/, '').trim();
+  if (!unwrapped) return [];
+
+  const inlineIds = extractCitedIds(text);
+  const seen = new Set<string>();
+  const resolved: IndexedCitation[] = [];
+
+  for (const part of unwrapped.split(/[,，、;；/\s]+/)) {
+    const token = part.trim();
+    if (!token) continue;
+    const entry = lookupCitation(citationIndex, token);
+    if (!entry) continue;
+
+    const normalized = normalizeCiteId(entry.item.cite_id);
+    if (!normalized || inlineIds.has(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    resolved.push(entry);
+  }
+
+  return resolved;
 }
 
 export function extractCitedIds(text?: string | null): Set<string> {

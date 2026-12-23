@@ -3,7 +3,6 @@ package com.pulsehub.api.service;
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.IntelReportDtos.ReportBulletPointDto;
-import com.pulsehub.api.api.dto.IntelReportDtos.ReportCitationDto;
 import com.pulsehub.api.api.dto.IntelReportDtos.ReportDetailResponse;
 import com.pulsehub.api.api.dto.IntelReportDtos.ReportSectionDto;
 import com.pulsehub.api.api.dto.KeyMetricDto;
@@ -14,27 +13,27 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * Pure zero-dependency Markdown renderer for objective multi-source event briefs.
+ * Pure zero-dependency Markdown renderer for objective multi-source event briefs and reports.
  */
 @Component
 public class MarkdownBriefRenderer {
 
     private static final DateTimeFormatter SHANGHAI_FMT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm '(UTC+8)'").withZone(ZoneId.of("Asia/Shanghai"));
-    private static final Pattern INLINE_CITE_BLOCK = Pattern.compile(
-            "\\[\\s*(A\\d+-S\\d+(?:\\s*[,，、;；\\s]\\s*A\\d+-S\\d+)*)\\s*\\]"
-    );
-    private static final Pattern SINGLE_CITE_ID = Pattern.compile("A\\d+-S\\d+");
+    private static final Pattern LINE_BREAKS = Pattern.compile("\\r\\n|\\r|\\n");
 
     public String render(EventDetailResponse detail) {
-        Map<String, IndexedCitation> citeMap = indexCitations(detail.citations());
+        CitationIndex citeIndex = indexCitations(detail.citations());
 
         StringBuilder md = new StringBuilder();
         md.append("# ").append(safeText(detail.title())).append("\n\n");
@@ -54,17 +53,17 @@ public class MarkdownBriefRenderer {
 
         md.append("## 客观导语\n\n");
         if (detail.summaryLead() != null && !detail.summaryLead().isBlank()) {
-            md.append(replaceInlineCitations(detail.summaryLead().trim(), citeMap)).append("\n\n");
+            md.append(replaceInlineCitations(detail.summaryLead().trim(), citeIndex)).append("\n\n");
         } else {
             md.append("_多源综述尚未就绪（当前状态：")
                     .append(EditorialTextUtils.summaryStatusDisplayName(detail.summaryStatus()))
                     .append("）。_\n\n");
         }
 
-        appendKeyMetrics(md, detail.keyMetrics(), citeMap);
-        appendSourceMosaic(md, detail.sourceMosaic(), citeMap);
-        appendTimeline(md, detail.timeline(), citeMap);
-        appendCitations(md, citeMap);
+        appendKeyMetrics(md, detail.keyMetrics(), citeIndex);
+        appendSourceMosaic(md, detail.sourceMosaic(), citeIndex);
+        appendTimeline(md, detail.timeline(), citeIndex);
+        appendCitations(md, citeIndex);
 
         md.append("---\n");
         md.append("_由 PulseHub 脉络智汇生成 · 基于公开多源报道整理并附原文出处，仅供参考，不构成投资建议。_\n");
@@ -78,26 +77,34 @@ public class MarkdownBriefRenderer {
                         .map(c -> new CitationDto(
                                 c.citeId(), c.articleId(), c.url(), c.sourceName(), c.title(), c.verbatimQuote(), c.eventId()))
                         .toList();
-        Map<String, IndexedCitation> citeMap = indexCitations(mappedCitations);
+        CitationIndex citeIndex = indexCitations(mappedCitations);
 
         StringBuilder md = new StringBuilder();
         md.append("# ").append(safeText(report.title())).append("\n\n");
-        String templateLabel = (report.templateName() != null && !report.templateName().isBlank())
-                ? report.templateName().trim()
-                : reportTemplateLabel(report.templateType());
+        String templateLabel = EditorialTextUtils.reportTemplateDisplayName(
+                report.templateType(), report.templateName());
         md.append("- **模板类型**：").append(templateLabel).append("\n");
         md.append("- **关联事件数**：").append(report.sourceEventIds() != null ? report.sourceEventIds().size() : 0).append("\n");
+        if (!citeIndex.articles().isEmpty()) {
+            md.append("- **参考来源数**：").append(citeIndex.articles().size()).append(" 篇\n");
+        }
+        if (report.focusNote() != null && !report.focusNote().isBlank()) {
+            String cleanFocus = singleLine(replaceInlineCitations(report.focusNote().trim(), citeIndex));
+            if (!cleanFocus.isEmpty()) {
+                md.append("- **关注重点**：").append(cleanFocus).append("\n");
+            }
+        }
         if (report.updatedAt() != null) {
             md.append("- **更新时间**：").append(SHANGHAI_FMT.format(report.updatedAt())).append("\n");
         }
         md.append("\n");
 
         if (report.redactedEventCount() > 0 && report.redactedNotice() != null && !report.redactedNotice().isBlank()) {
-            md.append("> **合规提示**：").append(report.redactedNotice().trim()).append("\n\n");
+            md.append(formatBlockquote("", report.redactedNotice().trim())).append("\n");
         }
 
         md.append("## 执行摘要\n\n");
-        md.append(replaceInlineCitations(safeText(report.executiveSummary()), citeMap)).append("\n\n");
+        md.append(replaceInlineCitations(safeText(report.executiveSummary()), citeIndex)).append("\n\n");
 
         if (report.sections() != null && !report.sections().isEmpty()) {
             for (ReportSectionDto section : report.sections()) {
@@ -106,7 +113,7 @@ public class MarkdownBriefRenderer {
                 }
                 md.append("## ").append(safeText(section.heading())).append("\n\n");
                 if (section.content() != null && !section.content().isBlank()) {
-                    md.append(replaceInlineCitations(section.content().trim(), citeMap)).append("\n\n");
+                    md.append(replaceInlineCitations(section.content().trim(), citeIndex)).append("\n\n");
                 }
                 if (section.bulletPoints() != null && !section.bulletPoints().isEmpty()) {
                     for (ReportBulletPointDto bullet : section.bulletPoints()) {
@@ -114,8 +121,8 @@ public class MarkdownBriefRenderer {
                             continue;
                         }
                         StringBuilder line = new StringBuilder("- ")
-                                .append(replaceInlineCitations(bullet.text().trim(), citeMap));
-                        appendCiteLinkIfMissing(line, bullet.citeId(), citeMap);
+                                .append(replaceInlineCitations(bullet.text().trim(), citeIndex));
+                        appendCiteLinkIfMissing(line, bullet.citeId(), citeIndex);
                         md.append(line).append("\n");
                     }
                     md.append("\n");
@@ -124,48 +131,37 @@ public class MarkdownBriefRenderer {
         }
 
         if (report.keyTakeaways() != null && !report.keyTakeaways().isEmpty()) {
-            md.append("## 核心要点\n\n");
+            md.append("## 核心结论与观察点\n\n");
             for (ReportBulletPointDto takeaway : report.keyTakeaways()) {
                 if (takeaway == null || takeaway.text() == null || takeaway.text().isBlank()) {
                     continue;
                 }
                 StringBuilder line = new StringBuilder("- ")
-                        .append(replaceInlineCitations(takeaway.text().trim(), citeMap));
-                appendCiteLinkIfMissing(line, takeaway.citeId(), citeMap);
+                        .append(replaceInlineCitations(takeaway.text().trim(), citeIndex));
+                appendCiteLinkIfMissing(line, takeaway.citeId(), citeIndex);
                 md.append(line).append("\n");
             }
             md.append("\n");
         }
 
         if (report.userNotes() != null && !report.userNotes().isBlank()) {
-            md.append("## 个人批注\n\n");
-            md.append(replaceInlineCitations(report.userNotes().trim(), citeMap)).append("\n\n");
+            md.append("## 研究批注\n\n");
+            md.append(replaceInlineCitations(report.userNotes().trim(), citeIndex)).append("\n\n");
         }
 
-        appendCitations(md, citeMap);
+        appendCitations(md, citeIndex);
 
         md.append("---\n");
         md.append("_由 PulseHub 脉络智汇生成 · 基于公开多源报道整理并附原文出处，仅供参考，不构成投资建议。_\n");
         return md.toString();
     }
 
-    private static String reportTemplateLabel(String templateType) {
-        if (templateType == null) {
-            return "专题研报";
-        }
-        return switch (templateType) {
-            case "weekly_brief" -> "行业周报";
-            case "competitor_watch" -> "竞品动态监测";
-            case "event_retrospective" -> "热点事件复盘";
-            case "policy_compliance" -> "政策合规简报";
-            default -> "专题研报";
-        };
-    }
-
-    private static Map<String, IndexedCitation> indexCitations(List<CitationDto> citations) {
-        Map<String, IndexedCitation> citeMap = new LinkedHashMap<>();
+    private static CitationIndex indexCitations(List<CitationDto> citations) {
+        Map<String, IndexedArticle> byCiteId = new LinkedHashMap<>();
+        Map<String, IndexedArticle> byArticleKey = new LinkedHashMap<>();
+        List<IndexedArticle> articles = new ArrayList<>();
         if (citations == null || citations.isEmpty()) {
-            return citeMap;
+            return new CitationIndex(byCiteId, articles);
         }
         int seq = 1;
         for (CitationDto citation : citations) {
@@ -173,18 +169,81 @@ public class MarkdownBriefRenderer {
                 continue;
             }
             String citeId = safeText(citation.citeId());
-            if (citeId.isEmpty() || citeMap.containsKey(citeId)) {
+            if (citeId.isEmpty()) {
                 continue;
             }
-            citeMap.put(citeId, new IndexedCitation(seq++, citation));
+            String normalizedCiteId = citeId.toUpperCase(Locale.ROOT);
+            if (byCiteId.containsKey(normalizedCiteId)) {
+                continue;
+            }
+            String articleKey = resolveArticleKey(citation, normalizedCiteId);
+            IndexedArticle article = byArticleKey.get(articleKey);
+            if (article == null) {
+                String safeUrl = sanitizeSafeUrl(citation.url());
+                article = new IndexedArticle(
+                        seq++,
+                        safeText(citation.sourceName()),
+                        safeText(citation.title()),
+                        safeUrl,
+                        new ArrayList<>()
+                );
+                byArticleKey.put(articleKey, article);
+                articles.add(article);
+            } else {
+                article.mergeMetadata(citation.sourceName(), citation.title(), citation.url());
+            }
+            String quote = safeText(citation.verbatimQuote());
+            if (!quote.isEmpty() && !article.quotes().contains(quote)) {
+                article.quotes().add(quote);
+            }
+            byCiteId.put(normalizedCiteId, article);
         }
-        return citeMap;
+        return new CitationIndex(byCiteId, articles);
+    }
+
+    private static String resolveArticleKey(CitationDto citation, String normalizedCiteId) {
+        String articleId = safeText(citation.articleId());
+        if (!articleId.isEmpty()) {
+            return "art:" + articleId;
+        }
+        String normalizedUrl = normalizeUrlForKey(citation.url());
+        if (!normalizedUrl.isEmpty()) {
+            return "url:" + normalizedUrl;
+        }
+        return "cite:" + normalizedCiteId;
+    }
+
+    private static String normalizeUrlForKey(String rawUrl) {
+        String url = safeText(rawUrl);
+        if (url.isEmpty()) {
+            return "";
+        }
+        int hashIdx = url.indexOf('#');
+        if (hashIdx >= 0) {
+            url = url.substring(0, hashIdx);
+        }
+        int schemeSep = url.indexOf("://");
+        if (schemeSep > 0) {
+            String scheme = url.substring(0, schemeSep).toLowerCase(Locale.ROOT);
+            int restStart = schemeSep + 3;
+            int pathStart = url.indexOf('/', restStart);
+            if (pathStart < 0) {
+                return scheme + "://" + url.substring(restStart).toLowerCase(Locale.ROOT);
+            }
+            String host = url.substring(restStart, pathStart).toLowerCase(Locale.ROOT);
+            String rest = url.substring(pathStart);
+            if ("/".equals(rest)) {
+                rest = "";
+            }
+            return scheme + "://" + host + rest;
+        }
+        return url;
     }
 
     private static void appendKeyMetrics(
             StringBuilder md,
             List<KeyMetricDto> metrics,
-            Map<String, IndexedCitation> citeMap
+            CitationIndex citeIndex
     ) {
         if (metrics == null || metrics.isEmpty()) {
             return;
@@ -193,11 +252,11 @@ public class MarkdownBriefRenderer {
         for (KeyMetricDto metric : metrics) {
             StringBuilder line = new StringBuilder();
             line.append("- **").append(safeText(metric.label())).append("**：")
-                    .append(replaceInlineCitations(safeText(metric.value()), citeMap));
+                    .append(replaceInlineCitations(safeText(metric.value()), citeIndex));
             if (metric.context() != null && !metric.context().isBlank()) {
-                line.append("（").append(replaceInlineCitations(metric.context().trim(), citeMap)).append("）");
+                line.append("（").append(replaceInlineCitations(metric.context().trim(), citeIndex)).append("）");
             }
-            appendCiteLinkIfMissing(line, metric.citeId(), citeMap);
+            appendCiteLinkIfMissing(line, metric.citeId(), citeIndex);
             md.append(line).append("\n");
         }
         md.append("\n");
@@ -206,7 +265,7 @@ public class MarkdownBriefRenderer {
     private static void appendSourceMosaic(
             StringBuilder md,
             List<SourceMosaicDto> mosaic,
-            Map<String, IndexedCitation> citeMap
+            CitationIndex citeIndex
     ) {
         if (mosaic == null || mosaic.isEmpty()) {
             return;
@@ -215,8 +274,8 @@ public class MarkdownBriefRenderer {
         for (SourceMosaicDto item : mosaic) {
             StringBuilder line = new StringBuilder();
             line.append("- **").append(safeText(item.sourceName())).append("**：")
-                    .append(replaceInlineCitations(safeText(item.angle()), citeMap));
-            appendCiteLinkIfMissing(line, item.citeId(), citeMap);
+                    .append(replaceInlineCitations(safeText(item.angle()), citeIndex));
+            appendCiteLinkIfMissing(line, item.citeId(), citeIndex);
             md.append(line).append("\n");
         }
         md.append("\n");
@@ -225,7 +284,7 @@ public class MarkdownBriefRenderer {
     private static void appendTimeline(
             StringBuilder md,
             List<TimelineNodeDto> timeline,
-            Map<String, IndexedCitation> citeMap
+            CitationIndex citeIndex
     ) {
         if (timeline == null || timeline.isEmpty()) {
             return;
@@ -235,25 +294,24 @@ public class MarkdownBriefRenderer {
             String ts = node.ts() != null ? SHANGHAI_FMT.format(node.ts()) : "-";
             StringBuilder line = new StringBuilder();
             line.append("- `").append(ts).append("` **[").append(safeText(node.nodeType())).append("]** ")
-                    .append(replaceInlineCitations(safeText(node.fact()), citeMap));
-            appendCiteLinkIfMissing(line, node.citeId(), citeMap);
+                    .append(replaceInlineCitations(safeText(node.fact()), citeIndex));
+            appendCiteLinkIfMissing(line, node.citeId(), citeIndex);
             md.append(line).append("\n");
         }
         md.append("\n");
     }
 
-    private static void appendCitations(StringBuilder md, Map<String, IndexedCitation> citeMap) {
-        if (citeMap.isEmpty()) {
+    private static void appendCitations(StringBuilder md, CitationIndex citeIndex) {
+        if (citeIndex.articles().isEmpty()) {
             return;
         }
         md.append("## 参考来源\n\n");
-        for (IndexedCitation indexed : citeMap.values()) {
-            CitationDto citation = indexed.citation();
-            String sourceName = safeText(citation.sourceName());
-            String title = safeText(citation.title());
-            String url = safeText(citation.url());
+        for (IndexedArticle article : citeIndex.articles()) {
+            String sourceName = singleLine(article.sourceName());
+            String title = singleLine(article.title());
+            String url = article.url();
 
-            md.append(indexed.index()).append(". ");
+            md.append(article.index()).append(". ");
             if (!sourceName.isEmpty()) {
                 md.append("**").append(sourceName).append("**");
                 if (!title.isEmpty() || !url.isEmpty()) {
@@ -261,14 +319,14 @@ public class MarkdownBriefRenderer {
                 }
             }
             if (!url.isEmpty()) {
-                String linkText = title.isEmpty() ? url : title;
-                md.append("[").append(linkText).append("](").append(url).append(")");
+                String linkText = escapeMarkdownLinkText(title.isEmpty() ? url : title);
+                md.append("[").append(linkText).append("](").append(escapeMarkdownUrl(url)).append(")");
             } else if (!title.isEmpty()) {
                 md.append(title);
             }
             md.append("\n");
-            if (citation.verbatimQuote() != null && !citation.verbatimQuote().isBlank()) {
-                md.append("   > ").append(citation.verbatimQuote().trim()).append("\n");
+            for (String quote : article.quotes()) {
+                md.append(formatBlockquote("   ", quote));
             }
             md.append("\n");
         }
@@ -276,64 +334,168 @@ public class MarkdownBriefRenderer {
 
     private static void appendCiteLinkIfMissing(
             StringBuilder line,
-            String citeId,
-            Map<String, IndexedCitation> citeMap
+            String rawCiteId,
+            CitationIndex citeIndex
     ) {
-        String link = formatCitationLink(citeId, citeMap);
-        if (link.isEmpty()) {
+        String key = safeText(rawCiteId);
+        if (key.isEmpty()) {
             return;
         }
-        if (!line.toString().endsWith(link)) {
-            line.append(" ").append(link);
+        List<IndexedArticle> resolved = resolveArticlesFromCiteText(key, citeIndex);
+        if (resolved.isEmpty()) {
+            return;
+        }
+        String current = line.toString();
+        for (IndexedArticle article : resolved) {
+            String link = formatCitationLink(article);
+            if (!containsCitationLink(current, article, link)) {
+                line.append(" ").append(link);
+                current = line.toString();
+            }
         }
     }
 
-    private static String replaceInlineCitations(String text, Map<String, IndexedCitation> citeMap) {
+    private static List<IndexedArticle> resolveArticlesFromCiteText(String text, CitationIndex citeIndex) {
+        List<IndexedArticle> resolved = new ArrayList<>();
+        Set<Integer> seenIndices = new LinkedHashSet<>();
+        Matcher idMatcher = EditorialTextUtils.SINGLE_CITE_ID_PATTERN.matcher(text);
+        while (idMatcher.find()) {
+            IndexedArticle article = citeIndex.byCiteId().get(idMatcher.group().toUpperCase(Locale.ROOT));
+            if (article != null && seenIndices.add(article.index())) {
+                resolved.add(article);
+            }
+        }
+        return resolved;
+    }
+
+    private static boolean containsCitationLink(String text, IndexedArticle article, String formattedLink) {
+        if (text.contains(formattedLink)) {
+            return true;
+        }
+        String plainMarker = "[" + article.index() + "]";
+        return text.contains(plainMarker + "(") || text.contains(plainMarker);
+    }
+
+    private static String replaceInlineCitations(String text, CitationIndex citeIndex) {
         if (text == null || text.isEmpty()) {
             return "";
         }
-        Matcher matcher = INLINE_CITE_BLOCK.matcher(text);
+        Matcher matcher = EditorialTextUtils.CITE_BLOCK_PATTERN.matcher(text);
         StringBuffer sb = new StringBuffer();
         while (matcher.find()) {
-            String inner = matcher.group(1);
-            Matcher idMatcher = SINGLE_CITE_ID.matcher(inner);
-            List<String> links = new ArrayList<>();
-            while (idMatcher.find()) {
-                String link = formatCitationLink(idMatcher.group(), citeMap);
-                if (!link.isEmpty() && !links.contains(link)) {
-                    links.add(link);
-                }
+            String inner = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            List<IndexedArticle> resolved = resolveArticlesFromCiteText(inner, citeIndex);
+            List<String> links = new ArrayList<>(resolved.size());
+            for (IndexedArticle article : resolved) {
+                links.add(formatCitationLink(article));
             }
             String replacement = String.join(" ", links);
+            if (!replacement.isEmpty() && matcher.start() > 0) {
+                char prev = text.charAt(matcher.start() - 1);
+                if (!Character.isWhitespace(prev) && "([（《「『【".indexOf(prev) < 0) {
+                    replacement = " " + replacement;
+                }
+            }
             matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(sb);
-        return sb.toString()
-                .replaceAll("[ \\t]+([。！？，；：、])", "$1")
-                .replaceAll("[ \\t]{2,}", " ")
-                .trim();
+        String cleaned = EditorialTextUtils.BARE_CITE_PAREN_PATTERN.matcher(sb.toString()).replaceAll("");
+        cleaned = EditorialTextUtils.SPACE_BEFORE_CJK_PUNCT.matcher(cleaned).replaceAll("$1");
+        return cleaned.replaceAll("[ \\t]{2,}", " ").trim();
     }
 
-    private static String formatCitationLink(String citeId, Map<String, IndexedCitation> citeMap) {
-        String key = safeText(citeId);
-        if (key.isEmpty()) {
-            return "";
-        }
-        IndexedCitation indexed = citeMap.get(key);
-        if (indexed == null) {
-            return "";
-        }
-        String url = safeText(indexed.citation().url());
+    private static String formatCitationLink(IndexedArticle article) {
+        String url = article.url();
         if (!url.isEmpty()) {
-            return "[" + indexed.index() + "](" + url + ")";
+            return "[" + article.index() + "](" + escapeMarkdownUrl(url) + ")";
         }
-        return "[" + indexed.index() + "]";
+        return "[" + article.index() + "]";
+    }
+
+    private static String formatBlockquote(String indent, String text) {
+        String[] lines = LINE_BREAKS.split(text, -1);
+        StringBuilder sb = new StringBuilder();
+        for (String line : lines) {
+            sb.append(indent).append("> ").append(line).append("\n");
+        }
+        return sb.toString();
+    }
+
+    private static String sanitizeSafeUrl(String rawUrl) {
+        String trimmed = safeText(rawUrl);
+        return EditorialTextUtils.isSafeHttpUrl(trimmed) ? trimmed : "";
+    }
+
+    private static String escapeMarkdownLinkText(String text) {
+        return singleLine(text)
+                .replace("\\", "\\\\")
+                .replace("[", "\\[")
+                .replace("]", "\\]");
+    }
+
+    private static String escapeMarkdownUrl(String url) {
+        return safeText(url)
+                .replace(" ", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29");
+    }
+
+    private static String singleLine(String text) {
+        return LINE_BREAKS.matcher(safeText(text)).replaceAll(" ").replaceAll("[ \\t]{2,}", " ").trim();
     }
 
     private static String safeText(String text) {
         return text == null ? "" : text.trim();
     }
 
-    private record IndexedCitation(int index, CitationDto citation) {
+    private record CitationIndex(Map<String, IndexedArticle> byCiteId, List<IndexedArticle> articles) {
+    }
+
+    private static final class IndexedArticle {
+        private final int index;
+        private String sourceName;
+        private String title;
+        private String url;
+        private final List<String> quotes;
+
+        private IndexedArticle(int index, String sourceName, String title, String url, List<String> quotes) {
+            this.index = index;
+            this.sourceName = sourceName;
+            this.title = title;
+            this.url = url;
+            this.quotes = quotes;
+        }
+
+        private void mergeMetadata(String nextSourceName, String nextTitle, String nextRawUrl) {
+            if (this.sourceName.isEmpty() && nextSourceName != null && !nextSourceName.isBlank()) {
+                this.sourceName = nextSourceName.trim();
+            }
+            if (this.title.isEmpty() && nextTitle != null && !nextTitle.isBlank()) {
+                this.title = nextTitle.trim();
+            }
+            if (this.url.isEmpty()) {
+                this.url = sanitizeSafeUrl(nextRawUrl);
+            }
+        }
+
+        private int index() {
+            return index;
+        }
+
+        private String sourceName() {
+            return sourceName;
+        }
+
+        private String title() {
+            return title;
+        }
+
+        private String url() {
+            return url;
+        }
+
+        private List<String> quotes() {
+            return quotes;
+        }
     }
 }

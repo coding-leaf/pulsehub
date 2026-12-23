@@ -148,7 +148,7 @@ class IntelReportServiceTest {
         assertThat(saved.generationId()).matches("gen_[0-9a-f]{12}");
         assertThat(saved.leaseExpiresAt()).isNull();
         assertThat(saved.status()).isEqualTo(IntelReportDocument.STATUS_QUEUED);
-        assertThat(saved.title()).isEqualTo("周报简报（生成中…）");
+        assertThat(saved.title()).isEqualTo("行业周报（生成中…）");
         assertThat(saved.quotaDay()).isEqualTo("2026-12-23");
         assertThat(saved.quotaRefunded()).isFalse();
         assertThat(saved.executiveSummary()).isEmpty();
@@ -236,7 +236,7 @@ class IntelReportServiceTest {
                     Update upd = inv.getArgument(1);
                     org.bson.Document setDoc = upd.getUpdateObject().get("$set", org.bson.Document.class);
                     return new IntelReportDocument(
-                            "m_rpt_fail", "rpt_fail", "usr_1", "ws_1", "周报简报（生成中…）",
+                            "m_rpt_fail", "rpt_fail", "usr_1", "ws_1", "行业周报（生成中…）",
                             "weekly_brief", "events", null, List.of("evt_ok"), null,
                             "", List.of(), List.of(), List.of(), null,
                             "", 0, 0, 0, 0.0, 0.0, now, now, "1.0",
@@ -513,6 +513,46 @@ class IntelReportServiceTest {
     }
 
     @Test
+    void stripsFullWidthAndSlashRemovedCitationRefsOnRead() {
+        Instant now = Instant.now();
+        IntelReportDocument stored = new IntelReportDocument(
+                "m_rpt_fw", "rpt_fw", "usr_1", "ws_1", "全角引用遮蔽测试",
+                "weekly_brief", "events", null, List.of("evt_ok", "evt_now_blocked"), null,
+                "综合观察【A1-S1 / A2-S1】。",
+                List.of(new ReportSection(
+                        "行业进展",
+                        "仅留合规引文【A1-S1、A2-S1】，移除全部受限引文【A2-S1】。",
+                        List.of(new ReportBulletPoint("要点文本 [A1-S1 / A2-S1]。", "A1-S1", "evt_ok"))
+                )),
+                List.of(new ReportBulletPoint("核心要点。", "A1-S1", "evt_ok")),
+                List.of(
+                        new ReportCitation("A1-S1", "art_1", "evt_ok", "https://example.com/ok", "信源A", "合规报道", "合规摘录"),
+                        new ReportCitation("A2-S1", "art_2", "evt_now_blocked", "https://example.com/bad", "信源B", "受限报道", "受限摘录")
+                ),
+                null, "deepseek-chat", 100, 50, 150, 0.001, 0.007, now, now, "1.0"
+        );
+        when(reportRepository.findByReportIdAndUserId("rpt_fw", "usr_1")).thenReturn(Optional.of(stored));
+        when(eventClusterRepository.findByClusterIdIn(any())).thenReturn(List.of(
+                sampleCluster("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件"),
+                sampleCluster("evt_now_blocked", SafetyStatus.BLOCKED.getValue(), "已下架事件")
+        ));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq("passed"))).thenReturn(List.of(
+                sampleEvent("evt_ok", SafetyStatus.PASSED.getValue(), "正常事件")
+        ));
+
+        ReportDetailResponse detail = service.getReportDetail(user, "rpt_fw");
+        assertThat(detail.executiveSummary())
+                .isEqualTo("综合观察【A1-S1】。")
+                .doesNotContain("A2-S1");
+        assertThat(detail.sections().get(0).content())
+                .isEqualTo("仅留合规引文【A1-S1】，移除全部受限引文。")
+                .doesNotContain("A2-S1");
+        assertThat(detail.sections().get(0).bulletPoints().get(0).text())
+                .isEqualTo("要点文本 [A1-S1]。")
+                .doesNotContain("A2-S1");
+    }
+
+    @Test
     void publicShareReturns404WhenAllSourceEventsBecomeBlocked() {
         String token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         ReportShareDocument share = new ReportShareDocument(
@@ -703,7 +743,7 @@ class IntelReportServiceTest {
                 reportId,
                 "usr_1",
                 "ws_1",
-                "周报简报（生成中…）",
+                "行业周报（生成中…）",
                 "weekly_brief",
                 "events",
                 null,
@@ -755,7 +795,7 @@ class IntelReportServiceTest {
                 reportId,
                 "usr_1",
                 "ws_1",
-                "周报简报",
+                "行业周报",
                 "custom",
                 "radar",
                 radarName != null ? "rad_1" : null,

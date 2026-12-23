@@ -1,9 +1,24 @@
 import { nextTick, onUnmounted, ref } from 'vue';
+import { citeIdsMatch } from '@/utils/citations';
 
 export interface UseCitationHighlightOptions {
   idPrefix?: string;
   durationMs?: number;
   onBeforeScroll?: () => void;
+}
+
+function findCitationElement(idPrefix: string, citeId: string): HTMLElement | null {
+  const exact = document.getElementById(`${idPrefix}-${citeId}`);
+  if (exact) return exact;
+
+  const targetUpper = `${idPrefix}-${citeId}`.toUpperCase();
+  const candidates = document.querySelectorAll<HTMLElement>(`[id^="${idPrefix}-"]`);
+  for (const el of candidates) {
+    if (el.id.toUpperCase() === targetUpper) {
+      return el;
+    }
+  }
+  return null;
 }
 
 export function useCitationHighlight(options: UseCitationHighlightOptions = {}) {
@@ -29,8 +44,8 @@ export function useCitationHighlight(options: UseCitationHighlightOptions = {}) 
     activeCiteId.value = citeId;
     options.onBeforeScroll?.();
     await nextTick();
-    const targetEl = document.getElementById(`${idPrefix}-${citeId}`);
-    if (targetEl) {
+    const targetEl = findCitationElement(idPrefix, citeId);
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
       const prefersReduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       targetEl.scrollIntoView({
         behavior: prefersReduced ? 'auto' : 'smooth',
@@ -39,7 +54,7 @@ export function useCitationHighlight(options: UseCitationHighlightOptions = {}) 
     }
     clearHighlightTimer();
     highlightTimer = window.setTimeout(() => {
-      if (activeCiteId.value === citeId) {
+      if (citeIdsMatch(activeCiteId.value, citeId)) {
         activeCiteId.value = null;
       }
       highlightTimer = null;

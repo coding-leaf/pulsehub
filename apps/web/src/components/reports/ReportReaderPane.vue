@@ -423,6 +423,7 @@ async function confirmDelete(): Promise<void> {
     <template v-else>
       <!-- Main Structured Body -->
       <ReportBody
+        :report-id="report.report_id"
         :executive-summary="report.executive_summary"
         :sections="report.sections"
         :key-takeaways="report.key_takeaways"

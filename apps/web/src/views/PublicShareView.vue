@@ -274,6 +274,7 @@ watch(
         </header>
 
         <ReportBody
+          :report-id="shareData.report.report_id"
           :executive-summary="shareData.report.executive_summary"
           :sections="shareData.report.sections"
           :key-takeaways="shareData.report.key_takeaways"

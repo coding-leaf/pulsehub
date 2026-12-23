@@ -17,6 +17,7 @@ import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
+import com.pulsehub.api.domain.EventClusterDocument;
 import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
@@ -25,6 +26,7 @@ import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.DeliveryLogRepository;
+import com.pulsehub.api.repository.EventClusterRepository;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
@@ -335,6 +337,98 @@ class ChannelDigestSchedulerServiceTest {
         verify(deliveryRepo).save(saved.capture());
         assertThat(saved.getValue().idempotencyKey()).startsWith("ch_digest_manual:nch_mail:");
         assertThat(saved.getValue().alertType()).isEqualTo("channel_digest");
+    }
+
+    @Test
+    void scheduledPollEnforcesEventClusterFailClosedBlocksInvestmentAdviceAndSmartTruncates() {
+        ZonedDateTime nowShanghai = ZonedDateTime.of(LocalDate.of(2026, 12, 23), LocalTime.of(9, 0), SHANGHAI);
+        Instant now = nowShanghai.toInstant();
+
+        MongoTemplate mongo = mock(MongoTemplate.class);
+        NotificationChannelRepository channelRepo = mock(NotificationChannelRepository.class);
+        RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        EventClusterRepository clusterRepo = mock(EventClusterRepository.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        UserRepository userRepo = mock(UserRepository.class);
+        QuotaService quota = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        ExternalNotificationDispatcher dispatcher = mock(ExternalNotificationDispatcher.class);
+
+        NotificationChannelDocument emailCh = new NotificationChannelDocument(
+                "c1", "nch_mail", "usr_1", "usr_1", "email", "主邮箱",
+                "a***@b.com", "enc", true, true, now, now, "1.0"
+        );
+        when(mongo.find(any(Query.class), eq(NotificationChannelDocument.class))).thenReturn(List.of(emailCh));
+        when(mongo.findAndModify(any(Query.class), any(Update.class), any(FindAndModifyOptions.class), eq(NotificationChannelDocument.class)))
+                .thenReturn(emailCh);
+        when(userRepo.findByUserId("usr_1")).thenReturn(Optional.of(new UserDocument(
+                "u1", "usr_1", "usr_1", "alice@example.com", "Alice", "h", "user", "beta_free",
+                List.of(), "tok", "active", now, now, "1.0"
+        )));
+        RadarRuleDocument radar = new RadarRuleDocument(
+                "r1", "rad_ai", "usr_1", "usr_1", "AI 雷达", List.of("AI"), List.of(),
+                "AI", List.of(), 1L, 0.62, true, null, null, now,
+                new RadarRuleDocument.RadarDigestSnapshot(
+                        "dig_1", "建议买入该板块龙头股，目标价150元", List.of(), List.of(), 1, List.of("evt_ok"), now
+                ),
+                false, "08:00", null, List.of("nch_mail"), "synced", now, now, now, "1.0"
+        );
+        when(radarRepo.findByUserIdOrderByCreatedAtDesc("usr_1")).thenReturn(List.of(radar));
+        when(mongo.find(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(List.of(
+                logEntry("d1", "rad_ai", "evt_ok", "new_match", now),
+                logEntry("d2", "rad_ai", "evt_missing_cluster", "new_match", now),
+                logEntry("d3", "rad_ai", "evt_blocked_cluster", "new_match", now),
+                logEntry("d4", "rad_ai", "evt_advice_event", "new_match", now),
+                logEntry("d5", "rad_ai", "evt_sensitive_cluster_title", "new_match", now)
+        ));
+
+        String longSummary = "多家云厂商宣布在下一代推理集群中引入低比特量化技术，单机吞吐量预计提升两倍以上。"
+                + "同时各厂商还将陆续开放基准评测工具、算子融合指南以及多区域高可用部署参考文档，供企业工程团队评估迁移成本与兼容性表现。";
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed"))).thenReturn(List.of(
+                passedEvent("evt_ok", "推理集群量化升级", longSummary, 3),
+                passedEvent("evt_missing_cluster", "缺失聚类记录事件", "摘要", 1),
+                passedEvent("evt_blocked_cluster", "聚类被拦截事件", "摘要", 1),
+                passedEvent("evt_advice_event", "建议买入龙头股", "目标价 200 元", 1),
+                passedEvent("evt_sensitive_cluster_title", "正常事件标题", "正常摘要", 1)
+        ));
+        when(clusterRepo.findByClusterIdIn(anyCollection())).thenReturn(List.of(
+                cluster("evt_ok", "passed", "推理集群量化升级", now),
+                cluster("evt_blocked_cluster", "blocked", "聚类被拦截事件", now),
+                cluster("evt_sensitive_cluster_title", "passed", "台.独敏感聚类标题", now)
+        ));
+        when(dispatcher.dispatch(eq(emailCh), any(), any(), any(), any()))
+                .thenReturn(new ExternalNotificationDispatcher.DispatchResult(true, null));
+        when(deliveryRepo.save(any(DeliveryLogDocument.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ChannelDigestSchedulerService service = new ChannelDigestSchedulerService(
+                mongo, channelRepo, radarRepo, eventRepo, clusterRepo, deliveryRepo, userRepo,
+                quota, limiter, dispatcher, PROPS, null, Clock.fixed(now, ZoneOffset.UTC)
+        );
+        service.pollAndDeliverDueChannelDigests(nowShanghai);
+
+        ArgumentCaptor<String> subjectCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> bodyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(dispatcher, times(1)).dispatch(eq(emailCh), subjectCaptor.capture(), bodyCaptor.capture(), any(), any());
+
+        assertThat(subjectCaptor.getValue()).contains("1 个雷达 / 1 条进展");
+        assertThat(bodyCaptor.getValue())
+                .contains("推理集群量化升级（3 源）")
+                .doesNotContain("缺失聚类记录事件")
+                .doesNotContain("聚类被拦截事件")
+                .doesNotContain("建议买入")
+                .doesNotContain("台.独")
+                .doesNotContain("摘要：建议买入");
+        assertThat(bodyCaptor.getValue()).contains("。");
+        assertThat(bodyCaptor.getValue()).doesNotContain("。…");
+    }
+
+    private static EventClusterDocument cluster(String clusterId, String safetyStatus, String repTitle, Instant now) {
+        return new EventClusterDocument(
+                "mc_" + clusterId, clusterId, "ai_tech", repTitle, null,
+                2, 2, List.of("s1"), List.of("信源A"), List.of("a1"), List.of(),
+                80.0, safetyStatus, null, "ready", now, now, now, "1.0"
+        );
     }
 
     private static DeliveryLogDocument logEntry(String id, String radarId, String eventId, String alertType, Instant ts) {

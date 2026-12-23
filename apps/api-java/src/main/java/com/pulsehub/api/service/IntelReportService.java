@@ -19,6 +19,7 @@ import com.pulsehub.api.api.dto.IntelReportDtos.ReportSummaryItem;
 import com.pulsehub.api.api.dto.IntelReportDtos.UpdateReportRequest;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
+import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventClusterDocument;
@@ -995,19 +996,16 @@ public class IntelReportService {
         return result;
     }
 
-    private static final java.util.regex.Pattern INLINE_CITE_BLOCK = java.util.regex.Pattern.compile(
-            "\\[\\s*(A\\d+-S\\d+(?:\\s*[,，、;；\\s]\\s*A\\d+-S\\d+)*)\\s*\\]"
-    );
-    private static final java.util.regex.Pattern SINGLE_CITE_ID = java.util.regex.Pattern.compile("A\\d+-S\\d+");
-
     private static String stripRemovedCitationRefs(String text, Set<String> removedCiteIds) {
         if (text == null || text.isEmpty() || removedCiteIds == null || removedCiteIds.isEmpty()) {
             return text == null ? "" : text;
         }
-        java.util.regex.Matcher blockMatcher = INLINE_CITE_BLOCK.matcher(text);
+        java.util.regex.Matcher blockMatcher = EditorialTextUtils.CITE_BLOCK_PATTERN.matcher(text);
         StringBuffer sb = new StringBuffer();
         while (blockMatcher.find()) {
-            java.util.regex.Matcher idMatcher = SINGLE_CITE_ID.matcher(blockMatcher.group(1));
+            boolean fullWidth = blockMatcher.group(2) != null;
+            String inner = fullWidth ? blockMatcher.group(2) : blockMatcher.group(1);
+            java.util.regex.Matcher idMatcher = EditorialTextUtils.SINGLE_CITE_ID_PATTERN.matcher(inner);
             List<String> kept = new ArrayList<>();
             while (idMatcher.find()) {
                 String id = idMatcher.group();
@@ -1015,14 +1013,19 @@ public class IntelReportService {
                     kept.add(id);
                 }
             }
-            String replacement = kept.isEmpty() ? "" : "[" + String.join(", ", kept) + "]";
+            String replacement;
+            if (kept.isEmpty()) {
+                replacement = "";
+            } else if (fullWidth) {
+                replacement = "【" + String.join("、", kept) + "】";
+            } else {
+                replacement = "[" + String.join(", ", kept) + "]";
+            }
             blockMatcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(replacement));
         }
         blockMatcher.appendTail(sb);
-        return sb.toString()
-                .replaceAll("[ \\t]+([。！？，；：、])", "$1")
-                .replaceAll("[ \\t]{2,}", " ")
-                .trim();
+        String cleaned = EditorialTextUtils.SPACE_BEFORE_CJK_PUNCT.matcher(sb.toString()).replaceAll("$1");
+        return cleaned.replaceAll("[ \\t]{2,}", " ").trim();
     }
 
     private static String sanitizeHeaderText(String text, DynamicRulesSnapshot rules, String fallback) {
@@ -1317,23 +1320,9 @@ public class IntelReportService {
         } else if (templateName != null && !templateName.isBlank()) {
             labelSource = BuiltInSensitiveWordGuard.sanitizeLeaderNames(templateName.trim());
         } else {
-            labelSource = templateLabel(templateType);
+            labelSource = EditorialTextUtils.reportTemplateDisplayName(templateType, null);
         }
         return labelSource + "（生成中…）";
-    }
-
-    private static String templateLabel(String templateType) {
-        if (templateType == null) {
-            return "专题研报";
-        }
-        return switch (templateType) {
-            case "weekly_brief" -> "周报简报";
-            case "competitor_watch" -> "竞品观察";
-            case "event_retrospective" -> "事件复盘";
-            case "policy_compliance" -> "政策合规";
-            case "custom" -> "自定义研报";
-            default -> "专题研报";
-        };
     }
 
     private static String sanitizeOptionalTemplateName(String raw, DynamicRulesSnapshot rules) {

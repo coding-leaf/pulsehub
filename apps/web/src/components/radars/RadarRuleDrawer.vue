@@ -1,16 +1,29 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { useEscapeKey } from '@/composables/useEscapeKey';
+import PhDialog from '@/components/common/PhDialog.vue';
+import RadarPreviewPanel from '@/components/radars/RadarPreviewPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
-import { createRadar, deleteRadar, updateRadar } from '@/services/radars';
+import { fetchNotificationChannels } from '@/services/notifications';
+import {
+  createRadar,
+  deleteRadar,
+  fetchRadarTemplates,
+  previewRadarRule,
+  updateRadar,
+} from '@/services/radars';
 import { useChannelsStore } from '@/stores/channels';
-import type { RadarItem } from '@/types/radars';
+import type { NotificationChannelItem } from '@/types/notifications';
+import type { RadarItem, RadarPreviewPayload, RadarTemplate } from '@/types/radars';
 import { RADAR_SCORE_PRESETS, resolveMatchStrategyLabel } from '@/utils/radarStrategy';
+
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const props = withDefaults(
   defineProps<{
     open: boolean;
     radar?: RadarItem | null;
+    initialTemplate?: RadarTemplate | null;
+    initialTopic?: string | null;
     allowDelete?: boolean;
     titleCreate?: string;
     titleEdit?: string;
@@ -18,6 +31,8 @@ const props = withDefaults(
   }>(),
   {
     radar: null,
+    initialTemplate: null,
+    initialTopic: null,
     allowDelete: false,
     titleCreate: '新建主题雷达',
     titleEdit: '编辑雷达规则',
@@ -41,69 +56,68 @@ const formError = ref<string | null>(null);
 const keywordInput = ref('');
 const entityInput = ref('');
 
+const templates = ref<RadarTemplate[]>([]);
+const templatesLoaded = ref(false);
+const activeTemplateId = ref<string | null>(null);
+
+const notificationChannels = ref<NotificationChannelItem[]>([]);
+const channelsLoaded = ref(false);
+const allChannelsMode = ref(true);
+
+const previewResult = ref<RadarPreviewPayload | null>(null);
+const previewLoading = ref(false);
+const previewError = ref<string | null>(null);
+
 const form = reactive({
   name: '',
   semantic_query: '',
   keywords: [] as string[],
   entities: [] as string[],
   channel_keys: [] as string[],
+  notification_channel_ids: [] as string[],
   min_match_score: 0.62,
   enabled: true,
+  digest_schedule_enabled: false,
+  digest_schedule_time: '08:00',
 });
 
 const isEditing = computed(() => Boolean(props.radar));
 
-function syncFromProps(): void {
-  const r = props.radar;
-  if (r) {
-    form.name = r.name;
-    form.semantic_query = r.semantic_query || '';
-    form.keywords = [...r.keywords];
-    form.entities = [...r.entities];
-    form.channel_keys = [...r.channel_keys];
-    form.min_match_score = r.min_match_score;
-    form.enabled = r.enabled;
-  } else {
-    form.name = '';
-    form.semantic_query = '';
-    form.keywords = [];
-    form.entities = [];
-    form.channel_keys = [];
-    form.min_match_score = 0.62;
-    form.enabled = true;
-  }
-  keywordInput.value = '';
-  entityInput.value = '';
-  formError.value = null;
-  confirmDelete.value = false;
-}
-
-watch(
-  () => [props.open, props.radar?.radar_id] as const,
-  ([isOpen]) => {
-    if (isOpen) {
-      syncFromProps();
-    }
-  },
-  { immediate: true },
+const externalChannels = computed(() =>
+  notificationChannels.value.filter(
+    (ch) => ch.channel_type !== 'in_app' && ch.channel_type !== 'rss',
+  ),
 );
 
-function closeDrawer(): void {
-  if (saving.value || deleting.value) return;
-  emit('close');
-}
+const hasRuleSignal = computed(() => {
+  return (
+    form.semantic_query.trim().length > 0 ||
+    form.keywords.length > 0 ||
+    form.entities.length > 0 ||
+    keywordInput.value.trim().length > 0 ||
+    entityInput.value.trim().length > 0
+  );
+});
 
-function appendTokens(target: string[], rawInput: string): void {
-  const parts = rawInput
+function parseTokens(rawInput: string): string[] {
+  return rawInput
     .split(/[,，\n]/)
     .map((item) => item.trim())
     .filter((item) => item.length > 0 && item.length <= 32);
+}
 
-  for (const token of parts) {
+function appendTokens(target: string[], rawInput: string): void {
+  for (const token of parseTokens(rawInput)) {
     if (!target.includes(token) && target.length < 20) {
       target.push(token);
     }
   }
+}
+
+function mergePendingTokens(base: string[], rawInput: string): string[] {
+  const merged = [...base];
+  appendTokens(merged, rawInput);
+  return merged;
 }
 
 function commitKeywordInput(): void {
@@ -136,6 +150,162 @@ function toggleChannelKey(channelKey: string): void {
   else form.channel_keys.push(channelKey);
 }
 
+function selectAllExternalChannels(): void {
+  allChannelsMode.value = true;
+  form.notification_channel_ids = [];
+}
+
+function toggleNotificationChannel(channelConfigId: string): void {
+  allChannelsMode.value = false;
+  const idx = form.notification_channel_ids.indexOf(channelConfigId);
+  if (idx >= 0) {
+    form.notification_channel_ids.splice(idx, 1);
+  } else {
+    form.notification_channel_ids.push(channelConfigId);
+  }
+}
+
+function applyTemplate(tpl: RadarTemplate, autoPreview = true): void {
+  activeTemplateId.value = tpl.template_id;
+  form.name = tpl.name;
+  form.semantic_query = tpl.semantic_query || '';
+  form.keywords = [...tpl.keywords];
+  form.entities = [...tpl.entities];
+  form.channel_keys = [...tpl.channel_keys];
+  form.min_match_score = Number(tpl.min_match_score.toFixed(2));
+  form.digest_schedule_enabled = Boolean(tpl.digest_schedule_enabled);
+  form.digest_schedule_time = tpl.digest_schedule_time || '08:00';
+  keywordInput.value = '';
+  entityInput.value = '';
+  formError.value = null;
+  if (autoPreview) {
+    void runPreview();
+  }
+}
+
+function syncFromProps(): void {
+  const r = props.radar;
+  previewResult.value = null;
+  previewError.value = null;
+  formError.value = null;
+  confirmDelete.value = false;
+  keywordInput.value = '';
+  entityInput.value = '';
+
+  if (r) {
+    activeTemplateId.value = null;
+    form.name = r.name;
+    form.semantic_query = r.semantic_query || '';
+    form.keywords = [...r.keywords];
+    form.entities = [...r.entities];
+    form.channel_keys = [...r.channel_keys];
+    form.notification_channel_ids = [...(r.notification_channel_ids ?? [])];
+    allChannelsMode.value = form.notification_channel_ids.length === 0;
+    form.min_match_score = r.min_match_score;
+    form.enabled = r.enabled;
+    form.digest_schedule_enabled = Boolean(r.digest_schedule_enabled);
+    form.digest_schedule_time = r.digest_schedule_time || '08:00';
+  } else if (props.initialTemplate) {
+    form.notification_channel_ids = [];
+    allChannelsMode.value = true;
+    form.enabled = true;
+    applyTemplate(props.initialTemplate, true);
+  } else {
+    const topic = props.initialTopic?.trim() || '';
+    activeTemplateId.value = null;
+    form.name = topic ? topic.slice(0, 60) : '';
+    form.semantic_query = topic
+      ? `持续追踪「${topic}」相关的最新进展与多源报道`.slice(0, 300)
+      : '';
+    form.keywords = topic ? [topic.slice(0, 32)] : [];
+    form.entities = [];
+    form.channel_keys = [];
+    form.notification_channel_ids = [];
+    allChannelsMode.value = true;
+    form.min_match_score = 0.62;
+    form.enabled = true;
+    form.digest_schedule_enabled = false;
+    form.digest_schedule_time = '08:00';
+  }
+}
+
+async function loadDrawerExtras(): Promise<void> {
+  const tasks: Promise<void>[] = [];
+  if (!isEditing.value && !templatesLoaded.value) {
+    tasks.push(
+      fetchRadarTemplates()
+        .then((res) => {
+          templates.value = res.items;
+          templatesLoaded.value = true;
+        })
+        .catch(() => {
+          templates.value = [];
+        }),
+    );
+  }
+  if (!channelsLoaded.value) {
+    tasks.push(
+      fetchNotificationChannels()
+        .then((items) => {
+          notificationChannels.value = items;
+          channelsLoaded.value = true;
+        })
+        .catch(() => {
+          notificationChannels.value = [];
+        }),
+    );
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function runPreview(): Promise<void> {
+  if (previewLoading.value) return;
+  const keywords = mergePendingTokens(form.keywords, keywordInput.value);
+  const entities = mergePendingTokens(form.entities, entityInput.value);
+  const semanticQuery = form.semantic_query.trim();
+
+  if (!semanticQuery && keywords.length === 0 && entities.length === 0) {
+    previewError.value = '请先填写关注对象、关键词或关注方向后再试跑';
+    return;
+  }
+
+  previewLoading.value = true;
+  previewError.value = null;
+  try {
+    previewResult.value = await previewRadarRule({
+      name: form.name.trim() || undefined,
+      semantic_query: semanticQuery || undefined,
+      keywords,
+      entities,
+      channel_keys: [...form.channel_keys],
+      min_match_score: Number(form.min_match_score.toFixed(2)),
+      hours: 168,
+      limit: 12,
+    });
+  } catch (err) {
+    previewError.value = formatApiErrorMessage(err, '试跑匹配失败，请稍后重试');
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+watch(
+  () =>
+    [props.open, props.radar?.radar_id, props.initialTemplate?.template_id, props.initialTopic] as const,
+  ([isOpen]) => {
+    if (isOpen) {
+      syncFromProps();
+      void loadDrawerExtras();
+    }
+  },
+  { immediate: true },
+);
+
+function closeDrawer(): void {
+  if (saving.value || deleting.value) return;
+  emit('close');
+}
+
 async function handleSave(): Promise<void> {
   if (saving.value) return;
   formError.value = null;
@@ -144,6 +314,7 @@ async function handleSave(): Promise<void> {
 
   const name = form.name.trim();
   const semanticQuery = form.semantic_query.trim();
+  const scheduleTime = form.digest_schedule_time.trim() || '08:00';
 
   if (!name) {
     formError.value = '请填写雷达名称';
@@ -158,7 +329,11 @@ async function handleSave(): Promise<void> {
     return;
   }
   if (!semanticQuery && form.keywords.length === 0 && form.entities.length === 0) {
-    formError.value = '请至少填写关注方向、关键词或关注对象之一';
+    formError.value = '请至少填写关注对象、关键词或关注方向之一';
+    return;
+  }
+  if (form.digest_schedule_enabled && !TIME_PATTERN.test(scheduleTime)) {
+    formError.value = '请输入有效的每日简报时间（HH:mm）';
     return;
   }
 
@@ -170,8 +345,11 @@ async function handleSave(): Promise<void> {
       keywords: [...form.keywords],
       entities: [...form.entities],
       channel_keys: [...form.channel_keys],
+      notification_channel_ids: allChannelsMode.value ? [] : [...form.notification_channel_ids],
       min_match_score: Number(form.min_match_score.toFixed(2)),
       enabled: form.enabled,
+      digest_schedule_enabled: form.digest_schedule_enabled,
+      digest_schedule_time: scheduleTime,
     };
 
     if (props.radar) {
@@ -201,21 +379,17 @@ async function handleDelete(): Promise<void> {
   }
 }
 
-useEscapeKey(closeDrawer, () => props.open);
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex justify-end bg-black/35"
-    role="dialog"
-    aria-modal="true"
-    :aria-labelledby="`${idPrefix}-title`"
-    @click.self="closeDrawer"
+  <PhDialog
+    :open="open"
+    mode="drawer"
+    :labelled-by="`${idPrefix}-title`"
+    :disabled-close="saving || deleting"
+    panel-class="ph-scroll flex h-full w-full max-w-[520px] flex-col overflow-y-auto border-l border-[var(--ph-border)] bg-[var(--ph-surface)] p-6"
+    @close="closeDrawer"
   >
-    <div
-      class="ph-scroll flex h-full w-full max-w-[480px] flex-col overflow-y-auto border-l border-[var(--ph-border)] bg-[var(--ph-surface)] p-6"
-    >
       <div class="flex items-center justify-between border-b border-[var(--ph-border)] pb-4">
         <h2 :id="`${idPrefix}-title`" class="text-base font-semibold text-[var(--ph-text)]">
           {{ isEditing ? titleEdit : titleCreate }}
@@ -247,7 +421,34 @@ useEscapeKey(closeDrawer, () => props.open);
         {{ formError }}
       </div>
 
+      <!-- Quick Templates Strip (Create Mode) -->
+      <div
+        v-if="!isEditing && templates.length > 0"
+        data-testid="drawer-template-strip"
+        class="mt-4 space-y-2 border-b border-[var(--ph-border)] pb-4"
+      >
+        <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">快捷模板</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="tpl in templates"
+            :key="tpl.template_id"
+            type="button"
+            :data-testid="`drawer-template-${tpl.template_id}`"
+            :class="[
+              'rounded-lg border px-2.5 py-1 text-xs transition-colors',
+              activeTemplateId === tpl.template_id
+                ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+            ]"
+            @click="applyTemplate(tpl, true)"
+          >
+            {{ tpl.name }}
+          </button>
+        </div>
+      </div>
+
       <form class="mt-5 flex flex-1 flex-col gap-5" @submit.prevent="handleSave">
+        <!-- 1. Name -->
         <div>
           <label
             :for="`${idPrefix}-name`"
@@ -261,40 +462,66 @@ useEscapeKey(closeDrawer, () => props.open);
             type="text"
             maxlength="60"
             required
-            placeholder="例如：国产大飞机与核电进展"
-            class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            placeholder="例如：AI 大模型与算力前沿"
+            class="ph-input mt-1.5 w-full rounded-xl px-3.5 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
           />
         </div>
 
+        <!-- 2. Entities (higher weight) -->
         <div>
-          <div class="flex items-center justify-between">
-            <label
-              :for="`${idPrefix}-semantic`"
-              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          <label
+            :for="`${idPrefix}-entities`"
+            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
+          >
+            关注对象
+            <span class="font-normal text-[var(--ph-text-muted)]">（专有名词命中权重更高）</span>
+          </label>
+          <div class="mt-1.5 flex gap-2">
+            <input
+              :id="`${idPrefix}-entities`"
+              v-model="entityInput"
+              type="text"
+              maxlength="32"
+              placeholder="如 DeepSeek、英伟达、C919 — 专有名词命中权重更高"
+              class="ph-input flex-1 rounded-xl px-3 py-1.5 text-sm placeholder:text-[var(--ph-text-muted)]"
+              @keydown="handleTagKeydown($event, 'entities')"
+              @blur="commitEntityInput"
+            />
+            <button
+              type="button"
+              class="rounded-xl border border-[var(--ph-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+              @click="commitEntityInput"
             >
-              关注方向
-            </label>
-            <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
-              {{ form.semantic_query.length }} / 300
+              添加
+            </button>
+          </div>
+          <div v-if="form.entities.length > 0" class="mt-2 flex flex-wrap gap-1.5">
+            <span
+              v-for="(entity, idx) in form.entities"
+              :key="entity"
+              class="inline-flex items-center gap-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text-secondary)]"
+            >
+              <span>@ {{ entity }}</span>
+              <button
+                type="button"
+                :aria-label="`移除关注对象 ${entity}`"
+                class="opacity-70 hover:opacity-100"
+                @click="removeToken(form.entities, idx)"
+              >
+                ×
+              </button>
             </span>
           </div>
-          <textarea
-            :id="`${idPrefix}-semantic`"
-            v-model="form.semantic_query"
-            rows="3"
-            maxlength="300"
-            placeholder="用一句话描述你想追踪的话题，支持中英文智能匹配"
-            class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-          />
         </div>
 
-        <!-- Keywords -->
+        <!-- 3. Keywords -->
         <div>
           <label
             :for="`${idPrefix}-keywords`"
             class="block text-xs font-medium text-[var(--ph-text-secondary)]"
           >
-            关键词 <span class="font-normal text-[var(--ph-text-muted)]">(按回车或逗号添加)</span>
+            补充关键词
+            <span class="font-normal text-[var(--ph-text-muted)]">（按回车或逗号添加）</span>
           </label>
           <div class="mt-1.5 flex gap-2">
             <input
@@ -302,8 +529,8 @@ useEscapeKey(closeDrawer, () => props.open);
               v-model="keywordInput"
               type="text"
               maxlength="32"
-              placeholder="输入关键词后按 Enter"
-              class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              placeholder="如 算力、开源模型、降价"
+              class="ph-input flex-1 rounded-xl px-3 py-1.5 text-sm placeholder:text-[var(--ph-text-muted)]"
               @keydown="handleTagKeydown($event, 'keywords')"
               @blur="commitKeywordInput"
             />
@@ -321,7 +548,7 @@ useEscapeKey(closeDrawer, () => props.open);
               :key="kw"
               class="inline-flex items-center gap-1 rounded-lg bg-[var(--ph-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--ph-accent)]"
             >
-              <span>{{ kw }}</span>
+              <span># {{ kw }}</span>
               <button
                 type="button"
                 :aria-label="`移除关键词 ${kw}`"
@@ -334,58 +561,42 @@ useEscapeKey(closeDrawer, () => props.open);
           </div>
         </div>
 
-        <!-- Entities -->
+        <!-- 4. Semantic Query -->
         <div>
-          <label
-            :for="`${idPrefix}-entities`"
-            class="block text-xs font-medium text-[var(--ph-text-secondary)]"
-          >
-            关注对象
-            <span class="font-normal text-[var(--ph-text-muted)]">(公司、机构或产品名)</span>
-          </label>
-          <div class="mt-1.5 flex gap-2">
-            <input
-              :id="`${idPrefix}-entities`"
-              v-model="entityInput"
-              type="text"
-              maxlength="32"
-              placeholder="输入公司、机构或产品名后按 Enter"
-              class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
-              @keydown="handleTagKeydown($event, 'entities')"
-              @blur="commitEntityInput"
-            />
-            <button
-              type="button"
-              class="rounded-xl border border-[var(--ph-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
-              @click="commitEntityInput"
+          <div class="flex items-center justify-between">
+            <label
+              :for="`${idPrefix}-semantic`"
+              class="block text-xs font-medium text-[var(--ph-text-secondary)]"
             >
-              添加
-            </button>
-          </div>
-          <div v-if="form.entities.length > 0" class="mt-2 flex flex-wrap gap-1.5">
-            <span
-              v-for="(entity, idx) in form.entities"
-              :key="entity"
-              class="inline-flex items-center gap-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2.5 py-1 text-xs text-[var(--ph-text-secondary)]"
-            >
-              <span>{{ entity }}</span>
-              <button
-                type="button"
-                :aria-label="`移除实体 ${entity}`"
-                class="opacity-70 hover:opacity-100"
-                @click="removeToken(form.entities, idx)"
-              >
-                ×
-              </button>
+              关注方向
+            </label>
+            <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
+              {{ form.semantic_query.length }} / 300
             </span>
           </div>
+          <textarea
+            :id="`${idPrefix}-semantic`"
+            v-model="form.semantic_query"
+            rows="2"
+            maxlength="300"
+            placeholder="用一句话描述你想追踪的话题，支持中英文智能匹配"
+            class="ph-input mt-1.5 w-full rounded-xl px-3.5 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
+          />
         </div>
 
-        <!-- Channel Multi-select -->
+        <p
+          v-if="!hasRuleSignal"
+          data-testid="empty-rule-warning"
+          class="text-[11px] text-[var(--ph-warning)]"
+        >
+          请至少填写关注对象、补充关键词或关注方向之一。
+        </p>
+
+        <!-- 5. Channel Multi-select -->
         <div>
           <span class="block text-xs font-medium text-[var(--ph-text-secondary)]">
             关注频道
-            <span class="font-normal text-[var(--ph-text-muted)]">(不选则默认覆盖全频道)</span>
+            <span class="font-normal text-[var(--ph-text-muted)]">（不选则覆盖全部频道）</span>
           </span>
           <div class="mt-2 flex flex-wrap gap-1.5">
             <button
@@ -417,14 +628,14 @@ useEscapeKey(closeDrawer, () => props.open);
           </div>
         </div>
 
-        <!-- Match Strategy -->
+        <!-- 6. Match Strategy -->
         <div>
           <div class="flex items-center justify-between">
             <span class="text-xs font-medium text-[var(--ph-text-secondary)]">匹配策略</span>
             <span class="ph-tabular text-xs font-semibold text-[var(--ph-accent)]">
               {{ resolveMatchStrategyLabel(form.min_match_score) }}
               <span class="ml-1 font-normal text-[var(--ph-text-muted)]">
-                (阈值 {{ form.min_match_score.toFixed(2) }})
+                ({{ form.min_match_score.toFixed(2) }})
               </span>
             </span>
           </div>
@@ -456,27 +667,109 @@ useEscapeKey(closeDrawer, () => props.open);
             aria-label="微调匹配阈值"
             class="mt-3 w-full accent-[var(--ph-accent)]"
           />
-          <p class="mt-1 text-[10px] text-[var(--ph-text-muted)]">
-            阈值越高匹配越严格，推荐默认「均衡覆盖」。
-          </p>
         </div>
+
+        <!-- 7. Live Preview Panel -->
+        <RadarPreviewPanel
+          :preview="previewResult"
+          :loading="previewLoading"
+          :error="previewError"
+          :can-preview="hasRuleSignal"
+          @run="runPreview"
+        />
+
+        <!-- 8. Push Channels & Daily Digest -->
+        <section class="space-y-3 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-3.5">
+          <span class="block text-xs font-semibold text-[var(--ph-text)]">推送与定时简报</span>
+
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] font-medium text-[var(--ph-text-secondary)]">外部通知渠道</span>
+              <RouterLink
+                v-if="externalChannels.length === 0"
+                to="/notifications?tab=channels"
+                class="text-[11px] font-medium text-[var(--ph-accent)] hover:underline"
+              >
+                去绑定外部渠道 →
+              </RouterLink>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                data-testid="channel-mode-all"
+                :class="[
+                  'rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                  allChannelsMode
+                    ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                    : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
+                ]"
+                @click="selectAllExternalChannels"
+              >
+                全部已启用外部渠道
+              </button>
+
+              <label
+                v-for="ch in externalChannels"
+                :key="ch.channel_config_id"
+                :class="[
+                  'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                  !allChannelsMode && form.notification_channel_ids.includes(ch.channel_config_id)
+                    ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                    : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
+                ]"
+              >
+                <input
+                  type="checkbox"
+                  :checked="
+                    !allChannelsMode && form.notification_channel_ids.includes(ch.channel_config_id)
+                  "
+                  :data-testid="`notify-channel-${ch.channel_config_id}`"
+                  class="h-3.5 w-3.5 accent-[var(--ph-accent)]"
+                  @change="toggleNotificationChannel(ch.channel_config_id)"
+                />
+                <span>{{ ch.label || ch.channel_type }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3"
+          >
+            <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ph-text)]">
+              <input
+                v-model="form.digest_schedule_enabled"
+                type="checkbox"
+                data-testid="digest-schedule-toggle"
+                class="h-3.5 w-3.5 accent-[var(--ph-accent)]"
+              />
+              <span>每日定时推送简报</span>
+            </label>
+
+            <div class="flex items-center gap-2">
+              <label :for="`${idPrefix}-digest-time`" class="sr-only">
+                每日简报时间（北京时间）
+              </label>
+              <input
+                :id="`${idPrefix}-digest-time`"
+                v-model="form.digest_schedule_time"
+                type="time"
+                :disabled="!form.digest_schedule_enabled"
+                data-testid="digest-schedule-time"
+                class="ph-input ph-tabular rounded-lg bg-[var(--ph-surface)] px-2 py-1 text-xs disabled:opacity-50"
+              />
+              <span class="text-[11px] text-[var(--ph-text-muted)]">北京时间</span>
+            </div>
+          </div>
+        </section>
 
         <!-- Enable Toggle -->
         <label
           class="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3.5 py-2.5"
         >
-          <div>
-            <div class="text-xs font-medium text-[var(--ph-text)]">
-              {{ isEditing ? '启用该雷达' : '保存后立即启用' }}
-            </div>
-            <div class="text-[11px] text-[var(--ph-text-muted)]">
-              {{
-                isEditing
-                  ? '启用后会持续匹配新事件并写入进展流'
-                  : '启用后会立即参与新事件匹配与通知推送'
-              }}
-            </div>
-          </div>
+          <span class="text-xs font-medium text-[var(--ph-text)]">
+            {{ isEditing ? '启用该雷达' : '保存后立即启用' }}
+          </span>
           <input v-model="form.enabled" type="checkbox" class="h-4 w-4 accent-[var(--ph-accent)]" />
         </label>
 
@@ -491,7 +784,7 @@ useEscapeKey(closeDrawer, () => props.open);
               <button
                 type="button"
                 :disabled="deleting"
-                class="rounded-lg bg-[var(--ph-danger)] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                class="rounded-lg bg-[var(--ph-danger)] px-3 py-1 text-xs font-semibold text-[var(--ph-on-danger)] hover:opacity-90 disabled:opacity-50"
                 @click="handleDelete"
               >
                 {{ deleting ? '删除中…' : '确认删除' }}
@@ -529,13 +822,13 @@ useEscapeKey(closeDrawer, () => props.open);
           </button>
           <button
             type="submit"
-            :disabled="saving || deleting"
-            class="rounded-xl bg-[var(--ph-accent)] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
+            data-testid="save-radar-btn"
+            :disabled="saving || deleting || !hasRuleSignal"
+            class="rounded-xl bg-[var(--ph-accent)] px-5 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {{ saving ? '正在保存...' : isEditing ? '保存修改' : '创建雷达' }}
+            {{ saving ? '正在保存…' : isEditing ? '保存修改' : '创建雷达' }}
           </button>
         </div>
       </form>
-    </div>
-  </div>
+  </PhDialog>
 </template>

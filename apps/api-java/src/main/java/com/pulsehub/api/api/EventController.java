@@ -3,6 +3,7 @@ package com.pulsehub.api.api;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.EventPageResponse;
 import com.pulsehub.api.api.dto.EventQuery;
+import com.pulsehub.api.api.dto.RelatedEventsResponse;
 import com.pulsehub.api.api.dto.SummaryRequestResponse;
 import com.pulsehub.api.common.ApiResponse;
 import com.pulsehub.api.quota.QuotaMetric;
@@ -16,6 +17,7 @@ import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
+import com.pulsehub.api.service.RelatedEventService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -49,6 +51,7 @@ public class EventController {
     private final MarkdownBriefRenderer markdownBriefRenderer;
     private final QuotaService quotaService;
     private final SlidingWindowRateLimiter rateLimiter;
+    private final RelatedEventService relatedEventService;
 
     @Autowired
     public EventController(
@@ -56,20 +59,27 @@ public class EventController {
             EventSummaryCommandService summaryCommandService,
             MarkdownBriefRenderer markdownBriefRenderer,
             ObjectProvider<QuotaService> quotaServiceProvider,
-            ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider
+            ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider,
+            ObjectProvider<RelatedEventService> relatedEventServiceProvider
     ) {
         this.eventQueryService = eventQueryService;
         this.summaryCommandService = summaryCommandService;
         this.markdownBriefRenderer = markdownBriefRenderer;
         this.quotaService = quotaServiceProvider != null ? quotaServiceProvider.getIfAvailable() : null;
         this.rateLimiter = rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null;
+        this.relatedEventService = relatedEventServiceProvider != null ? relatedEventServiceProvider.getIfAvailable() : null;
     }
 
     @GetMapping
     public ApiResponse<EventPageResponse> listEvents(
             @RequestParam(name = "channel_key", required = false) String channelKey,
             @RequestParam(name = "q", required = false) String q,
-            @RequestParam(name = "sort", defaultValue = "heat") String sort,
+            @RequestParam(name = "sort", required = false) String sort,
+            @RequestParam(name = "search_mode", defaultValue = "hybrid") String searchMode,
+            @RequestParam(name = "time_range", defaultValue = "all") String timeRange,
+            @RequestParam(name = "region", defaultValue = "all") String region,
+            @RequestParam(name = "source", required = false) String source,
+            @RequestParam(name = "summary_status", defaultValue = "all") String summaryStatus,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "page_size", defaultValue = "20") int pageSize,
             HttpServletRequest httpRequest
@@ -77,13 +87,27 @@ public class EventController {
         if (q != null && !q.isBlank() && rateLimiter != null) {
             rateLimiter.checkAllowed(RateLimitPolicies.PUBLIC_EVENT_SEARCH, AuthContext.clientIp(httpRequest));
         }
-        EventQuery query = new EventQuery(channelKey, q, sort, page, pageSize);
+        EventQuery query = new EventQuery(
+                channelKey, q, sort, page, pageSize,
+                searchMode, timeRange, region, source, summaryStatus
+        );
         return ApiResponse.ok(eventQueryService.listEvents(query));
     }
 
     @GetMapping("/{eventId}")
     public ApiResponse<EventDetailResponse> getEventDetail(@PathVariable("eventId") String eventId) {
         return ApiResponse.ok(eventQueryService.getEventDetail(eventId));
+    }
+
+    @GetMapping("/{eventId}/related")
+    public ApiResponse<RelatedEventsResponse> getRelatedEvents(
+            @PathVariable("eventId") String eventId,
+            @RequestParam(name = "limit", defaultValue = "6") int limit
+    ) {
+        if (relatedEventService == null) {
+            return ApiResponse.ok(new RelatedEventsResponse(java.util.List.of()));
+        }
+        return ApiResponse.ok(relatedEventService.findRelatedEvents(eventId, limit));
     }
 
     @PostMapping("/{clusterId}/summarize")

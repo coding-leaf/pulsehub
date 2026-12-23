@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useEscapeKey } from '@/composables/useEscapeKey';
+import PhDialog from '@/components/common/PhDialog.vue';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import {
   createAdminSource,
@@ -454,14 +454,6 @@ async function handleSingleSourceCrawl(source: AdminSourceItem): Promise<void> {
   }
 }
 
-useEscapeKey(() => {
-  if (sourceModalOpen.value && !sourceModalSubmitting.value) {
-    closeSourceModal();
-  } else if (confirmDeleteSource.value && !deletingSource.value) {
-    confirmDeleteSource.value = null;
-  }
-});
-
 async function reload(): Promise<void> {
   await loadSources();
 }
@@ -509,7 +501,7 @@ defineExpose({ reload });
         </button>
         <button
           type="button"
-          class="rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+          class="rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)]"
           @click="openCreateSourceModal"
         >
           新建信源
@@ -726,15 +718,14 @@ defineExpose({ reload });
     </div>
 
     <!-- Source Create / Edit Modal -->
-    <div
-      v-if="sourceModalOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-source-modal-title"
-      @click.self="closeSourceModal"
+    <PhDialog
+      :open="sourceModalOpen"
+      mode="modal"
+      labelled-by="admin-source-modal-title"
+      :disabled-close="sourceModalSubmitting"
+      panel-class="ph-card w-full max-w-lg rounded-2xl p-6 shadow-xl"
+      @close="closeSourceModal"
     >
-      <div class="ph-card w-full max-w-lg rounded-2xl p-6 shadow-xl">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 id="admin-source-modal-title" class="text-base font-semibold text-[var(--ph-text)]">
@@ -774,7 +765,7 @@ defineExpose({ reload });
                 spellcheck="false"
                 :disabled="sourceModalMode === 'edit' || sourceModalSubmitting"
                 placeholder="如 ithome_rss"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 font-mono text-xs text-[var(--ph-text)] placeholder:font-sans placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono text-xs placeholder:font-sans placeholder:text-[var(--ph-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
 
@@ -792,7 +783,7 @@ defineExpose({ reload });
                 maxlength="80"
                 :disabled="sourceModalSubmitting"
                 placeholder="如 IT 之家"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs placeholder:text-[var(--ph-text-muted)]"
               />
             </div>
           </div>
@@ -811,7 +802,7 @@ defineExpose({ reload });
               spellcheck="false"
               :disabled="sourceModalSubmitting"
               placeholder="https://example.com/rss.xml"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 font-mono text-xs text-[var(--ph-text)] placeholder:font-sans placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono text-xs placeholder:font-sans placeholder:text-[var(--ph-text-muted)]"
             />
           </div>
 
@@ -827,7 +818,7 @@ defineExpose({ reload });
                 id="admin-source-region"
                 v-model="sourceForm.region"
                 :disabled="sourceModalSubmitting"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
               >
                 <option value="domestic">国内 (domestic)</option>
                 <option value="overseas">海外 (overseas)</option>
@@ -845,7 +836,7 @@ defineExpose({ reload });
                 id="admin-source-connector"
                 v-model="sourceForm.connector_type"
                 :disabled="sourceModalSubmitting"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
               >
                 <option v-for="opt in CONNECTOR_OPTIONS" :key="opt.value" :value="opt.value">
                   {{ opt.label }}
@@ -866,7 +857,7 @@ defineExpose({ reload });
                 id="admin-source-channel"
                 v-model="sourceForm.default_channel_key"
                 :disabled="sourceModalSubmitting"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
               >
                 <option
                   v-for="ch in sourceChannelOptions"
@@ -893,7 +884,7 @@ defineExpose({ reload });
                 min="1"
                 max="50"
                 :disabled="sourceModalSubmitting"
-                class="ph-tabular mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input ph-tabular mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
           </div>
@@ -940,7 +931,7 @@ defineExpose({ reload });
             <button
               type="submit"
               :disabled="sourceModalSubmitting"
-              class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-55 dark:text-[#0f1414]"
+              class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-55"
             >
               {{
                 sourceModalSubmitting
@@ -952,26 +943,24 @@ defineExpose({ reload });
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </PhDialog>
 
     <!-- Delete Source Confirmation Modal -->
-    <div
-      v-if="confirmDeleteSource"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-source-delete-title"
-      @click.self="!deletingSource && (confirmDeleteSource = null)"
+    <PhDialog
+      :open="Boolean(confirmDeleteSource)"
+      mode="modal"
+      labelled-by="admin-source-delete-title"
+      :disabled-close="deletingSource"
+      panel-class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl"
+      @close="confirmDeleteSource = null"
     >
-      <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
         <h3 id="admin-source-delete-title" class="text-base font-semibold text-[var(--ph-text)]">
           确认删除信源配置
         </h3>
         <p class="mt-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
           将从白名单中移除信源
-          <strong class="text-[var(--ph-text)]">{{ confirmDeleteSource.name }}</strong>
-          （<code class="font-mono">{{ confirmDeleteSource.source_id }}</code
+          <strong class="text-[var(--ph-text)]">{{ confirmDeleteSource?.name }}</strong>
+          （<code class="font-mono">{{ confirmDeleteSource?.source_id }}</code
           >）。已入库的历史报道与事件不受影响，后续不再调度抓取。
         </p>
         <div class="mt-5 flex items-center justify-end gap-2">
@@ -986,13 +975,12 @@ defineExpose({ reload });
           <button
             type="button"
             :disabled="deletingSource"
-            class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55"
+            class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-danger)] transition-opacity hover:opacity-90 disabled:opacity-55"
             @click="executeDeleteSource"
           >
             {{ deletingSource ? '删除中...' : '确认删除' }}
           </button>
         </div>
-      </div>
-    </div>
+    </PhDialog>
   </div>
 </template>

@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import PasswordInput from '@/components/common/PasswordInput.vue';
+import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchAuthConfig, resetPasswordAccount, sendEmailCode } from '@/services/auth';
 import { resolveSafeRedirect } from '@/router';
@@ -97,14 +98,20 @@ const headingSubtitle = computed(() => {
 
 const submitLabel = computed(() => {
   if (submitting.value) {
-    if (isRegister.value) return '正在创建账号...';
-    if (isReset.value) return '正在重置密码...';
-    return '正在登录...';
+    if (isRegister.value) return '正在创建账号…';
+    if (isReset.value) return '正在重置密码…';
+    return '正在登录…';
   }
   if (isRegister.value) return '注册并进入';
   if (isReset.value) return '重置密码';
   return '登录';
 });
+
+const authModeTabs: PhTabItem[] = [
+  { key: 'login', label: '登录' },
+  { key: 'register', label: '注册' },
+  { key: 'reset', label: '忘记密码' },
+];
 
 function clearCooldownTimer(): void {
   if (cooldownTimer !== null) {
@@ -556,54 +563,15 @@ onUnmounted(() => {
       </div>
 
       <!-- Segmented 3-Mode Switcher -->
-      <div
-        role="tablist"
-        aria-label="认证模式选择"
-        class="mt-6 grid grid-cols-3 rounded-xl bg-[var(--ph-surface-recessed)] p-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="isLogin"
-          :class="[
-            'rounded-lg py-1.5 text-xs font-medium transition-colors',
-            isLogin
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="switchMode('login')"
-        >
-          登录
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="isRegister"
-          :class="[
-            'rounded-lg py-1.5 text-xs font-medium transition-colors',
-            isRegister
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="switchMode('register')"
-        >
-          注册
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="isReset"
-          :class="[
-            'rounded-lg py-1.5 text-xs font-medium transition-colors',
-            isReset
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="switchMode('reset')"
-        >
-          忘记密码
-        </button>
-      </div>
+      <PhTabs
+        class="mt-6 w-full [&>button]:flex-1"
+        :model-value="mode"
+        :tabs="authModeTabs"
+        ariaLabel="认证模式选择"
+        id-prefix="auth-mode"
+        size="sm"
+        @update:model-value="(key) => switchMode(key as AuthMode)"
+      />
 
       <!-- Status Feedback -->
       <div
@@ -643,7 +611,7 @@ onUnmounted(() => {
         </div>
         <button
           type="button"
-          class="shrink-0 rounded-lg border border-[var(--ph-accent)] bg-[var(--ph-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ph-accent)] transition-colors hover:bg-[var(--ph-accent)] hover:text-white dark:hover:text-[#0f1414]"
+          class="shrink-0 rounded-lg border border-[var(--ph-accent)] bg-[var(--ph-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ph-accent)] transition-colors hover:bg-[var(--ph-accent)] hover:text-[var(--ph-on-accent)]"
           @click="applyDevPreviewCode"
         >
           一键填入
@@ -666,7 +634,7 @@ onUnmounted(() => {
             enterkeyhint="next"
             required
             placeholder="name@example.com"
-            class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input mt-1.5 w-full rounded-xl px-3.5 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
           />
         </div>
 
@@ -691,7 +659,7 @@ onUnmounted(() => {
               enterkeyhint="next"
               required
               placeholder="输入 6 位数字验证码"
-              class="ph-tabular min-w-0 flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 font-mono text-sm tracking-[0.18em] text-[var(--ph-text)] placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input ph-tabular min-w-0 flex-1 rounded-xl px-3.5 py-2 font-mono text-sm tracking-[0.18em] placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--ph-text-muted)]"
               @input="handleEmailCodeInput"
             />
             <button
@@ -702,7 +670,7 @@ onUnmounted(() => {
             >
               {{
                 sendingCode
-                  ? '发送中...'
+                  ? '发送中…'
                   : cooldownSeconds > 0
                     ? `${cooldownSeconds}s 后重发`
                     : '发送验证码'
@@ -727,7 +695,7 @@ onUnmounted(() => {
             maxlength="40"
             enterkeyhint="next"
             placeholder="留空将默认使用邮箱前缀"
-            class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input mt-1.5 w-full rounded-xl px-3.5 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
           />
         </div>
 
@@ -800,7 +768,7 @@ onUnmounted(() => {
         <button
           type="submit"
           :disabled="submitting"
-          class="inline-flex w-full items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
+          class="inline-flex w-full items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2.5 text-sm font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {{ submitLabel }}
         </button>

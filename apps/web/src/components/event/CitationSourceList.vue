@@ -78,7 +78,7 @@ function canLinkEvent(eventId?: string | null): eventId is string {
               :class="[
                 'ph-tabular inline-flex min-w-5 items-center justify-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold',
                 activeCiteId === entry.item.cite_id
-                  ? 'bg-[var(--ph-accent)] text-white dark:text-[#0f1414]'
+                  ? 'bg-[var(--ph-accent)] text-[var(--ph-on-accent)]'
                   : 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text)]',
               ]"
             >

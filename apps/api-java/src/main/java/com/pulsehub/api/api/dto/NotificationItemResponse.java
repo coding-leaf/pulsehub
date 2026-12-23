@@ -23,8 +23,38 @@ public record NotificationItemResponse(
         @JsonProperty("error_message") String errorMessage,
         @JsonProperty("is_read") boolean isRead,
         @JsonProperty("read_at") Instant readAt,
-        @JsonProperty("created_at") Instant createdAt
+        @JsonProperty("created_at") Instant createdAt,
+        @JsonProperty("alert_type") String alertType,
+        @JsonProperty("alert_reason") String alertReason
 ) {
+
+    /**
+     * Backward-compatible 16-arg constructor for pre-Slice-4 callers and tests.
+     */
+    public NotificationItemResponse(
+            String deliveryId,
+            String radarId,
+            String radarName,
+            String eventId,
+            String eventTitle,
+            String eventSummaryLead,
+            String channelKey,
+            String channelType,
+            double matchScore,
+            List<String> matchedTerms,
+            String status,
+            int attemptCount,
+            String errorMessage,
+            boolean isRead,
+            Instant readAt,
+            Instant createdAt
+    ) {
+        this(
+                deliveryId, radarId, radarName, eventId, eventTitle, eventSummaryLead,
+                channelKey, channelType, matchScore, matchedTerms, status, attemptCount,
+                errorMessage, isRead, readAt, createdAt, "new_match", null
+        );
+    }
 
     /**
      * Backward-compatible 13-arg constructor for pre-Slice-10 callers and tests.

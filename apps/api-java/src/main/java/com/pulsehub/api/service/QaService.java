@@ -3,10 +3,14 @@ package com.pulsehub.api.service;
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
+import com.pulsehub.api.api.dto.QaCompareRequest;
+import com.pulsehub.api.api.dto.QaCompareResponse;
 import com.pulsehub.api.api.dto.QaKeyPointDto;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.QaLogDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
@@ -20,10 +24,14 @@ import com.pulsehub.api.repository.QaLogRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -48,6 +56,30 @@ public class QaService {
     private final SlidingWindowRateLimiter rateLimiter;
     private final QuotaService quotaService;
     private final AiRpcClient aiRpcClient;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public QaService(
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            QaLogRepository qaLogRepository,
+            RadarWorkspaceService radarWorkspaceService,
+            SlidingWindowRateLimiter rateLimiter,
+            QuotaService quotaService,
+            AiRpcClient aiRpcClient,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                eventRepository,
+                radarRuleRepository,
+                qaLogRepository,
+                radarWorkspaceService,
+                rateLimiter,
+                quotaService,
+                aiRpcClient,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public QaService(
             EventRepository eventRepository,
@@ -58,6 +90,28 @@ public class QaService {
             QuotaService quotaService,
             AiRpcClient aiRpcClient
     ) {
+        this(
+                eventRepository,
+                radarRuleRepository,
+                qaLogRepository,
+                radarWorkspaceService,
+                rateLimiter,
+                quotaService,
+                aiRpcClient,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public QaService(
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            QaLogRepository qaLogRepository,
+            RadarWorkspaceService radarWorkspaceService,
+            SlidingWindowRateLimiter rateLimiter,
+            QuotaService quotaService,
+            AiRpcClient aiRpcClient,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.eventRepository = eventRepository;
         this.radarRuleRepository = radarRuleRepository;
         this.qaLogRepository = qaLogRepository;
@@ -65,6 +119,7 @@ public class QaService {
         this.rateLimiter = rateLimiter;
         this.quotaService = quotaService;
         this.aiRpcClient = aiRpcClient;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public QaAskResponse ask(AuthenticatedUser user, QaAskRequest request) {
@@ -76,13 +131,29 @@ public class QaService {
             );
         }
 
-        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(question)) {
+        DynamicRulesSnapshot rules = dynamicRules();
+        if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(question, rules)) {
             return new QaAskResponse(
                     "qa_refused_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
                     request.scopeType() == null ? "global" : request.scopeType().trim().toLowerCase(Locale.ROOT),
                     normalizeBlankToNull(request.scopeId()),
                     "",
                     "该问题涉及受限内容，无法基于站内信源回答。",
+                    List.of(),
+                    List.of(),
+                    false,
+                    "refused",
+                    Instant.now()
+            );
+        }
+
+        if (BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(question, rules)) {
+            return new QaAskResponse(
+                    "qa_refused_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                    request.scopeType() == null ? "global" : request.scopeType().trim().toLowerCase(Locale.ROOT),
+                    normalizeBlankToNull(request.scopeId()),
+                    "",
+                    "PulseHub 仅提供多源客观资讯聚合与分析，不提供个股推荐、买卖建议或目标价预测。",
                     List.of(),
                     List.of(),
                     false,
@@ -137,6 +208,22 @@ public class QaService {
             default -> throw new PulseHubException(ErrorCode.BAD_REQUEST, "unsupported scope_type");
         }
 
+        List<QaAskRequest.QaTurn> safeHistory = sanitizeAndValidateHistory(request.history(), rules);
+        if (safeHistory == null) {
+            return new QaAskResponse(
+                    "qa_refused_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                    request.scopeType() == null ? "global" : request.scopeType().trim().toLowerCase(Locale.ROOT),
+                    normalizeBlankToNull(request.scopeId()),
+                    "",
+                    "历史对话包含受限内容，无法继续当前上下文。",
+                    List.of(),
+                    List.of(),
+                    false,
+                    "refused",
+                    Instant.now()
+            );
+        }
+
         rateLimiter.checkAllowed(RateLimitPolicies.AI_QA, user.userId());
         quotaService.consume(user.userId(), user.planTier(), QuotaMetric.AI_QA);
 
@@ -147,9 +234,74 @@ public class QaService {
                 question,
                 channelKey,
                 radarEventIds,
+                null,
+                safeHistory
+        ));
+        return sanitizeQaResponse(enrichEventScopeCitations(response, scopeType, scopeId), rules);
+    }
+
+    public QaCompareResponse compareEvents(AuthenticatedUser user, QaCompareRequest request) {
+        if (request == null || request.eventIds() == null) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "event_ids is required");
+        }
+        Set<String> distinctIds = new LinkedHashSet<>();
+        for (String id : request.eventIds()) {
+            if (id != null && !id.isBlank()) {
+                distinctIds.add(id.trim());
+            }
+        }
+        if (distinctIds.size() < 2 || distinctIds.size() > 5) {
+            throw new PulseHubException(ErrorCode.BAD_REQUEST, "请选择 2 至 5 个不同事件进行对比");
+        }
+
+        DynamicRulesSnapshot rules = dynamicRules();
+        String focus = normalizeBlankToNull(request.focus());
+        if (focus != null) {
+            if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(focus, rules)) {
+                throw new PulseHubException(
+                        ErrorCode.CONTENT_MODERATION_BLOCKED,
+                        "输入内容「对比维度」包含受限或违规词汇，请修改后重试"
+                );
+            }
+            if (BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(focus, rules)) {
+                return new QaCompareResponse(
+                        "refused",
+                        "refused",
+                        "不支持的对比方向",
+                        "PulseHub 仅提供多源客观资讯聚合与对比分析，不提供个股推荐、买卖建议或目标价预测。",
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        "guard"
+                );
+            }
+        }
+
+        List<EventDocument> passedEvents = eventRepository
+                .findByEventIdInAndSafetyStatus(distinctIds, SafetyStatus.PASSED.getValue())
+                .stream()
+                .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                .toList();
+        if (passedEvents.size() != distinctIds.size()) {
+            throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND, "部分所选事件不存在或未通过安全校验");
+        }
+        for (EventDocument event : passedEvents) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, event.title(), event.summaryLead())) {
+                throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND, "部分所选事件暂不可用于对比分析");
+            }
+        }
+
+        rateLimiter.checkAllowed(RateLimitPolicies.AI_QA, user.userId());
+        quotaService.consume(user.userId(), user.planTier(), QuotaMetric.AI_QA);
+
+        QaCompareResponse raw = aiRpcClient.requestEventsCompare(new AiRpcClient.EventsCompareRpcRequest(
+                user.userId(),
+                List.copyOf(distinctIds),
+                focus,
                 null
         ));
-        return sanitizeQaResponse(enrichEventScopeCitations(response, scopeType, scopeId));
+        return sanitizeCompareResponse(raw, rules);
     }
 
     public List<QaAskResponse> listHistory(
@@ -177,13 +329,14 @@ public class QaService {
                 : qaLogRepository.findByUserIdAndScopeTypeAndScopeIdOrderByCreatedAtDesc(
                         user.userId(), normalizedScope, normalizedScopeId, pageable);
 
+        DynamicRulesSnapshot rules = dynamicRules();
         return logs.stream()
-                .filter(doc -> !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(doc.question(), doc.answer()))
-                .map(QaService::toAskResponse)
+                .filter(doc -> !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, doc.question(), doc.answer()))
+                .map(doc -> toAskResponse(doc, rules))
                 .toList();
     }
 
-    private static QaAskResponse toAskResponse(QaLogDocument doc) {
+    private static QaAskResponse toAskResponse(QaLogDocument doc, DynamicRulesSnapshot rules) {
         List<QaKeyPointDto> keyPoints = doc.keyPoints() == null
                 ? List.of()
                 : doc.keyPoints().stream()
@@ -214,14 +367,14 @@ public class QaService {
                 doc.safetyStatus(),
                 doc.createdAt()
         );
-        return sanitizeQaResponse(enrichEventScopeCitations(response, doc.scopeType(), doc.scopeId()));
+        return sanitizeQaResponse(enrichEventScopeCitations(response, doc.scopeType(), doc.scopeId()), rules);
     }
 
-    private static QaAskResponse sanitizeQaResponse(QaAskResponse response) {
+    private static QaAskResponse sanitizeQaResponse(QaAskResponse response, DynamicRulesSnapshot rules) {
         if (response == null) {
             return null;
         }
-        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(response.answer())) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, response.question(), response.answer())) {
             return new QaAskResponse(
                     response.qaId(),
                     response.scopeType(),
@@ -238,7 +391,7 @@ public class QaService {
         List<QaKeyPointDto> safeKeyPoints = response.keyPoints() == null
                 ? List.of()
                 : response.keyPoints().stream()
-                        .filter(kp -> kp != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kp.text()))
+                        .filter(kp -> kp != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kp.text(), rules))
                         .map(kp -> new QaKeyPointDto(
                                 BuiltInSensitiveWordGuard.sanitizeLeaderNames(kp.text()),
                                 kp.citeId()
@@ -247,12 +400,13 @@ public class QaService {
         List<CitationDto> safeCitations = response.citations() == null
                 ? List.of()
                 : response.citations().stream()
-                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(c.title(), c.verbatimQuote()))
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                                rules, c.sourceName(), c.title(), c.verbatimQuote()))
                         .map(c -> new CitationDto(
                                 c.citeId(),
                                 c.articleId(),
                                 c.url(),
-                                c.sourceName(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.sourceName()),
                                 BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
                                 BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
                                 c.eventId()
@@ -270,6 +424,122 @@ public class QaService {
                 response.safetyStatus(),
                 response.createdAt()
         );
+    }
+
+    private static List<QaAskRequest.QaTurn> sanitizeAndValidateHistory(
+            List<QaAskRequest.QaTurn> history,
+            DynamicRulesSnapshot rules
+    ) {
+        if (history == null || history.isEmpty()) {
+            return List.of();
+        }
+        int start = Math.max(0, history.size() - 5);
+        List<QaAskRequest.QaTurn> sanitized = new ArrayList<>();
+        for (int i = start; i < history.size(); i++) {
+            QaAskRequest.QaTurn turn = history.get(i);
+            if (turn == null) {
+                continue;
+            }
+            String q = turn.question() == null ? "" : turn.question().trim();
+            String a = turn.answer() == null ? "" : turn.answer().trim();
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, q, a)) {
+                return null;
+            }
+            if (q.isEmpty() && a.isEmpty()) {
+                continue;
+            }
+            if (q.length() > 300) {
+                q = q.substring(0, 300);
+            }
+            if (a.length() > 600) {
+                a = a.substring(0, 600);
+            }
+            sanitized.add(new QaAskRequest.QaTurn(
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(q),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(a)
+            ));
+        }
+        return sanitized;
+    }
+
+    private static QaCompareResponse sanitizeCompareResponse(QaCompareResponse response, DynamicRulesSnapshot rules) {
+        if (response == null) {
+            return null;
+        }
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, response.title(), response.executiveSummary())
+                || BuiltInSensitiveWordGuard.hasInvestmentAdviceSignal(response.executiveSummary(), rules)) {
+            return new QaCompareResponse(
+                    "refused",
+                    "refused",
+                    "对比结果受限",
+                    "该对比结果涉及受限或合规禁用内容，暂不展示。",
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    response.model()
+            );
+        }
+        List<String> commonThreads = response.commonThreads() == null
+                ? List.of()
+                : response.commonThreads().stream()
+                        .filter(s -> s != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(s, rules))
+                        .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                        .toList();
+        List<QaCompareResponse.KeyDifference> keyDifferences = response.keyDifferences() == null
+                ? List.of()
+                : response.keyDifferences().stream()
+                        .filter(d -> d != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, d.dimension(), d.summary()))
+                        .map(d -> new QaCompareResponse.KeyDifference(
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(d.dimension()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(d.summary()),
+                                d.citeIds() != null ? d.citeIds() : List.of()
+                        ))
+                        .toList();
+        List<QaCompareResponse.EventMatrixRow> matrix = response.eventMatrix() == null
+                ? List.of()
+                : response.eventMatrix().stream()
+                        .filter(m -> m != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, m.title(), m.coreTakeaway()))
+                        .map(m -> new QaCompareResponse.EventMatrixRow(
+                                m.eventId(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(m.title()),
+                                m.channelKey(),
+                                m.heatScore(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(m.coreTakeaway())
+                        ))
+                        .toList();
+        List<CitationDto> citations = response.citations() == null
+                ? List.of()
+                : response.citations().stream()
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                                rules, c.sourceName(), c.title(), c.verbatimQuote()))
+                        .map(c -> new CitationDto(
+                                c.citeId(),
+                                c.articleId(),
+                                c.url(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.sourceName()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
+                                c.eventId()
+                        ))
+                        .toList();
+        return new QaCompareResponse(
+                response.status(),
+                response.safetyStatus(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(response.title()),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(response.executiveSummary()),
+                commonThreads,
+                keyDifferences,
+                matrix,
+                citations,
+                response.model()
+        );
+    }
+
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
     }
 
     private static QaAskResponse enrichEventScopeCitations(

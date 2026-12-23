@@ -2,13 +2,16 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QaAskPanel from '@/components/QaAskPanel.vue';
+import RelatedEventsCard from '@/components/RelatedEventsCard.vue';
 import AdminEventBlockModal from '@/components/admin/AdminEventBlockModal.vue';
+import LibraryEditModal from '@/components/library/LibraryEditModal.vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CitationTimeline from '@/components/event/CitationTimeline.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import KeyMetricsGrid from '@/components/event/KeyMetricsGrid.vue';
 import SourceMosaicList from '@/components/event/SourceMosaicList.vue';
 import SafeCoverImage from '@/components/common/SafeCoverImage.vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
 import type { SparklinePoint } from '@/components/trends/TrendSparklineChart.vue';
 import { useCitationHighlight } from '@/composables/useCitationHighlight';
 import { useEventSummaryPolling } from '@/composables/useEventSummaryPolling';
@@ -17,19 +20,32 @@ const TrendSparklineChart = defineAsyncComponent(
   () => import('@/components/trends/TrendSparklineChart.vue'),
 );
 import { ApiError, formatApiErrorMessage } from '@/services/api';
-import { downloadEventMarkdown, fetchEventDetail, requestEventSummary } from '@/services/events';
+import {
+  downloadEventMarkdown,
+  fetchEventDetail,
+  fetchRelatedEvents,
+  requestEventSummary,
+} from '@/services/events';
 import { fetchEventTrend } from '@/services/trends';
 import { useAuthStore } from '@/stores/auth';
 import { useChannelsStore } from '@/stores/channels';
+import { useLibraryStore } from '@/stores/library';
 import { useRadarsStore } from '@/stores/radars';
 import type { AdminEventBlockPayload } from '@/types/admin';
-import type { EventDetail, EventTrendPoint, SummaryStatus } from '@/types/events';
+import type {
+  EventDetail,
+  EventTrendPoint,
+  RelatedEventItem,
+  SummaryStatus,
+} from '@/types/events';
+import type { SavedEventItem } from '@/types/library';
 import { formatDateTime, SUMMARY_STATUS_META } from '@/utils/format';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const channelsStore = useChannelsStore();
+const libraryStore = useLibraryStore();
 const radarsStore = useRadarsStore();
 const eventId = computed(() => String(route.params.id ?? '').trim());
 
@@ -42,6 +58,16 @@ const actionError = ref<string | null>(null);
 const isRequestingSummary = ref<boolean>(false);
 const isExporting = ref<boolean>(false);
 const isTracking = ref<boolean>(false);
+const isBookmarking = ref<boolean>(false);
+const showLibraryModal = ref<boolean>(false);
+const relatedEvents = ref<RelatedEventItem[]>([]);
+const relatedLoading = ref<boolean>(false);
+const isSaved = computed<boolean>(() =>
+  authStore.isAuthenticated && detail.value ? libraryStore.isSaved(detail.value.event_id) : false,
+);
+const savedItem = computed<SavedEventItem | null>(() =>
+  detail.value ? (libraryStore.itemsByEventId[detail.value.event_id] ?? null) : null,
+);
 const trackedRadarId = computed<string | null>(() => {
   if (!authStore.isAuthenticated || !detail.value) return null;
   return radarsStore.resolveTrackedRadarId(detail.value.event_id, detail.value.cluster_id);
@@ -106,8 +132,8 @@ const STATUS_PILL_STYLE: Record<SummaryStatus, string> = {
 
 const summarizeButtonLabel = computed(() => {
   const status = detail.value?.summary_status;
-  if (isRequestingSummary.value) return '正在提交生成请求...';
-  if (status === 'generating') return '深度摘要生成中...';
+  if (isRequestingSummary.value) return '正在提交生成请求…';
+  if (status === 'generating') return '深度摘要生成中…';
   if (!authStore.isAuthenticated) return '登录后生成深度摘要';
   if (status === 'failed') return '重新生成摘要';
   return '生成深度摘要';
@@ -121,6 +147,23 @@ async function loadEventTrend(targetId: string): Promise<void> {
   } catch {
     if (eventId.value === targetId) {
       trendPoints.value = [];
+    }
+  }
+}
+
+async function loadRelatedEvents(targetId: string): Promise<void> {
+  relatedLoading.value = true;
+  try {
+    const res = await fetchRelatedEvents(targetId, 6);
+    if (eventId.value !== targetId) return;
+    relatedEvents.value = res.items;
+  } catch {
+    if (eventId.value === targetId) {
+      relatedEvents.value = [];
+    }
+  } finally {
+    if (eventId.value === targetId) {
+      relatedLoading.value = false;
     }
   }
 }
@@ -153,8 +196,10 @@ async function loadDetail(): Promise<void> {
     if (eventId.value !== targetId) return;
     detail.value = data;
     void loadEventTrend(targetId);
+    void loadRelatedEvents(targetId);
     if (authStore.isAuthenticated) {
       void radarsStore.ensureLoaded();
+      void libraryStore.syncStatus([data.event_id]);
     }
     if (data.summary_status === 'generating') {
       startPolling(targetId);
@@ -235,6 +280,37 @@ async function handleTrackEvent(): Promise<void> {
   }
 }
 
+async function handleToggleBookmark(): Promise<void> {
+  if (!detail.value || isBookmarking.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+  isBookmarking.value = true;
+  actionError.value = null;
+  try {
+    await libraryStore.toggleSave(detail.value.event_id);
+  } catch (err) {
+    actionError.value = formatApiErrorMessage(err, '更新收藏状态失败，请稍后重试');
+  } finally {
+    isBookmarking.value = false;
+  }
+}
+
+function openQuickNoteModal(): void {
+  if (!detail.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+  showLibraryModal.value = true;
+}
+
+function handleLibrarySaved(item: SavedEventItem): void {
+  libraryStore.markSaved(item);
+  showLibraryModal.value = false;
+}
+
 async function handleExportMarkdown(): Promise<void> {
   if (!detail.value || isExporting.value) return;
   isExporting.value = true;
@@ -303,15 +379,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1220px]">
+  <div>
     <!-- Loading Skeleton -->
     <div
       v-if="loading"
-      class="grid gap-10 lg:grid-cols-12"
+      class="grid gap-10 xl:grid-cols-12"
       aria-busy="true"
       aria-label="正在加载事件脉络详情"
     >
-      <div class="animate-pulse space-y-6 lg:col-span-8">
+      <div class="animate-pulse space-y-6 xl:col-span-8">
         <div class="h-4 w-28 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="h-9 w-5/6 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="flex gap-2">
@@ -329,7 +405,7 @@ onUnmounted(() => {
         </div>
       </div>
       <div
-        class="animate-pulse space-y-4 lg:col-span-4 lg:border-l lg:border-[var(--ph-border)] lg:pl-6"
+        class="animate-pulse space-y-4 xl:col-span-4 xl:border-l xl:border-[var(--ph-border)] xl:pl-6"
       >
         <div class="h-6 w-32 rounded bg-[var(--ph-surface-subtle)]" />
         <div class="h-28 rounded-lg bg-[var(--ph-surface-subtle)]" />
@@ -338,17 +414,14 @@ onUnmounted(() => {
     </div>
 
     <!-- Admin Emergency Block Completed State -->
-    <section
+    <PhStateCard
       v-else-if="blockedResult"
-      role="status"
-      aria-live="polite"
-      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-danger)]/35 bg-[var(--ph-surface)] p-10 text-center"
+      variant="blocked"
+      code="BLOCKED"
+      title="事件已执行不可逆应急下架"
+      class="mx-auto max-w-lg"
     >
-      <p class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-danger)] uppercase">
-        BLOCKED
-      </p>
-      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">事件已执行不可逆应急下架</h1>
-      <p class="mt-2 text-xs leading-relaxed text-[var(--ph-text-secondary)]">
+      <p role="status" aria-live="polite" class="text-xs leading-relaxed text-[var(--ph-text-secondary)]">
         事件
         <code class="font-mono text-[var(--ph-text)]">{{ blockedResult.event_id }}</code>
         （原因：<code class="font-mono">{{ blockedResult.safety_reason }}</code
@@ -356,46 +429,44 @@ onUnmounted(() => {
           blockedResult.qdrant_sync_queued ? '已派发向量清理同步指令，' : ''
         }}正在返回热点广场…
       </p>
-      <RouterLink
-        to="/"
-        class="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
-      >
-        ← 立即返回热点广场
-      </RouterLink>
-    </section>
+      <template #actions>
+        <RouterLink
+          to="/"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)]"
+        >
+          ← 立即返回热点广场
+        </RouterLink>
+      </template>
+    </PhStateCard>
 
     <!-- Clean 404 State -->
-    <section
+    <PhStateCard
       v-else-if="notFound"
-      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-10 text-center"
+      variant="empty"
+      code="404"
+      title="事件不存在或暂不可展示"
+      description="该事件可能已下线或暂未公开，请返回热点广场浏览其他事件。"
+      class="mx-auto max-w-lg"
     >
-      <p
-        class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase"
-      >
-        404
-      </p>
-      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">事件不存在或暂不可展示</h1>
-      <p class="mt-1.5 text-sm leading-relaxed text-[var(--ph-text-secondary)]">
-        该事件可能已下线或暂未公开，请返回热点广场浏览其他事件。
-      </p>
-      <RouterLink
-        to="/"
-        class="mt-6 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
-      >
-        ← 返回热点广场
-      </RouterLink>
-    </section>
+      <template #actions>
+        <RouterLink
+          to="/"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)]"
+        >
+          ← 返回热点广场
+        </RouterLink>
+      </template>
+    </PhStateCard>
 
     <!-- Error State -->
-    <section
+    <PhStateCard
       v-else-if="errorMessage"
-      role="alert"
-      class="mx-auto max-w-lg rounded-xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] p-8 text-center"
+      variant="error"
+      :title="errorMessage"
+      compact
+      class="mx-auto max-w-lg"
     >
-      <p class="text-sm font-medium text-[var(--ph-danger)]">
-        {{ errorMessage }}
-      </p>
-      <div class="mt-4 flex items-center justify-center gap-3">
+      <template #actions>
         <button
           type="button"
           class="rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text)] hover:border-[var(--ph-accent)]"
@@ -409,8 +480,8 @@ onUnmounted(() => {
         >
           返回热点广场
         </RouterLink>
-      </div>
-    </section>
+      </template>
+    </PhStateCard>
 
     <!-- Two-Column Perplexity Editorial Research Canvas -->
     <div v-else-if="detail" class="grid gap-10 xl:grid-cols-12 xl:items-start">
@@ -432,7 +503,7 @@ onUnmounted(() => {
                 v-if="detail.summary_status !== 'ready'"
                 type="button"
                 :disabled="isRequestingSummary || detail.summary_status === 'generating'"
-                class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
                 @click="handleSummarize()"
               >
                 <span
@@ -471,6 +542,30 @@ onUnmounted(() => {
                   <path d="M12 12l4-4" />
                 </svg>
                 <span>{{ isTracking ? '加入中…' : '持续追踪' }}</span>
+              </button>
+
+              <button
+                type="button"
+                :disabled="isBookmarking"
+                :aria-pressed="isSaved"
+                :class="[
+                  'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-55',
+                  isSaved
+                    ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                    : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+                ]"
+                @click="handleToggleBookmark()"
+              >
+                <span>{{ isSaved ? '已收藏' : '收藏' }}</span>
+              </button>
+
+              <button
+                v-if="authStore.isAuthenticated"
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+                @click="openQuickNoteModal()"
+              >
+                <span>{{ isSaved ? '备注' : '收藏并备注' }}</span>
               </button>
 
               <button
@@ -671,9 +766,9 @@ onUnmounted(() => {
       </article>
 
       <!-- Right Sticky Citations Rail (4 cols on xl, borderless open rail) -->
-      <aside class="min-w-0 xl:sticky xl:top-20 xl:col-span-4">
+      <aside class="min-w-0 xl:sticky xl:top-6 xl:col-span-4">
         <div
-          class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-6.5rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6"
+          class="ph-scroll border-t border-[var(--ph-border)] pt-6 xl:max-h-[calc(100dvh-3rem)] xl:overflow-y-auto xl:border-t-0 xl:border-l xl:border-[var(--ph-border)] xl:pt-0 xl:pl-6"
         >
           <CitationSourceList
             :citations="detail.citations"
@@ -704,9 +799,24 @@ onUnmounted(() => {
               aria-label="事件热度演变曲线"
             />
           </section>
+
+          <div class="mt-6 border-t border-[var(--ph-border)] pt-6">
+            <RelatedEventsCard :items="relatedEvents" :loading="relatedLoading" />
+          </div>
         </div>
       </aside>
     </div>
+
+    <LibraryEditModal
+      v-if="detail"
+      :open="showLibraryModal"
+      :event-id="detail.event_id"
+      :event-title="detail.title"
+      :item="savedItem"
+      id-prefix="event-detail-library"
+      @close="showLibraryModal = false"
+      @saved="handleLibrarySaved"
+    />
 
     <AdminEventBlockModal
       v-if="authStore.isAdmin && detail"

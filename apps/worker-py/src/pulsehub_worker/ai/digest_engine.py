@@ -20,6 +20,7 @@ from pulsehub_worker.ai.citations import (
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
+    has_user_input_blocked_signal,
     sanitize_citations,
     sanitize_leader_names,
 )
@@ -175,6 +176,19 @@ def generate_radar_digest(
     ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
+    db = getattr(stores, "mongo_db", None)
+    if db is None:
+        db = getattr(getattr(stores, "mongo_store", None), "db", None)
+
+    if has_user_input_blocked_signal(request.radar_name, db=db) or has_user_input_blocked_signal(
+        request.semantic_query, db=db
+    ):
+        return {
+            "ok": False,
+            "error_code": "SAFETY_REFUSED",
+            "message": SAFETY_REFUSED_MESSAGE,
+        }
+
     selected_event_ids, selected_articles = _select_passed_events_and_articles(
         stores, request.event_ids
     )

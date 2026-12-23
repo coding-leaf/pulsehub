@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
+import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import NotificationChannelsTab from '@/components/notifications/NotificationChannelsTab.vue';
 import NotificationInboxTab from '@/components/notifications/NotificationInboxTab.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -23,6 +24,19 @@ function resolveTabFromQuery(rawTab: unknown): ActiveTab {
 
 const activeTab = ref<ActiveTab>(resolveTabFromQuery(route.query.tab));
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
+
+const notificationTabs = computed<PhTabItem[]>(() => [
+  {
+    key: 'hits',
+    label: '雷达命中',
+    badge: authStore.unreadCount > 0 ? authStore.unreadCount : undefined,
+    badgeTone: 'neutral',
+  },
+  {
+    key: 'channels',
+    label: '推送与订阅',
+  },
+]);
 
 function showFeedback(payload: { type: 'success' | 'error'; text: string }): void {
   feedback.value = payload;
@@ -60,54 +74,18 @@ onMounted(() => {
     <!-- Header -->
     <header class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">消息中心</h1>
-        <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
-          查看雷达命中提醒，管理个人专属 RSS 与外部推送渠道
-        </p>
+        <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">消息</h1>
       </div>
 
       <!-- Dual Tabs -->
-      <div
-        role="tablist"
-        aria-label="消息中心分类"
-        class="inline-flex rounded-xl bg-[var(--ph-surface-recessed)] p-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'hits'"
-          :class="[
-            'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
-            activeTab === 'hits'
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="switchTab('hits')"
-        >
-          <span>雷达命中</span>
-          <span
-            v-if="authStore.unreadCount > 0"
-            class="ph-tabular rounded-full bg-[var(--ph-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-accent)]"
-          >
-            {{ authStore.unreadCount }}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'channels'"
-          :class="[
-            'rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
-            activeTab === 'channels'
-              ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-              : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-          ]"
-          @click="switchTab('channels')"
-        >
-          推送与订阅
-        </button>
-      </div>
+      <PhTabs
+        :model-value="activeTab"
+        :tabs="notificationTabs"
+        ariaLabel="消息分类"
+        id-prefix="notifications"
+        size="sm"
+        @update:model-value="(key) => switchTab(key as ActiveTab)"
+      />
     </header>
 
     <FeedbackBanner
@@ -117,8 +95,22 @@ onMounted(() => {
       @dismiss="feedback = null"
     />
 
-    <NotificationInboxTab v-if="activeTab === 'hits'" @feedback="showFeedback" />
+    <div
+      id="notifications-panel-hits"
+      v-if="activeTab === 'hits'"
+      role="tabpanel"
+      aria-labelledby="notifications-tab-hits"
+    >
+      <NotificationInboxTab @feedback="showFeedback" />
+    </div>
 
-    <NotificationChannelsTab v-else @feedback="showFeedback" />
+    <div
+      id="notifications-panel-channels"
+      v-else
+      role="tabpanel"
+      aria-labelledby="notifications-tab-channels"
+    >
+      <NotificationChannelsTab @feedback="showFeedback" />
+    </div>
   </div>
 </template>

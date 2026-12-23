@@ -16,6 +16,31 @@ public record RadarMatchPayload(
         @JsonProperty("channel_key") String channelKey,
         @JsonProperty("match_score") double matchScore,
         @JsonProperty("matched_terms") List<String> matchedTerms,
-        @JsonProperty("idempotency_key") String idempotencyKey
+        @JsonProperty("idempotency_key") String idempotencyKey,
+        @JsonProperty("alert_type") String alertType,
+        @JsonProperty("alert_reason") String alertReason
 ) {
+
+    public static final String ALERT_NEW_MATCH = "new_match";
+    public static final String ALERT_EVOLUTION_UPDATE = "evolution_update";
+    public static final String ALERT_HEAT_SPIKE = "heat_spike";
+
+    /**
+     * Backward-compatible 7-arg constructor for pre-Slice-4 callers and tests.
+     */
+    public RadarMatchPayload(
+            String radarId,
+            String userId,
+            String eventId,
+            String channelKey,
+            double matchScore,
+            List<String> matchedTerms,
+            String idempotencyKey
+    ) {
+        this(radarId, userId, eventId, channelKey, matchScore, matchedTerms, idempotencyKey, ALERT_NEW_MATCH, null);
+    }
+
+    public String effectiveAlertType() {
+        return (alertType == null || alertType.isBlank()) ? ALERT_NEW_MATCH : alertType.trim();
+    }
 }

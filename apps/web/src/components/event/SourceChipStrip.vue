@@ -128,7 +128,7 @@ function buildSourceTooltip(group: ArticleCitationGroup): string {
               :class="[
                 'ph-tabular inline-flex h-4 max-w-[5.5rem] min-w-4 shrink-0 items-center justify-center truncate rounded px-1.5 font-mono text-[10px] font-semibold whitespace-nowrap',
                 isGroupActive(group)
-                  ? 'bg-[var(--ph-accent)] text-white dark:text-[#0f1414]'
+                  ? 'bg-[var(--ph-accent)] text-[var(--ph-on-accent)]'
                   : 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text-secondary)]',
               ]"
             >
@@ -163,7 +163,7 @@ function buildSourceTooltip(group: ArticleCitationGroup): string {
               :class="[
                 'ph-tabular inline-flex h-4 max-w-[5.5rem] min-w-4 shrink-0 items-center justify-center truncate rounded px-1.5 font-mono text-[10px] font-semibold whitespace-nowrap',
                 isGroupActive(group)
-                  ? 'bg-[var(--ph-accent)] text-white dark:text-[#0f1414]'
+                  ? 'bg-[var(--ph-accent)] text-[var(--ph-on-accent)]'
                   : 'bg-[var(--ph-surface-subtle)] text-[var(--ph-text-secondary)]',
               ]"
             >

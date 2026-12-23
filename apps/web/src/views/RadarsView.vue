@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
 import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
 import RadarRuleDrawer from '@/components/radars/RadarRuleDrawer.vue';
 import { formatApiErrorMessage } from '@/services/api';
-import { deleteRadar, updateRadar } from '@/services/radars';
+import { deleteRadar, fetchRadarTemplates, updateRadar } from '@/services/radars';
 import { useAuthStore } from '@/stores/auth';
 import { useChannelsStore } from '@/stores/channels';
 import { useRadarsStore } from '@/stores/radars';
-import type { RadarItem } from '@/types/radars';
+import type { RadarItem, RadarTemplate } from '@/types/radars';
 import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
-import { resolveMatchStrategyLabel } from '@/utils/radarStrategy';
+import {
+  formatRadarChannelSummary,
+  resolveMatchStrategyLabel,
+  resolveRadarSyncMeta,
+} from '@/utils/radarStrategy';
 
+const route = useRoute();
+const router = useRouter();
 const authStore = useAuthStore();
 const channelsStore = useChannelsStore();
 const radarsStore = useRadarsStore();
@@ -28,6 +36,10 @@ const deletingId = ref<string | null>(null);
 
 const drawerOpen = ref(false);
 const editingRadar = ref<RadarItem | null>(null);
+const selectedTemplate = ref<RadarTemplate | null>(null);
+const prefillTopic = ref<string | null>(null);
+const pendingTopic = ref<string | null>(null);
+const templates = ref<RadarTemplate[]>([]);
 
 const enabledCount = computed(() => radars.value.filter((item) => item.enabled).length);
 
@@ -47,27 +59,90 @@ async function loadInitialData(): Promise<void> {
   loading.value = true;
   loadError.value = null;
   try {
-    await Promise.all([radarsStore.refresh({ throwOnError: true }), channelsStore.ensureLoaded()]);
+    await Promise.all([
+      radarsStore.refresh({ throwOnError: true }),
+      channelsStore.ensureLoaded(),
+      fetchRadarTemplates()
+        .then((res) => {
+          templates.value = res.items;
+        })
+        .catch(() => {
+          templates.value = [];
+        }),
+    ]);
   } catch (err) {
     loadError.value = formatApiErrorMessage(err, '加载雷达列表失败，请稍后重试');
   } finally {
     loading.value = false;
+    applyPendingTopic();
+  }
+}
+
+function extractTopicQuery(raw: unknown): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function applyPendingTopic(): void {
+  const topic = pendingTopic.value;
+  if (!topic) return;
+  pendingTopic.value = null;
+  if (atRadarLimit.value) {
+    showFeedback('error', '已达到当前套餐雷达数量上限，暂无法为该主题新建雷达');
+    return;
+  }
+  editingRadar.value = null;
+  selectedTemplate.value = null;
+  prefillTopic.value = topic;
+  drawerOpen.value = true;
+}
+
+function consumeTopicQuery(raw: unknown): void {
+  const topic = extractTopicQuery(raw);
+  if (!topic) return;
+  pendingTopic.value = topic;
+  const nextQuery = { ...route.query };
+  delete nextQuery.topic;
+  void router.replace({ query: nextQuery });
+  if (!loading.value) {
+    applyPendingTopic();
   }
 }
 
 function openCreateDrawer(): void {
   editingRadar.value = null;
+  selectedTemplate.value = null;
+  prefillTopic.value = null;
+  drawerOpen.value = true;
+}
+
+function openCreateFromTemplate(tpl: RadarTemplate): void {
+  editingRadar.value = null;
+  selectedTemplate.value = tpl;
+  prefillTopic.value = null;
   drawerOpen.value = true;
 }
 
 function openEditDrawer(radar: RadarItem): void {
   editingRadar.value = radar;
+  selectedTemplate.value = null;
+  prefillTopic.value = null;
   drawerOpen.value = true;
+}
+
+function handleDrawerClose(): void {
+  drawerOpen.value = false;
+  selectedTemplate.value = null;
+  prefillTopic.value = null;
 }
 
 function handleRadarSaved(payload: { radar: RadarItem; isNew: boolean }): void {
   radarsStore.upsertRadar(payload.radar);
   drawerOpen.value = false;
+  selectedTemplate.value = null;
+  prefillTopic.value = null;
   showFeedback(
     'success',
     payload.isNew
@@ -110,6 +185,14 @@ async function handleDeleteRadar(radar: RadarItem): Promise<void> {
   }
 }
 
+watch(
+  () => route.query.topic,
+  (raw) => {
+    consumeTopicQuery(raw);
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   void loadInitialData();
 });
@@ -121,15 +204,12 @@ onMounted(() => {
     <header class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight text-[var(--ph-text)]">我的雷达</h1>
-        <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
-          用关键词或一句话描述关注方向，新事件汇总后自动通知
-        </p>
       </div>
 
       <button
         type="button"
         :disabled="atRadarLimit"
-        class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50 dark:text-[#0f1414]"
+        class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         @click="openCreateDrawer"
       >
         <svg
@@ -200,43 +280,81 @@ onMounted(() => {
     </div>
 
     <!-- Load Error -->
-    <section v-else-if="loadError" class="ph-card rounded-xl p-8 text-center">
-      <p class="text-sm font-medium text-[var(--ph-text)]">{{ loadError }}</p>
-      <button
-        type="button"
-        class="mt-4 rounded-xl border border-[var(--ph-border-strong)] px-4 py-2 text-xs font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
-        @click="loadInitialData"
-      >
-        重新加载
-      </button>
-    </section>
+    <PhStateCard v-else-if="loadError" variant="error" :title="loadError">
+      <template #actions>
+        <button type="button" class="ph-btn ph-btn-secondary" @click="loadInitialData">
+          重新加载
+        </button>
+      </template>
+    </PhStateCard>
 
     <!-- Empty State -->
-    <section v-else-if="radars.length === 0" class="ph-card rounded-2xl p-10 text-center">
-      <h2 class="text-base font-semibold text-[var(--ph-text)]">还没有设置追踪雷达</h2>
-      <p class="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        添加你关注的行业方向、公司机构或关键词后，支持「每 5 分钟实时自动匹配推送 +
-        每日定时简报」双触发方式，自动投递到站内消息及已绑定的外部渠道。
-      </p>
-      <div class="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+    <PhStateCard
+      v-else-if="radars.length === 0"
+      variant="empty"
+      title="还没有设置追踪雷达"
+      description="从下方推荐模板快速创建，或自定义关注对象与关键词。"
+    >
+      <template #actions>
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+          class="ph-btn ph-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
           @click="openCreateDrawer"
         >
           新建第一条雷达
         </button>
         <RouterLink
           to="/notifications?tab=channels"
-          class="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-4 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+          class="ph-btn ph-btn-secondary rounded-xl px-4 py-2 text-xs font-medium"
         >
           先去绑定飞书 / 企微 / 邮件
         </RouterLink>
+      </template>
+
+      <div
+        v-if="templates.length > 0"
+        data-testid="empty-template-grid"
+        class="mt-6 grid gap-3 border-t border-[var(--ph-border)] pt-6 text-left sm:grid-cols-2 lg:grid-cols-3"
+      >
+        <button
+          v-for="tpl in templates"
+          :key="tpl.template_id"
+          type="button"
+          :data-testid="`empty-template-${tpl.template_id}`"
+          class="ph-card-interactive flex flex-col items-start rounded-xl p-4 text-left"
+          @click="openCreateFromTemplate(tpl)"
+        >
+          <span
+            class="rounded-md bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+          >
+            {{ tpl.category }}
+          </span>
+          <span class="mt-2 text-sm font-semibold text-[var(--ph-text)]">{{ tpl.name }}</span>
+          <span class="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--ph-text-muted)]">
+            {{ tpl.description }}
+          </span>
+        </button>
       </div>
-    </section>
+    </PhStateCard>
 
     <!-- Radar Cards -->
     <div v-else class="space-y-3">
+      <div
+        v-if="templates.length > 0 && !atRadarLimit"
+        class="flex flex-wrap items-center gap-1.5 text-xs"
+      >
+        <span class="mr-1 text-[11px] text-[var(--ph-text-muted)]">从模板新建：</span>
+        <button
+          v-for="tpl in templates"
+          :key="tpl.template_id"
+          type="button"
+          class="rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+          @click="openCreateFromTemplate(tpl)"
+        >
+          + {{ tpl.name }}
+        </button>
+      </div>
+
       <article
         v-for="radar in radars"
         :key="radar.radar_id"
@@ -260,6 +378,22 @@ onMounted(() => {
                 ]"
               >
                 {{ radar.enabled ? '运行中' : '已暂停' }}
+              </span>
+              <span
+                :data-testid="`radar-sync-badge-${radar.radar_id}`"
+                :class="[
+                  'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium',
+                  resolveRadarSyncMeta(radar.sync_status).badgeClass,
+                ]"
+              >
+                {{ resolveRadarSyncMeta(radar.sync_status).label }}
+              </span>
+              <span
+                v-if="radar.digest_schedule_enabled"
+                :data-testid="`radar-schedule-badge-${radar.radar_id}`"
+                class="ph-tabular inline-flex items-center rounded-md border border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)]"
+              >
+                每日 {{ radar.digest_schedule_time || '08:00' }} 简报
               </span>
               <span
                 v-if="(radar.unread_count ?? 0) > 0"
@@ -348,7 +482,7 @@ onMounted(() => {
               <button
                 type="button"
                 :disabled="deletingId === radar.radar_id"
-                class="rounded-lg bg-[var(--ph-danger)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+                class="rounded-lg bg-[var(--ph-danger)] px-2.5 py-1 text-xs font-medium text-[var(--ph-on-danger)] hover:opacity-90 disabled:opacity-50"
                 @click="handleDeleteRadar(radar)"
               >
                 {{ deletingId === radar.radar_id ? '删除中' : '确认删除' }}
@@ -404,6 +538,9 @@ onMounted(() => {
               {{ radar.channel_keys.map((key) => channelsStore.resolveLabel(key)).join(' · ') }}
             </template>
           </span>
+          <span class="ph-tabular" :data-testid="`radar-channel-summary-${radar.radar_id}`">
+            推送：{{ formatRadarChannelSummary(radar.notification_channel_ids) }}
+          </span>
           <span class="ph-tabular">累计命中：{{ radar.total_matched_count ?? 0 }} 起</span>
           <span class="ph-tabular" :title="`匹配阈值 ${radar.min_match_score.toFixed(2)}`">
             匹配策略：{{ resolveMatchStrategyLabel(radar.min_match_score) }}
@@ -420,8 +557,10 @@ onMounted(() => {
     <RadarRuleDrawer
       :open="drawerOpen"
       :radar="editingRadar"
+      :initial-template="selectedTemplate"
+      :initial-topic="prefillTopic"
       id-prefix="radar-drawer"
-      @close="drawerOpen = false"
+      @close="handleDrawerClose"
       @saved="handleRadarSaved"
     />
   </div>

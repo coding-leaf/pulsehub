@@ -5,19 +5,26 @@ import CiteChip from '@/components/event/CiteChip.vue';
 import CitedText from '@/components/event/CitedText.vue';
 import SourceChipStrip from '@/components/event/SourceChipStrip.vue';
 import PushChannelsSummaryBanner from '@/components/notifications/PushChannelsSummaryBanner.vue';
+import RadarDigestArchive from '@/components/radars/RadarDigestArchive.vue';
 import { useCitationHighlight } from '@/composables/useCitationHighlight';
-import type { RadarDigestPayload, RadarItem } from '@/types/radars';
+import type { RadarDigestArchiveItem, RadarDigestPayload, RadarItem } from '@/types/radars';
 import { buildCitationIndex, extractCitedIds, lookupCitation } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
-const props = defineProps<{
-  radar: RadarItem;
-  digest: RadarDigestPayload | null;
-  digestLoading: boolean;
-  deliveringDigest: boolean;
-  savingSchedule: boolean;
-  digestError: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    radar: RadarItem;
+    digest: RadarDigestPayload | null;
+    hasMatchedEvents?: boolean;
+    digestLoading: boolean;
+    deliveringDigest: boolean;
+    savingSchedule: boolean;
+    digestError: string | null;
+  }>(),
+  {
+    hasMatchedEvents: true,
+  },
+);
 
 const emit = defineEmits<{
   generate: [force: boolean];
@@ -28,6 +35,22 @@ const emit = defineEmits<{
 const digestCitationsOpen = ref(true);
 const digestScheduleEnabled = ref(Boolean(props.radar.digest_schedule_enabled));
 const digestScheduleTime = ref(props.radar.digest_schedule_time || '08:00');
+const archivedDigest = ref<RadarDigestPayload | null>(null);
+
+const displayedDigest = computed(() => archivedDigest.value ?? props.digest);
+
+function handleSelectArchivedDigest(item: RadarDigestArchiveItem): void {
+  archivedDigest.value = {
+    digest_id: item.digest_id,
+    summary: item.summary,
+    key_changes: item.key_changes,
+    citations: item.citations,
+    covered_event_count: item.covered_event_count,
+    source_event_ids: item.source_event_ids,
+    cached: true,
+    generated_at: item.created_at,
+  };
+}
 
 const {
   activeCiteId: activeDigestCiteId,
@@ -40,7 +63,7 @@ const {
   },
 });
 
-const digestCitationIndex = computed(() => buildCitationIndex(props.digest?.citations));
+const digestCitationIndex = computed(() => buildCitationIndex(displayedDigest.value?.citations));
 
 function resolveKeyChangeCite(fact: string, citeId?: string | null) {
   const entry = lookupCitation(digestCitationIndex.value, citeId);
@@ -67,6 +90,7 @@ watch(
 watch(
   () => props.digest,
   (next) => {
+    archivedDigest.value = null;
     clearDigestHighlight();
     digestCitationsOpen.value = (next?.citations.length ?? 0) > 0;
   },
@@ -94,23 +118,31 @@ function emitScheduleSave(): void {
       </div>
 
       <div class="flex flex-wrap items-center gap-2 text-[11px]">
-        <span v-if="digest" class="ph-tabular text-[var(--ph-text-muted)]">
-          覆盖 {{ digest.covered_event_count }} 起事件 · 更新于
-          {{ formatDateTime(digest.generated_at) }}
+        <span v-if="displayedDigest" class="ph-tabular text-[var(--ph-text-muted)]">
+          {{ archivedDigest ? '历史归档 · ' : '' }}覆盖 {{ displayedDigest.covered_event_count }} 起事件 · 更新于
+          {{ formatDateTime(displayedDigest.generated_at) }}
         </span>
+        <button
+          v-if="archivedDigest"
+          type="button"
+          class="rounded-lg border border-[var(--ph-border)] px-2.5 py-1 font-medium text-[var(--ph-accent)] hover:border-[var(--ph-accent)]"
+          @click="archivedDigest = null"
+        >
+          返回最新简报
+        </button>
         <button
           v-if="digest"
           type="button"
-          :disabled="digestLoading"
-          class="rounded-lg border border-[var(--ph-border)] px-2.5 py-1 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
+          :disabled="digestLoading || !hasMatchedEvents"
+          class="rounded-lg border border-[var(--ph-border)] px-2.5 py-1 font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           @click="emit('generate', true)"
         >
           重新生成
         </button>
         <button
           type="button"
-          :disabled="deliveringDigest || digestLoading"
-          class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-2.5 py-1 font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:opacity-50"
+          :disabled="deliveringDigest || digestLoading || !hasMatchedEvents"
+          class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-2.5 py-1 font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           @click="emit('deliver')"
         >
           {{ deliveringDigest ? '推送中…' : '推送简报到通知渠道' }}
@@ -143,7 +175,7 @@ function emitScheduleSave(): void {
             v-model="digestScheduleTime"
             type="time"
             :disabled="savingSchedule || !digestScheduleEnabled"
-            class="ph-tabular rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-2 py-1 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none disabled:opacity-50"
+            class="ph-input ph-tabular rounded-lg bg-[var(--ph-surface)] px-2 py-1 text-xs disabled:opacity-50"
           />
           <span class="text-[11px] text-[var(--ph-text-muted)]">北京时间（默认 08:00）</span>
           <button
@@ -192,29 +224,29 @@ function emitScheduleSave(): void {
       </div>
     </div>
 
-    <div v-else-if="digest" class="mt-4 space-y-4">
+    <div v-else-if="displayedDigest" class="mt-4 space-y-4">
       <SourceChipStrip
-        v-if="digest.citations.length > 0"
-        :citations="digest.citations"
+        v-if="displayedDigest.citations.length > 0"
+        :citations="displayedDigest.citations"
         :active-cite-id="activeDigestCiteId"
         @select-cite="handleSelectDigestCite"
       />
 
       <div class="border-l-2 border-[var(--ph-accent)] pl-4 text-sm text-[var(--ph-text)]">
         <CitedText
-          :text="digest.summary"
-          :citations="digest.citations"
+          :text="displayedDigest.summary"
+          :citations="displayedDigest.citations"
           :active-cite-id="activeDigestCiteId"
           @select-cite="handleSelectDigestCite"
         />
       </div>
 
       <ul
-        v-if="digest.key_changes.length > 0"
+        v-if="displayedDigest.key_changes.length > 0"
         class="space-y-2.5 rounded-xl bg-[var(--ph-surface-subtle)]/55 p-4"
       >
         <li
-          v-for="(kc, idx) in digest.key_changes"
+          v-for="(kc, idx) in displayedDigest.key_changes"
           :key="`${idx}-${kc.cite_id ?? 'kc'}`"
           class="flex flex-wrap items-start justify-between gap-2 text-xs leading-relaxed"
         >
@@ -226,7 +258,7 @@ function emitScheduleSave(): void {
             <span class="min-w-0 flex-1 text-[var(--ph-text)]">
               <CitedText
                 :text="kc.fact"
-                :citations="digest.citations"
+                :citations="displayedDigest.citations"
                 :active-cite-id="activeDigestCiteId"
                 inline
                 @select-cite="handleSelectDigestCite"
@@ -256,7 +288,7 @@ function emitScheduleSave(): void {
         </li>
       </ul>
 
-      <div v-if="digest.citations.length > 0" class="border-t border-[var(--ph-border)] pt-3">
+      <div v-if="displayedDigest.citations.length > 0" class="border-t border-[var(--ph-border)] pt-3">
         <button
           type="button"
           :aria-expanded="digestCitationsOpen"
@@ -264,11 +296,11 @@ function emitScheduleSave(): void {
           @click="digestCitationsOpen = !digestCitationsOpen"
         >
           <span>{{ digestCitationsOpen ? '收起参考来源' : '展开参考来源' }}</span>
-          <span class="ph-tabular font-mono">({{ digest.citations.length }})</span>
+          <span class="ph-tabular font-mono">({{ displayedDigest.citations.length }})</span>
         </button>
         <div v-show="digestCitationsOpen" class="mt-3">
           <CitationSourceList
-            :citations="digest.citations"
+            :citations="displayedDigest.citations"
             :active-cite-id="activeDigestCiteId"
             id-prefix="digest-cite"
           />
@@ -281,16 +313,22 @@ function emitScheduleSave(): void {
       class="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-[var(--ph-surface-subtle)]/60 px-4 py-4"
     >
       <p class="text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        还没有生成该雷达的主题简报。点击右侧按钮，即可快速梳理近期最新变化与关键依据。
+        {{
+          hasMatchedEvents
+            ? '还没有生成该雷达的主题简报。点击右侧按钮，即可快速梳理近期最新变化与关键依据。'
+            : '当前暂未匹配到已通过事件，生成与推送简报暂不可用；可在「配置规则」中试跑并调整条件。'
+        }}
       </p>
       <button
         type="button"
-        :disabled="digestLoading"
-        class="shrink-0 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
+        :disabled="digestLoading || !hasMatchedEvents"
+        class="shrink-0 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         @click="emit('generate', false)"
       >
         生成主题简报
       </button>
     </div>
+
+    <RadarDigestArchive :radar-id="radar.radar_id" @select="handleSelectArchivedDigest" />
   </section>
 </template>

@@ -51,7 +51,7 @@ const accessibleLabel = computed(() => {
       'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-md border font-mono leading-none transition-colors duration-150',
       compact ? 'px-1 py-0.5 text-[10px]' : 'px-1.5 py-0.5 text-[11px]',
       active
-        ? 'border-[var(--ph-accent)] bg-[var(--ph-accent)] font-semibold text-white ring-2 ring-[var(--ph-accent-ring)] dark:text-[#0f1414]'
+        ? 'border-[var(--ph-accent)] bg-[var(--ph-accent)] font-semibold text-[var(--ph-on-accent)] ring-2 ring-[var(--ph-accent-ring)]'
         : 'border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:bg-[var(--ph-accent-soft)] hover:text-[var(--ph-accent)]',
     ]"
     @click="emit('select', citeId)"

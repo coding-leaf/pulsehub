@@ -117,7 +117,7 @@ onUnmounted(() => {
         type="text"
         readonly
         :class="[
-          'rounded-xl border font-mono text-xs text-[var(--ph-text-secondary)] focus:border-[var(--ph-accent)] focus:outline-none',
+          'rounded-xl border font-mono text-xs text-[var(--ph-text-secondary)] outline-2 outline-transparent outline-offset-2 focus:border-[var(--ph-accent)] focus:ring-[3px] focus:ring-[var(--ph-accent-ring)]',
           props.layout === 'inline'
             ? 'flex-1 border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] px-3.5 py-2'
             : 'w-full border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2',
@@ -136,7 +136,7 @@ onUnmounted(() => {
           :class="[
             'rounded-xl px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
             props.layout === 'inline'
-              ? 'bg-[var(--ph-accent)] font-semibold text-white hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]'
+              ? 'bg-[var(--ph-accent)] font-semibold text-[var(--ph-on-accent)] hover:bg-[var(--ph-accent-hover)]'
               : 'flex-1 border border-[var(--ph-border-strong)] bg-[var(--ph-surface-subtle)] text-[var(--ph-text)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
           ]"
           @click="handleCopyRss"
@@ -179,10 +179,10 @@ onUnmounted(() => {
         <button
           type="button"
           :disabled="rotatingRss"
-          class="rounded-lg bg-[var(--ph-warning)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 dark:text-[#1a1508]"
+          class="rounded-lg bg-[var(--ph-warning)] px-3 py-1.5 text-xs font-semibold text-[var(--ph-on-warning)] transition-opacity hover:opacity-90 disabled:opacity-60"
           @click="handleRotateRss"
         >
-          {{ rotatingRss ? '重置中...' : '确认重置' }}
+          {{ rotatingRss ? '重置中…' : '确认重置' }}
         </button>
       </div>
     </div>

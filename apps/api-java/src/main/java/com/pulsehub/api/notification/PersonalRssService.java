@@ -1,6 +1,7 @@
 package com.pulsehub.api.notification;
 
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -12,12 +13,15 @@ import com.pulsehub.api.domain.UserDocument;
 import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.UserRepository;
+import com.pulsehub.api.service.ComplianceLexiconService;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +39,24 @@ public class PersonalRssService {
     private final DeliveryLogRepository deliveryLogRepository;
     private final EventRepository eventRepository;
     private final PulseHubProperties properties;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public PersonalRssService(
+            UserRepository userRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            PulseHubProperties properties,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                userRepository,
+                deliveryLogRepository,
+                eventRepository,
+                properties,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public PersonalRssService(
             UserRepository userRepository,
@@ -42,10 +64,21 @@ public class PersonalRssService {
             EventRepository eventRepository,
             PulseHubProperties properties
     ) {
+        this(userRepository, deliveryLogRepository, eventRepository, properties, (ComplianceLexiconService) null);
+    }
+
+    public PersonalRssService(
+            UserRepository userRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.userRepository = userRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
         this.properties = properties;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public String renderPersonalRss(String rssToken) {
@@ -86,6 +119,9 @@ public class PersonalRssService {
             }
         }
 
+        DynamicRulesSnapshot rules = complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
         String webBaseUrl = properties.webBaseUrl();
         String selfUrl = properties.publicBaseUrl() + "/api/v1/rss/" + escapeXml(user.rssToken()) + ".xml";
 
@@ -93,7 +129,7 @@ public class PersonalRssService {
         xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         xml.append("<rss version=\"2.0\">\n");
         xml.append("  <channel>\n");
-        xml.append("    <title>").append(escapeXml("PulseHub 个人主题雷达 - " + safeDisplayName(user))).append("</title>\n");
+        xml.append("    <title>").append(escapeXml("PulseHub 个人主题雷达 - " + safeDisplayName(user, rules))).append("</title>\n");
         xml.append("    <link>").append(escapeXml(webBaseUrl)).append("</link>\n");
         xml.append("    <description>").append(escapeXml("PulseHub 脉络智汇个人主题雷达精选事件与多源客观综述")).append("</description>\n");
         xml.append("    <language>zh-cn</language>\n");
@@ -102,7 +138,7 @@ public class PersonalRssService {
 
         for (Map.Entry<String, DeliveryLogDocument> entry : uniqueByEvent.entrySet()) {
             EventDocument event = passedMap.get(entry.getKey());
-            if (event == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(event.title(), event.summaryLead())) {
+            if (event == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, event.title(), event.summaryLead())) {
                 continue;
             }
             DeliveryLogDocument delivery = entry.getValue();
@@ -118,7 +154,8 @@ public class PersonalRssService {
                     ? cleanedSummary
                     : "点击查看该事件的多源报道与时间线进展。";
             String safeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title());
-            String description = "[" + (delivery.radarName() != null ? delivery.radarName() : "主题雷达") + "] " + summary;
+            String safeRadarName = safeRadarName(delivery.radarName(), rules);
+            String description = "[" + safeRadarName + "] " + summary;
 
             xml.append("    <item>\n");
             xml.append("      <title>").append(escapeXml(safeTitle)).append("</title>\n");
@@ -135,10 +172,19 @@ public class PersonalRssService {
         return xml.toString();
     }
 
-    private static String safeDisplayName(UserDocument user) {
-        return (user.displayName() != null && !user.displayName().isBlank())
-                ? user.displayName()
-                : "订阅源";
+    private static String safeDisplayName(UserDocument user, DynamicRulesSnapshot rules) {
+        String raw = user.displayName();
+        if (raw == null || raw.isBlank() || BuiltInSensitiveWordGuard.hasHardBlockSignal(raw, rules)) {
+            return "订阅源";
+        }
+        return BuiltInSensitiveWordGuard.sanitizeLeaderNames(raw);
+    }
+
+    private static String safeRadarName(String raw, DynamicRulesSnapshot rules) {
+        if (raw == null || raw.isBlank() || BuiltInSensitiveWordGuard.hasHardBlockSignal(raw, rules)) {
+            return "主题雷达";
+        }
+        return BuiltInSensitiveWordGuard.sanitizeLeaderNames(raw);
     }
 
     public static String escapeXml(String input) {

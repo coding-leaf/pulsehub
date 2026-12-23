@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { useEscapeKey } from '@/composables/useEscapeKey';
+import PhDialog from '@/components/common/PhDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { blockAdminEvent } from '@/services/admin';
 import {
@@ -93,19 +93,17 @@ async function confirmBlockEvent(): Promise<void> {
   }
 }
 
-useEscapeKey(closeModal, () => props.open && !submitting.value);
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-    role="dialog"
-    aria-modal="true"
-    :aria-labelledby="`${idPrefix}-title`"
-    @click.self="closeModal"
+  <PhDialog
+    :open="open"
+    mode="modal"
+    :labelled-by="`${idPrefix}-title`"
+    :disabled-close="submitting"
+    panel-class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl"
+    @close="closeModal"
   >
-    <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
       <div class="flex items-start justify-between gap-3">
         <div>
           <h3 :id="`${idPrefix}-title`" class="text-base font-semibold text-[var(--ph-text)]">
@@ -153,7 +151,7 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
             :id="`${idPrefix}-reason`"
             v-model="selectedReason"
             :disabled="submitting"
-            class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
           >
             <option v-for="opt in ADMIN_BLOCK_REASON_OPTIONS" :key="opt.value" :value="opt.value">
               {{ opt.label }}
@@ -181,7 +179,7 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
             maxlength="200"
             :disabled="submitting"
             :placeholder="notePlaceholder"
-            class="mt-1.5 w-full resize-none rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input mt-1.5 w-full resize-none rounded-xl px-3 py-2 text-xs placeholder:text-[var(--ph-text-muted)]"
           />
         </div>
 
@@ -205,12 +203,11 @@ useEscapeKey(closeModal, () => props.open && !submitting.value);
           <button
             type="submit"
             :disabled="submitting"
-            class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55"
+            class="rounded-xl bg-[var(--ph-danger)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-danger)] transition-opacity hover:opacity-90 disabled:opacity-55"
           >
             {{ submitting ? '正在执行下架...' : '确认不可逆下架' }}
           </button>
         </div>
       </form>
-    </div>
-  </div>
+  </PhDialog>
 </template>

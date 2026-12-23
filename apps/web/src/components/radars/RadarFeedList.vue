@@ -42,8 +42,22 @@ const channelsStore = useChannelsStore();
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <span
+              v-if="item.alert_type === 'evolution_update'"
+              :title="item.alert_reason || undefined"
+              class="rounded-md bg-[var(--ph-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-accent)]"
+            >
+              进展更新
+            </span>
+            <span
+              v-else-if="item.alert_type === 'heat_spike'"
+              :title="item.alert_reason || undefined"
+              class="rounded-md bg-[var(--ph-warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-warning)]"
+            >
+              热度异动
+            </span>
+            <span
               v-if="item.is_new"
-              class="rounded-md bg-[var(--ph-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-white dark:text-[#0f1414]"
+              class="rounded-md bg-[var(--ph-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ph-on-accent)]"
             >
               新进展
             </span>
@@ -67,6 +81,13 @@ const channelsStore = useChannelsStore();
           >
             {{ item.title }}
           </RouterLink>
+
+          <p
+            v-if="item.alert_reason"
+            class="mt-1.5 text-[11px] text-[var(--ph-text-muted)]"
+          >
+            {{ item.alert_reason }}
+          </p>
 
           <p
             v-if="item.summary_lead"

@@ -179,7 +179,7 @@ def test_compute_hybrid_score_gates_and_fusion() -> None:
     )
     assert wrong_channel.matched is False
 
-    # Case-insensitive dedup + hybrid boost (2 terms -> lex=0.85, sem=0.75 -> 0.905)
+    # Case-insensitive dedup + entity-first weighting (1 entity + 1 kw -> raw_lex=0.82, sem=0.75 -> 0.878)
     hit = compute_hybrid_score(
         radar,
         {
@@ -191,9 +191,9 @@ def test_compute_hybrid_score_gates_and_fusion() -> None:
         semantic_score=0.75,
     )
     assert hit.matched is True
-    assert hit.matched_terms == ["C919", "中广核"]
-    assert hit.lexical_score == 0.85
-    assert hit.score == 0.905
+    assert hit.matched_terms == ["中广核", "C919"]
+    assert hit.lexical_score == 0.82
+    assert hit.score == 0.878
 
     # Pure cross-language semantic match with 0 lexical terms
     semantic_only = compute_hybrid_score(
@@ -268,7 +268,7 @@ def test_sync_radar_rule_upsert_backfill_top5_disable_and_delete() -> None:
     expected_pid = radar_point_id(radar_payload["radar_id"])
     assert outcome.action == "upserted"
     assert outcome.point_id == expected_pid
-    assert outcome.matches_published == 5
+    assert outcome.matches_published == 7
 
     # Qdrant point + Mongo qdrant_point_id updated
     assert expected_pid in stores.qdrant.points["radars_vec"]
@@ -276,9 +276,9 @@ def test_sync_radar_rule_upsert_backfill_top5_disable_and_delete() -> None:
     assert db_radar is not None
     assert db_radar["qdrant_point_id"] == expected_pid
 
-    # Top 5 backfill published, never blocked/pending/expired
+    # All 7 safe ready events published (top-10 cap in Slice 2), never blocked/pending/expired
     published = stores.redis.streams.get(STREAM_RADAR_MATCHES, [])
-    assert len(published) == 5
+    assert len(published) == 7
     matched_event_ids = set()
     for _eid, fields in published:
         env = StreamEnvelope.from_redis_fields(fields)
@@ -728,30 +728,35 @@ def test_slice9_pce_anti_cases_and_semantic_gated_scoring() -> None:
             assert res.matched_terms == []
             assert res.score == 0.0
 
-    # Single keyword with low/zero semantic score -> capped at 0.50 -> rejected
+    # Single keyword with low semantic score (< 0.30) -> capped at 0.48 -> rejected
     pce_event = {
         "channel_key": "business_industry",
         "title": "最新报告提及PCE指标",
         "summary_lead": "短期数据波动。",
         "safety_status": "passed",
     }
-    for low_sem in (0.0, 0.1, 0.44):
+    for low_sem in (0.0, 0.1, 0.29):
         low_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=low_sem)
         assert low_res.matched_terms == ["PCE"]
-        assert low_res.score == 0.50
+        assert low_res.score == 0.48
         assert low_res.matched is False
 
-    # Single keyword with sem >= 0.45 -> boosted by +0.12 (0.45 -> 0.57; 0.55 -> 0.67 matches)
-    edge_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.45)
-    assert edge_res.score == 0.57
-    assert edge_res.matched is False
+    # Single keyword with mid semantic score [0.30, 0.38) -> sem + 0.10 (still below 0.62)
+    mid_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.35)
+    assert mid_res.score == 0.45
+    assert mid_res.matched is False
+
+    # Single keyword with sem >= 0.38 -> max(sem + 0.14, 0.64) matches!
+    edge_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.38)
+    assert edge_res.score == 0.64
+    assert edge_res.matched is True
 
     boosted_res = compute_hybrid_score(pce_radar, pce_event, semantic_score=0.55)
     assert boosted_res.matched_terms == ["PCE"]
-    assert boosted_res.score == 0.67
+    assert boosted_res.score == 0.69
     assert boosted_res.matched is True
 
-    # 2+ keywords with vector_available=True and sem=0.1 (< 0.35) -> capped at 0.58 -> rejected
+    # 2+ keywords with vector_available=True and sem=0.1 (< 0.25) -> capped at 0.56 -> rejected
     multi_radar = {
         "radar_id": "rad_multi",
         "user_id": "usr_1",
@@ -771,21 +776,21 @@ def test_slice9_pce_anti_cases_and_semantic_gated_scoring() -> None:
         multi_radar, two_kw_event, semantic_score=0.1, vector_available=True
     )
     assert gated_multi.matched_terms == ["PCE", "美联储"]
-    assert gated_multi.score == 0.58
+    assert gated_multi.score == 0.56
     assert gated_multi.matched is False
 
-    # Same 2+ keywords under vector_available=False fallback -> allowed (0.85)
+    # Same 2+ keywords under vector_available=False fallback -> allowed (0.82)
     fallback_multi = compute_hybrid_score(
         multi_radar, two_kw_event, semantic_score=0.0, vector_available=False
     )
-    assert fallback_multi.score == 0.85
+    assert fallback_multi.score == 0.82
     assert fallback_multi.matched is True
 
-    # Same 2+ keywords with vector_available=True and sem >= 0.35 -> matches
+    # Same 2+ keywords with vector_available=True and sem >= 0.25 -> matches (0.76)
     confirmed_multi = compute_hybrid_score(
         multi_radar, two_kw_event, semantic_score=0.35, vector_available=True
     )
-    assert confirmed_multi.score == 0.85
+    assert confirmed_multi.score == 0.76
     assert confirmed_multi.matched is True
 
 
@@ -886,15 +891,17 @@ def test_match_event_against_radars_end_to_end_pce_and_vector_gating() -> None:
     assert xiaomi_report.matched_count == 0
 
     # Orthogonal event with 2 coincidental keywords:
-    # rad_pce_synced HAS qdrant_point_id -> vector_available=True & sem=0.0 < 0.35 -> blocked (0.58)!
-    # rad_pce_unindexed only has 1 valid keyword ("PCE") -> capped at 0.50 -> blocked!
+    # rad_pce_synced HAS qdrant_point_id -> vector_available=True & sem=0.0 < 0.25 -> blocked (0.56)!
+    # rad_pce_unindexed has NO qdrant_point_id -> degraded lexical-only mode, valid keyword "PCE" -> 0.64 matches!
     orth_report = match_event_against_radars(
         stores, "evt_unrelated_2kw_orthogonal", embedder=_MacroEmbedder()
     )
-    assert orth_report.matched_count == 0
+    orth_ids = {m["radar_id"] for m in orth_report.matches}
+    assert "rad_pce_synced" not in orth_ids
+    assert orth_ids == {"rad_pce_unindexed"}
 
-    # Genuine Fed/PCE event matches synced radar cleanly
+    # Genuine Fed/PCE event matches synced radar cleanly (plus unindexed degraded lexical match on PCE)
     real_report = match_event_against_radars(stores, "evt_pce_real", embedder=_MacroEmbedder())
-    assert real_report.matched_count == 1
-    assert real_report.matches[0]["radar_id"] == "rad_pce_synced"
-    assert real_report.matches[0]["matched_terms"] == ["PCE", "美联储"]
+    real_by_id = {m["radar_id"]: m for m in real_report.matches}
+    assert "rad_pce_synced" in real_by_id
+    assert real_by_id["rad_pce_synced"]["matched_terms"] == ["PCE", "美联储"]

@@ -78,6 +78,7 @@ class SummaryOutcome(BaseModel):
     reason: str = ""
     citations_kept: int = 0
     citations_stripped: int = 0
+    evolution_version: int = 1
 
 
 def _select_diverse_articles(
@@ -275,6 +276,12 @@ def _persist_ready_event(
     ref_now: datetime,
     trace_id: str,
 ) -> None:
+    article_count = int(cluster.get("article_count") or len(articles))
+    distinct_sources = int(
+        cluster.get("distinct_sources")
+        or len({a.get("source_id") for a in articles if a.get("source_id")})
+    )
+    evolution_version = max(1, int(cluster.get("evolution_version") or 1))
     event_doc = {
         "event_id": cluster_id,
         "cluster_id": cluster_id,
@@ -288,11 +295,11 @@ def _persist_ready_event(
         "timeline": timeline,
         "citations": citations,
         "source_names": list(cluster.get("source_names") or []),
-        "article_count": int(cluster.get("article_count") or len(articles)),
-        "distinct_sources": int(
-            cluster.get("distinct_sources")
-            or len({a.get("source_id") for a in articles if a.get("source_id")})
-        ),
+        "article_count": article_count,
+        "distinct_sources": distinct_sources,
+        "evolution_version": evolution_version,
+        "last_summarized_article_count": article_count,
+        "last_summarized_source_count": distinct_sources,
         "safety_status": "passed",
         "no_investment_advice_checked": True,
         "heat_score": float(cluster.get("heat_score") or 0.0),
@@ -301,7 +308,13 @@ def _persist_ready_event(
         "schema_version": CURRENT_SCHEMA_VERSION,
     }
     stores.events.update_one({"event_id": cluster_id}, {"$set": event_doc}, upsert=True)
-    cluster_update: dict[str, Any] = {"summary_status": "ready", "updated_at": ref_now}
+    cluster_update: dict[str, Any] = {
+        "summary_status": "ready",
+        "evolution_version": evolution_version,
+        "last_summarized_article_count": article_count,
+        "last_summarized_source_count": distinct_sources,
+        "updated_at": ref_now,
+    }
     if cover_image_url:
         cluster_update["cover_image_url"] = cover_image_url
     stores.event_clusters.update_one(
@@ -393,13 +406,14 @@ def summarize_cluster(
         if not selected:
             return _fail("no_eligible_articles")
 
+        db = getattr(stores, "mongo_db", None)
         corpus, lookup, source_ids_by_cite = build_numbered_corpus(selected)
-        corpus_hard_match = find_hard_block_match(corpus)
+        corpus_hard_match = find_hard_block_match(corpus, db=db)
         if corpus_hard_match is not None:
             return _block(
                 f"stage2_hard_block:{corpus_hard_match.category}:{corpus_hard_match.term}"
             )
-        if has_investment_advice_signal(corpus):
+        if has_investment_advice_signal(corpus, db=db):
             return _block("stage2_local_investment_advice_blocked")
 
         settings = getattr(stores, "settings", None) or WorkerSettings()
@@ -454,12 +468,12 @@ def summarize_cluster(
             str(parsed.get("title") or cluster.get("representative_title") or "")
         )
         raw_summary_lead = strip_inline_citations(str(parsed.get("summary_lead") or ""))
-        out_hard_match = find_hard_block_match(f"{raw_title}\n{raw_summary_lead}")
+        out_hard_match = find_hard_block_match(f"{raw_title}\n{raw_summary_lead}", db=db)
         if out_hard_match is not None:
             return _block(
                 f"stage2_output_hard_block:{out_hard_match.category}:{out_hard_match.term}"
             )
-        if has_investment_advice_signal(f"{raw_title}\n{raw_summary_lead}"):
+        if has_investment_advice_signal(f"{raw_title}\n{raw_summary_lead}", db=db):
             return _block("stage2_output_investment_advice_blocked")
 
         metrics, mosaic, timeline, citations, stripped = audit_summary_items(
@@ -475,12 +489,18 @@ def summarize_cluster(
                     f"{m.get('label', '')} {m.get('value', '')} {m.get('context', '')}"
                     for m in metrics
                 ),
-                *(str(s.get("angle") or "") for s in mosaic),
+                *(f"{s.get('source_name', '')} {s.get('angle', '')}" for s in mosaic),
                 *(str(t.get("fact") or "") for t in timeline),
             ]
         )
-        if has_hard_block_signal(items_text):
+        citations_text = "\n".join(
+            f"{c.get('source_name', '')} {c.get('title', '')} {c.get('verbatim_quote', '')}"
+            for c in citations
+        )
+        if has_hard_block_signal(f"{items_text}\n{citations_text}", db=db):
             return _block("stage2_items_hard_block_blocked")
+        if has_investment_advice_signal(items_text, db=db):
+            return _block("stage2_items_investment_advice_blocked")
 
         title, summary_lead = _sanitize_summary_payload(
             raw_title, raw_summary_lead, metrics, mosaic, timeline, citations
@@ -508,6 +528,7 @@ def summarize_cluster(
             safety_status="passed",
             citations_kept=len(citations),
             citations_stripped=stripped,
+            evolution_version=max(1, int(cluster.get("evolution_version") or 1)),
         )
     finally:
         _release_lock(stores.redis, lock_key, lock_token)

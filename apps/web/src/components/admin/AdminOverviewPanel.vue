@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchAdminSafetyStats, resetAdminAiBudgetCircuit } from '@/services/admin';
 import type { AdminOverviewPayload, AdminSafetyStatsPayload } from '@/types/admin';
@@ -145,7 +146,7 @@ defineExpose({ reload, loading: safetyLoading });
               :class="[
                 'rounded-md px-2 py-0.5 text-[11px] font-medium',
                 aiEmergencyStop
-                  ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                  ? 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]'
                   : aiCircuitOpen
                     ? 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]'
                     : 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
@@ -265,19 +266,23 @@ defineExpose({ reload, loading: safetyLoading });
         <div class="h-28 animate-pulse rounded-lg bg-[var(--ph-surface-subtle)]" />
       </div>
 
-      <div
+      <PhStateCard
         v-else-if="safetyError && !safetyStats"
-        class="mt-4 rounded-lg border border-[var(--ph-border)] p-6 text-center"
+        variant="error"
+        :title="safetyError"
+        compact
+        class="mt-4"
       >
-        <p class="text-xs text-[var(--ph-text-secondary)]">{{ safetyError }}</p>
-        <button
-          type="button"
-          class="mt-3 rounded-lg border border-[var(--ph-border-strong)] px-3 py-1 text-xs text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]"
-          @click="loadSafetyStats"
-        >
-          重试
-        </button>
-      </div>
+        <template #actions>
+          <button
+            type="button"
+            class="ph-btn ph-btn-secondary rounded-lg px-3 py-1 text-xs"
+            @click="loadSafetyStats"
+          >
+            重试
+          </button>
+        </template>
+      </PhStateCard>
 
       <div v-else-if="safetyStats" class="mt-4 space-y-5">
         <div class="grid gap-3 sm:grid-cols-3">

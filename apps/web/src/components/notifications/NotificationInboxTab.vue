@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import PaginationBar from '@/components/common/PaginationBar.vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
+import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
   fetchNotifications,
@@ -43,6 +45,11 @@ const markingAll = ref(false);
 const retryingDeliveryId = ref<string | null>(null);
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
+
+const scopeTabs: PhTabItem[] = [
+  { key: 'in_app', label: '站内收件箱' },
+  { key: 'external', label: '外部推送异常' },
+];
 
 function resolveDeliveryChannelLabel(channelType?: string): string {
   if (!channelType) return '外部渠道';
@@ -174,46 +181,20 @@ onMounted(() => {
     <!-- Filters Bar -->
     <div class="ph-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
       <div class="flex flex-wrap items-center gap-3">
-        <div
-          role="tablist"
-          aria-label="消息类型筛选"
-          class="inline-flex items-center rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface-recessed)] p-0.5 text-xs"
-        >
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="channelScope === 'in_app'"
-            :class="[
-              'rounded-md px-2.5 py-1 transition-colors',
-              channelScope === 'in_app'
-                ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-text)] ring-1 ring-[var(--ph-border-strong)]'
-                : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-            ]"
-            @click="switchChannelScope('in_app')"
-          >
-            站内收件箱
-          </button>
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="channelScope === 'external'"
-            :class="[
-              'rounded-md px-2.5 py-1 transition-colors',
-              channelScope === 'external'
-                ? 'bg-[var(--ph-surface-elevated)] font-semibold text-[var(--ph-text)] ring-1 ring-[var(--ph-border-strong)]'
-                : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-            ]"
-            @click="switchChannelScope('external')"
-          >
-            外部推送异常
-          </button>
-        </div>
+        <PhTabs
+          :model-value="channelScope"
+          :tabs="scopeTabs"
+          ariaLabel="消息类型筛选"
+          id-prefix="inbox-scope"
+          size="sm"
+          @update:model-value="(key) => switchChannelScope(key as ChannelScopeFilter)"
+        />
 
         <label class="flex items-center gap-2 text-xs text-[var(--ph-text-secondary)]">
           <span>按雷达筛选</span>
           <select
             v-model="selectedRadarId"
-            class="rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-2.5 py-1 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input rounded-lg px-2.5 py-1 text-xs"
             @change="handleFilterChange"
           >
             <option value="">全部雷达</option>
@@ -244,54 +225,58 @@ onMounted(() => {
         class="rounded-lg border border-[var(--ph-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
         @click="handleMarkAllRead"
       >
-        {{ markingAll ? '处理中...' : '全部标为已读' }}
+        {{ markingAll ? '处理中…' : '全部标为已读' }}
       </button>
     </div>
 
     <!-- Loading -->
-    <div v-if="hitsLoading" class="space-y-3" aria-busy="true">
-      <div v-for="idx in 3" :key="idx" class="ph-card h-28 animate-pulse rounded-xl p-5">
-        <div class="h-4 w-2/3 rounded bg-[var(--ph-surface-subtle)]" />
-        <div class="mt-3 h-3 w-full rounded bg-[var(--ph-surface-subtle)]" />
+    <div
+      :id="`inbox-scope-panel-${channelScope}`"
+      role="tabpanel"
+      :aria-labelledby="`inbox-scope-tab-${channelScope}`"
+    >
+      <div v-if="hitsLoading" class="space-y-3" aria-busy="true">
+        <div v-for="idx in 3" :key="idx" class="ph-card h-28 animate-pulse rounded-xl p-5">
+          <div class="h-4 w-2/3 rounded bg-[var(--ph-surface-subtle)]" />
+          <div class="mt-3 h-3 w-full rounded bg-[var(--ph-surface-subtle)]" />
+        </div>
       </div>
-    </div>
 
-    <!-- Error -->
-    <div v-else-if="hitsError" class="ph-card rounded-xl p-8 text-center">
-      <p class="text-sm font-medium text-[var(--ph-text)]">{{ hitsError }}</p>
-      <button
-        type="button"
-        class="mt-4 rounded-xl border border-[var(--ph-border-strong)] px-4 py-2 text-xs font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
-        @click="loadNotifications"
-      >
-        重新加载
-      </button>
-    </div>
+      <!-- Error -->
+      <PhStateCard v-else-if="hitsError" variant="error" :title="hitsError">
+        <template #actions>
+          <button
+            type="button"
+            class="ph-btn ph-btn-secondary"
+            @click="loadNotifications"
+          >
+            重新加载
+          </button>
+        </template>
+      </PhStateCard>
 
-    <!-- Empty -->
-    <div v-else-if="notifications.length === 0" class="ph-card rounded-2xl p-10 text-center">
-      <h2 class="text-base font-semibold text-[var(--ph-text)]">
-        {{
+      <!-- Empty -->
+      <PhStateCard
+        v-else-if="notifications.length === 0"
+        variant="empty"
+        :title="
           channelScope === 'external'
             ? '暂无外部推送异常记录'
             : unreadOnly
               ? '暂无未读命中消息'
               : '暂无雷达命中记录'
-        }}
-      </h2>
-      <p class="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--ph-text-secondary)]">
-        {{
+        "
+        :description="
           channelScope === 'external'
             ? '当前所有外部通知渠道推送正常，若飞书、钉钉、企微或邮箱出现投递失败，可在此一键重试。'
             : unreadOnly
               ? '所有已收到的雷达提醒均已处理完毕，可取消“仅看未读”查看历史记录。'
               : '当有新的多源事件符合你的雷达规则时，命中消息会第一时间展示在这里。'
-        }}
-      </p>
-    </div>
+        "
+      />
 
-    <!-- Message List -->
-    <div v-else class="space-y-2.5">
+      <!-- Message List -->
+      <div v-else class="space-y-2.5">
       <article
         v-for="item in notifications"
         :key="item.delivery_id"
@@ -326,6 +311,20 @@ onMounted(() => {
             >
               {{ resolveDeliveryChannelLabel(item.channel_type) }}
             </span>
+            <span
+              v-if="item.alert_type === 'evolution_update'"
+              :title="item.alert_reason || undefined"
+              class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 font-semibold text-[var(--ph-accent)]"
+            >
+              进展更新
+            </span>
+            <span
+              v-else-if="item.alert_type === 'heat_spike'"
+              :title="item.alert_reason || undefined"
+              class="rounded-md bg-[var(--ph-warning-soft)] px-2 py-0.5 font-semibold text-[var(--ph-warning)]"
+            >
+              热度异动
+            </span>
             <span>{{ channelsStore.resolveLabel(item.channel_key) }}</span>
             <span class="ph-tabular">匹配度 {{ Math.round(item.match_score * 100) }}%</span>
             <span
@@ -346,12 +345,19 @@ onMounted(() => {
         >
           <button
             type="button"
-            class="text-left hover:text-[var(--ph-accent)] focus:outline-none focus-visible:underline"
+            class="ph-focus-safe text-left hover:text-[var(--ph-accent)] focus-visible:underline"
             @click.stop="handleOpenEvent(item)"
           >
             {{ item.event_title }}
           </button>
         </h2>
+
+        <p
+          v-if="item.alert_reason && channelScope === 'in_app'"
+          class="mt-1.5 text-[11px] text-[var(--ph-accent)]"
+        >
+          {{ item.alert_reason }}
+        </p>
 
         <p
           v-if="channelScope === 'external' && item.error_message"
@@ -421,6 +427,7 @@ onMounted(() => {
         :loading="hitsLoading"
         @change="goToPage"
       />
+      </div>
     </div>
   </section>
 </template>

@@ -226,6 +226,7 @@ onMounted(() => {
 
       <div
         v-else-if="channelsError"
+        role="alert"
         class="mt-4 rounded-xl bg-[var(--ph-danger-soft)] px-4 py-3 text-xs text-[var(--ph-danger)]"
       >
         {{ channelsError }}
@@ -297,14 +298,14 @@ onMounted(() => {
                 class="rounded-lg border border-[var(--ph-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
                 @click="handleTestChannel(ch)"
               >
-                {{ testingChannelId === ch.channel_config_id ? '发送中...' : '发送测试' }}
+                {{ testingChannelId === ch.channel_config_id ? '发送中…' : '发送测试' }}
               </button>
 
               <template v-if="confirmDeleteChannelId === ch.channel_config_id">
                 <button
                   type="button"
                   :disabled="deletingChannelId === ch.channel_config_id"
-                  class="rounded-lg bg-[var(--ph-danger)] px-2.5 py-1 text-xs font-medium text-white hover:opacity-90"
+                  class="rounded-lg bg-[var(--ph-danger)] px-2.5 py-1 text-xs font-medium text-[var(--ph-on-danger)] hover:opacity-90"
                   @click="handleDeleteChannel(ch)"
                 >
                   确认
@@ -334,9 +335,6 @@ onMounted(() => {
     <!-- Add External Channel Form -->
     <article class="ph-card rounded-xl p-5">
       <h2 class="text-base font-semibold text-[var(--ph-text)]">添加推送渠道</h2>
-      <p class="mt-1 text-xs text-[var(--ph-text-secondary)]">
-        支持飞书、钉钉、企微群机器人与个人电子邮箱，配置地址将加密保存并自动脱敏展示
-      </p>
 
       <div
         v-if="channelFormError"
@@ -401,7 +399,7 @@ onMounted(() => {
               type="text"
               maxlength="50"
               placeholder="例如：研发群通知"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
             />
           </div>
 
@@ -419,7 +417,7 @@ onMounted(() => {
               maxlength="512"
               required
               :placeholder="selectedTypeMeta.placeholder"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
             />
           </div>
         </div>
@@ -431,9 +429,9 @@ onMounted(() => {
           <button
             type="submit"
             :disabled="creatingChannel"
-            class="shrink-0 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
+            class="shrink-0 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60"
           >
-            {{ creatingChannel ? '添加中...' : '添加渠道' }}
+            {{ creatingChannel ? '添加中…' : '添加渠道' }}
           </button>
         </div>
       </form>

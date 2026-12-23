@@ -1,9 +1,13 @@
 import { requestApi, requestVoid } from '@/services/api';
 import type {
+  RadarDigestArchivePayload,
   RadarDigestDeliverPayload,
   RadarDigestPayload,
   RadarItem,
   RadarPatchRequest,
+  RadarPreviewPayload,
+  RadarPreviewRequest,
+  RadarTemplateListPayload,
   RadarTrackFromEventPayload,
   RadarUpsertRequest,
   RadarWorkspacePayload,
@@ -68,6 +72,16 @@ export async function generateRadarDigest(
   });
 }
 
+export async function fetchRadarDigests(
+  radarId: string,
+  limit = 20,
+): Promise<RadarDigestArchivePayload> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  return requestApi<RadarDigestArchivePayload>(
+    `/api/v1/radars/${encodeURIComponent(radarId)}/digests?${params.toString()}`,
+  );
+}
+
 export async function deliverRadarDigest(radarId: string): Promise<RadarDigestDeliverPayload> {
   return requestApi<RadarDigestDeliverPayload>(
     `/api/v1/radars/${encodeURIComponent(radarId)}/digest/deliver`,
@@ -75,4 +89,15 @@ export async function deliverRadarDigest(radarId: string): Promise<RadarDigestDe
       method: 'POST',
     },
   );
+}
+
+export async function fetchRadarTemplates(): Promise<RadarTemplateListPayload> {
+  return requestApi<RadarTemplateListPayload>('/api/v1/radars/templates');
+}
+
+export async function previewRadarRule(payload: RadarPreviewRequest): Promise<RadarPreviewPayload> {
+  return requestApi<RadarPreviewPayload>('/api/v1/radars/preview', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

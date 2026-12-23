@@ -242,18 +242,61 @@ def run_once(
                     stage2_ready += 1
                     if outcome.safety_status == "passed":
                         try:
-                            match_event_against_radars(
-                                stores,
-                                cluster["cluster_id"],
-                                embedder=embedder,
-                                trace_id=eff_trace_id,
-                            )
+                            if outcome.evolution_version > 1:
+                                match_event_against_radars(
+                                    stores,
+                                    cluster["cluster_id"],
+                                    embedder=embedder,
+                                    trace_id=eff_trace_id,
+                                    alert_type="evolution_update",
+                                    evolution_version=outcome.evolution_version,
+                                    alert_reason=(
+                                        f"新增多源进展，事件更新至第 {outcome.evolution_version} 版"
+                                    ),
+                                )
+                            else:
+                                match_event_against_radars(
+                                    stores,
+                                    cluster["cluster_id"],
+                                    embedder=embedder,
+                                    trace_id=eff_trace_id,
+                                )
                         except Exception as exc:
                             logger.warning(
                                 "radar matching failed after stage2 summary for %s: %s",
                                 cluster["cluster_id"],
                                 exc,
                             )
+
+        # Trigger heat_spike alerts for already-ready passed clusters jumping >= 25 and reaching >= 70.
+        spike_clusters = list(
+            stores.event_clusters.find(
+                {
+                    "safety_status": "passed",
+                    "summary_status": "ready",
+                    "heat_spike_delta": {"$gte": 25.0},
+                    "heat_score": {"$gte": 70.0},
+                }
+            )
+        )
+        for spike in spike_clusters:
+            spike_cid = spike["cluster_id"]
+            spike_heat = int(float(spike.get("heat_score") or 0.0))
+            try:
+                match_event_against_radars(
+                    stores,
+                    spike_cid,
+                    embedder=embedder,
+                    trace_id=eff_trace_id,
+                    alert_type="heat_spike",
+                    alert_reason=f"热度骤升至 {spike_heat}，多源密集关注",
+                )
+                stores.event_clusters.update_one(
+                    {"cluster_id": spike_cid},
+                    {"$set": {"heat_spike_delta": 0.0}},
+                )
+            except Exception as exc:
+                logger.warning("heat_spike alert failed for %s: %s", spike_cid, exc)
 
     ok_sources = sum(1 for s in source_stats if s.status == "succeeded")
     if target_source_id is not None and not source_stats:

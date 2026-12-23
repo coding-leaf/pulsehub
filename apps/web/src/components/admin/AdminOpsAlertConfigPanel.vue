@@ -601,7 +601,7 @@ defineExpose({
           <button
             type="submit"
             :disabled="!isDirty || saving"
-            class="rounded-xl bg-[var(--ph-accent)] px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
+            class="rounded-xl bg-[var(--ph-accent)] px-4 py-1.5 text-xs font-medium text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
           >
             {{ saving ? '保存中...' : '保存配置' }}
           </button>

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from datetime import datetime
 from typing import Any
 
@@ -19,6 +18,7 @@ from pulsehub_worker.ai.llm_client import (
 )
 from pulsehub_worker.ai.sensitive_guard import (
     find_hard_block_match,
+    find_investment_advice_matches,
     sanitize_leader_names,
 )
 from pulsehub_worker.config import WorkerSettings
@@ -26,16 +26,6 @@ from pulsehub_worker.storage.seeds import DEFAULT_CHANNEL_POLICIES
 from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
-
-_INVESTMENT_ADVICE_RE = re.compile(
-    r"(?:"
-    r"买入评级|增持评级|卖出评级|强烈推荐买入|建议买入|推荐买入|个股推荐|"
-    r"目标价|目标股价|涨停板|抄底|重仓|黑马股|牛股|妖股|荐股|诊股|"
-    r"(?:买入|推荐|增持|建仓).{0,10}(?:\d{6}|[A-Z]{2,5})|"
-    r"buy\s+rating|strong\s+buy|price\s+target|stock\s+pick|recommend\s+buying"
-    r")",
-    re.IGNORECASE,
-)
 
 _STAGE1_SYSTEM_PROMPT = """你是 PulseHub 合规与频道门控审核器。你必须严格遵守以下规则：
 1. 只输出合法 JSON 对象，格式为：
@@ -55,11 +45,11 @@ class ScreenStats(BaseModel):
     deferred: int = 0
 
 
-def has_investment_advice_signal(text: str) -> bool:
-    """Detect explicit investment-advice or stock-recommendation signals."""
+def has_investment_advice_signal(text: str, db: Any | None = None) -> bool:
+    """Detect explicit investment-advice or stock-recommendation signals (normalized)."""
     if not text:
         return False
-    return bool(_INVESTMENT_ADVICE_RE.search(text))
+    return bool(find_investment_advice_matches(text, db=db))
 
 
 def apply_blocked_sink(
@@ -124,14 +114,46 @@ def _load_channel_policies(stores: Any) -> dict[str, dict[str, bool]]:
     return policies or dict(DEFAULT_CHANNEL_POLICIES)
 
 
-def _cluster_text_sample(stores: Any, cluster: dict[str, Any]) -> str:
+def _stores_db(stores: Any) -> Any | None:
+    return getattr(stores, "mongo_db", None)
+
+
+def _cluster_text_sample(stores: Any, cluster: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     parts = [str(cluster.get("representative_title") or "")]
     article_ids = list(cluster.get("article_ids") or [])
+    articles: list[dict[str, Any]] = []
     if article_ids:
         for doc in stores.raw_articles.find({"article_id": {"$in": article_ids}}):
+            articles.append(doc)
             parts.append(str(doc.get("title") or ""))
-            parts.append(str(doc.get("summary") or "")[:200])
-    return "\n".join(p for p in parts if p)
+            parts.append(str(doc.get("summary") or ""))
+            parts.append(str(doc.get("content_clean") or "")[:4000])
+    return "\n".join(p for p in parts if p), articles
+
+
+def _format_cluster_llm_line(
+    cid: str,
+    cluster: dict[str, Any],
+    articles: list[dict[str, Any]],
+) -> str:
+    rep_title = str(cluster.get("representative_title") or "")
+    secondary_titles: list[str] = []
+    excerpt = ""
+    for doc in articles:
+        t = str(doc.get("title") or "").strip()
+        if t and t != rep_title.strip() and t not in secondary_titles:
+            secondary_titles.append(t)
+        if not excerpt:
+            candidate = str(doc.get("summary") or doc.get("content_clean") or "").strip()
+            if candidate:
+                excerpt = candidate.replace("\n", " ")[:300]
+    sec_part = f" | related_titles=[{' / '.join(secondary_titles[:3])}]" if secondary_titles else ""
+    exc_part = f" | excerpt={excerpt}" if excerpt else ""
+    return (
+        f"- cluster_id={cid} | default_channel={cluster.get('channel_key')} "
+        f"| sources=[{', '.join(cluster.get('source_names') or cluster.get('source_ids') or [])}] "
+        f"| title={rep_title}{sec_part}{exc_part}"
+    )
 
 
 def screen_clusters(
@@ -151,25 +173,28 @@ def screen_clusters(
     allowed_channels = sorted(channel_policies.keys())
     settings = getattr(stores, "settings", None) or WorkerSettings()
 
+    db = _stores_db(stores)
     stats = ScreenStats(total=len(pending))
     cluster_map: dict[str, dict[str, Any]] = {}
     cluster_samples: dict[str, str] = {}
+    cluster_articles: dict[str, list[dict[str, Any]]] = {}
 
     def _block(cid: str, reason: str, article_ids: list[str]) -> None:
         apply_blocked_sink(stores, cid, reason, article_ids=article_ids, now=ref_now)
         stats.blocked += 1
 
-    # Mandatory built-in Tier-1 hard-block check runs before budget checks and LLM calls.
+    # Mandatory built-in + dynamic Tier-1 hard-block check runs before budget checks and LLM calls.
     for cluster in pending:
         cid = cluster["cluster_id"]
         article_ids = list(cluster.get("article_ids") or [])
-        sample = _cluster_text_sample(stores, cluster)
-        hard_match = find_hard_block_match(sample)
+        sample, arts = _cluster_text_sample(stores, cluster)
+        hard_match = find_hard_block_match(sample, db=db)
         if hard_match is not None:
             _block(cid, f"stage1_hard_block:{hard_match.category}:{hard_match.term}", article_ids)
             continue
         cluster_map[cid] = cluster
         cluster_samples[cid] = sample
+        cluster_articles[cid] = arts
 
     if not cluster_map:
         return stats
@@ -183,9 +208,7 @@ def screen_clusters(
         return ScreenStats(total=len(pending), passed=0, blocked=stats.blocked)
 
     lines = [
-        f"- cluster_id={cid} | default_channel={cluster.get('channel_key')} "
-        f"| sources=[{', '.join(cluster.get('source_names') or cluster.get('source_ids') or [])}] "
-        f"| title={cluster.get('representative_title', '')}"
+        _format_cluster_llm_line(cid, cluster, cluster_articles[cid])
         for cid, cluster in cluster_map.items()
     ]
     user_prompt = (
@@ -259,10 +282,17 @@ def screen_clusters(
             _block(cid, f"stage1_invalid_channel:{channel_key or 'empty'}", article_ids)
             continue
 
+        policy = channel_policies.get(channel_key) or {}
+        forbid_advice = policy.get("forbid_investment_advice", True)
+        forbid_stock = policy.get("forbid_stock_recommendation", True)
         llm_flagged_advice = bool(
-            item.get("contains_investment_advice") or item.get("contains_stock_recommendation")
+            (forbid_advice and item.get("contains_investment_advice"))
+            or (forbid_stock and item.get("contains_stock_recommendation"))
         )
-        if llm_flagged_advice or has_investment_advice_signal(cluster_samples[cid]):
+        if llm_flagged_advice or (
+            (forbid_advice or forbid_stock)
+            and has_investment_advice_signal(cluster_samples[cid], db=db)
+        ):
             _block(cid, "stage1_investment_advice_or_stock_recommendation_blocked", article_ids)
             continue
 

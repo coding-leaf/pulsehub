@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import AiBillingTrendChart from '@/components/admin/AiBillingTrendChart.vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
+import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
   fetchAdminAiBilling,
@@ -85,20 +87,20 @@ const statusMeta = computed(() => {
   if (cfg?.emergency_stop) {
     return {
       label: '手动急停中',
-      badgeClass: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
-      barClass: 'bg-rose-600 dark:bg-rose-400',
+      badgeClass: 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
+      barClass: 'bg-[var(--ph-danger)]',
     };
   }
   if (today?.circuit_open || today?.effective_blocked) {
     return {
       label: '自动超限熔断',
-      badgeClass: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
-      barClass: 'bg-amber-600 dark:bg-amber-400',
+      badgeClass: 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
+      barClass: 'bg-[var(--ph-warning)]',
     };
   }
   return {
     label: '运行正常',
-    badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+    badgeClass: 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
     barClass: 'bg-[var(--ph-accent)]',
   };
 });
@@ -186,30 +188,39 @@ const sortedDailyDesc = computed<AdminAiDailyBillingItem[]>(() => {
   return list.slice().sort((a, b) => b.day.localeCompare(a.day));
 });
 
+const breakdownTabs = computed<PhTabItem[]>(() => [
+  { key: 'period', label: `周期合计 (${billing.value?.period_days ?? periodDays.value}天)` },
+  { key: 'today', label: '今日' },
+]);
+
+function handleBreakdownScopeChange(nextKey: string): void {
+  breakdownScope.value = nextKey === 'today' ? 'today' : 'period';
+}
+
 function resolveDayStatusMeta(row: AdminAiDailyBillingItem): { label: string; cls: string } {
   const cfg = billing.value?.config;
   const isToday = billing.value?.today.day === row.day;
   if (isToday && cfg?.emergency_stop) {
     return {
       label: '手动急停',
-      cls: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+      cls: 'bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
     };
   }
   if (row.circuit_open) {
     return {
       label: '超限熔断',
-      cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+      cls: 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
     };
   }
   if (row.effective_blocked || row.blocked_count > 0) {
     return {
       label: '曾触发拦截',
-      cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+      cls: 'bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
     };
   }
   return {
     label: '正常',
-    cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+    cls: 'bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
   };
 }
 
@@ -407,16 +418,17 @@ defineExpose({
     </div>
 
     <!-- Error State -->
-    <div v-else-if="loadError && !billing" class="ph-card rounded-xl p-8 text-center">
-      <p class="text-sm font-medium text-[var(--ph-text)]">{{ loadError }}</p>
-      <button
-        type="button"
-        class="mt-4 rounded-xl border border-[var(--ph-border-strong)] px-4 py-2 text-xs font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
-        @click="loadBilling()"
-      >
-        重试
-      </button>
-    </div>
+    <PhStateCard v-else-if="loadError && !billing" variant="error" :title="loadError">
+      <template #actions>
+        <button
+          type="button"
+          class="ph-btn ph-btn-secondary rounded-xl px-4 py-2 text-xs font-medium"
+          @click="loadBilling()"
+        >
+          重试
+        </button>
+      </template>
+    </PhStateCard>
 
     <template v-else-if="billing">
       <!-- 1. Top Status & Emergency Stop Card -->
@@ -444,7 +456,7 @@ defineExpose({
             </p>
             <p
               v-if="billing.config.emergency_stop && billing.config.emergency_stop_reason"
-              class="text-xs text-rose-700 dark:text-rose-300"
+              class="text-xs text-[var(--ph-danger)]"
             >
               急停原因：{{ billing.config.emergency_stop_reason }}
             </p>
@@ -465,26 +477,26 @@ defineExpose({
               v-if="billing.today.circuit_open && !billing.config.emergency_stop"
               type="button"
               :disabled="resettingCircuit"
-              class="shrink-0 rounded-xl border border-amber-500/40 bg-amber-50 px-3.5 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:border-amber-600 disabled:opacity-50 dark:bg-amber-950/60 dark:text-amber-300"
+              class="shrink-0 rounded-xl border border-[var(--ph-warning)]/40 bg-[var(--ph-warning-soft)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-warning)] transition-colors hover:border-[var(--ph-warning)] disabled:opacity-50"
               @click="handleResetAutoCircuit"
             >
-              {{ resettingCircuit ? '解除中...' : '解除自动熔断' }}
+              {{ resettingCircuit ? '解除中…' : '解除自动熔断' }}
             </button>
 
             <button
               type="button"
               :disabled="togglingEmergency"
               :class="[
-                'shrink-0 rounded-xl px-4 py-1.5 text-xs font-medium text-white transition-colors disabled:opacity-50',
+                'shrink-0 rounded-xl px-4 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50',
                 billing.config.emergency_stop
-                  ? 'bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500'
-                  : 'bg-rose-600 hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500',
+                  ? 'bg-[var(--ph-success)] text-[var(--ph-on-success)]'
+                  : 'bg-[var(--ph-danger)] text-[var(--ph-on-danger)]',
               ]"
               @click="handleToggleEmergencyStop"
             >
               {{
                 togglingEmergency
-                  ? '处理中...'
+                  ? '处理中…'
                   : billing.config.emergency_stop
                     ? '恢复 AI 服务'
                     : '一键急停 AI'
@@ -667,7 +679,7 @@ defineExpose({
               <button
                 type="submit"
                 :disabled="!isConfigDirty || savingConfig"
-                class="rounded-xl bg-[var(--ph-accent)] px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
+                class="rounded-xl bg-[var(--ph-accent)] px-4 py-1.5 text-xs font-medium text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
               >
                 {{ savingConfig ? '保存中...' : '保存配置' }}
               </button>
@@ -686,43 +698,22 @@ defineExpose({
             </p>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="消耗拆解统计范围"
-            class="inline-flex rounded-xl bg-[var(--ph-surface-recessed)] p-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="breakdownScope === 'period'"
-              :class="[
-                'rounded-lg px-3 py-1 text-xs font-medium transition-colors',
-                breakdownScope === 'period'
-                  ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-                  : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-              ]"
-              @click="breakdownScope = 'period'"
-            >
-              周期合计 ({{ billing.period_days }}天)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="breakdownScope === 'today'"
-              :class="[
-                'rounded-lg px-3 py-1 text-xs font-medium transition-colors',
-                breakdownScope === 'today'
-                  ? 'bg-[var(--ph-surface-elevated)] text-[var(--ph-text)] shadow-2xs'
-                  : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
-              ]"
-              @click="breakdownScope = 'today'"
-            >
-              今日
-            </button>
-          </div>
+          <PhTabs
+            :model-value="breakdownScope"
+            :tabs="breakdownTabs"
+            ariaLabel="消耗拆解统计范围"
+            id-prefix="ai-billing-breakdown"
+            size="sm"
+            @update:model-value="handleBreakdownScopeChange"
+          />
         </div>
 
-        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+        <div
+          :id="`ai-billing-breakdown-panel-${breakdownScope}`"
+          role="tabpanel"
+          :aria-labelledby="`ai-billing-breakdown-tab-${breakdownScope}`"
+          class="mt-4 grid gap-3 sm:grid-cols-2"
+        >
           <div
             v-for="item in activeBreakdownItems"
             :key="item.operation"

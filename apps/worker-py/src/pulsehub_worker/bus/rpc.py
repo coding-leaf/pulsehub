@@ -28,8 +28,12 @@ def handle_ai_request(
     embedder: Any = None,
 ) -> dict[str, Any]:
     """Process a single pulse:ai_requests envelope and RPUSH+EXPIRE the JSON reply."""
+    from pulsehub_worker.ai.compare_engine import EventsCompareRequest, compare_events
     from pulsehub_worker.ai.digest_engine import RadarDigestRequest, generate_radar_digest
+    from pulsehub_worker.ai.embedder import build_embedder
     from pulsehub_worker.ai.qa_engine import QaRequest, answer_question
+    from pulsehub_worker.ai.search_engine import SemanticSearchRequest, semantic_search_events
+    from pulsehub_worker.config import WorkerSettings
 
     reply_key = ""
     payload_parsed = False
@@ -43,6 +47,28 @@ def handle_ai_request(
         elif envelope.event_type == "radar.digest":
             digest_req = RadarDigestRequest.model_validate(payload)
             result = generate_radar_digest(stores, digest_req, llm=llm)
+        elif envelope.event_type == "events.compare":
+            compare_req = EventsCompareRequest.model_validate(payload)
+            result = compare_events(stores, compare_req, llm=llm)
+        elif envelope.event_type == "search.semantic":
+            search_req = SemanticSearchRequest.model_validate(payload)
+            eff_embedder = embedder
+            if eff_embedder is None:
+                settings = getattr(stores, "settings", None) or WorkerSettings()
+                try:
+                    eff_embedder = build_embedder(settings)
+                except Exception as exc:
+                    logger.warning("search.semantic build_embedder failed; lexical fallback: %s", exc)
+                    eff_embedder = None
+            search_data = semantic_search_events(
+                getattr(stores, "mongo_db", None),
+                getattr(stores, "qdrant_store", None),
+                eff_embedder,
+                search_req.query,
+                channel_key=search_req.channel_key,
+                limit=search_req.limit,
+            )
+            result = {"ok": True, "data": search_data}
         else:
             result = {
                 "ok": False,

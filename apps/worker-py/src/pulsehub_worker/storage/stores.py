@@ -144,6 +144,14 @@ class StorageContext:
     def admin_audit_logs(self) -> Any:
         return self.mongo_db["admin_audit_logs"]
 
+    @property
+    def sensitive_word_rules(self) -> Any:
+        return self.mongo_db["sensitive_word_rules"]
+
+    @property
+    def saved_events(self) -> Any:
+        return self.mongo_db["saved_events"]
+
     def ensure_indexes_and_seeds(self) -> dict[str, Any]:
         """Idempotently create MongoDB indexes, Qdrant collections/indexes, and starter seeds."""
         self.mongo_store.ensure_indexes()

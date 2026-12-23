@@ -4,21 +4,30 @@ import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.EventListItemResponse;
 import com.pulsehub.api.api.dto.EventPageResponse;
+import com.pulsehub.api.api.dto.EventPageResponse.SearchMeta;
 import com.pulsehub.api.api.dto.EventQuery;
 import com.pulsehub.api.api.dto.KeyMetricDto;
 import com.pulsehub.api.api.dto.SourceMosaicDto;
 import com.pulsehub.api.api.dto.TimelineNodeDto;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.EventClusterDocument;
 import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.SummaryStatus;
+import com.pulsehub.api.messaging.AiRpcClient;
+import com.pulsehub.api.messaging.AiRpcClient.SemanticSearchHit;
+import com.pulsehub.api.messaging.AiRpcClient.SemanticSearchResult;
 import com.pulsehub.api.repository.EventClusterRepository;
 import com.pulsehub.api.repository.EventRepository;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +36,8 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.bson.Document;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -43,22 +54,95 @@ public class EventQueryService {
     private final MongoTemplate mongoTemplate;
     private final EventClusterRepository eventClusterRepository;
     private final EventRepository eventRepository;
+    private final ComplianceLexiconService complianceLexiconService;
+    private final AiRpcClient aiRpcClient;
+
+    @Autowired
+    public EventQueryService(
+            MongoTemplate mongoTemplate,
+            EventClusterRepository eventClusterRepository,
+            EventRepository eventRepository,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<AiRpcClient> aiRpcClientProvider
+    ) {
+        this(
+                mongoTemplate,
+                eventClusterRepository,
+                eventRepository,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                aiRpcClientProvider != null ? aiRpcClientProvider.getIfAvailable() : null
+        );
+    }
 
     public EventQueryService(
             MongoTemplate mongoTemplate,
             EventClusterRepository eventClusterRepository,
             EventRepository eventRepository
     ) {
+        this(mongoTemplate, eventClusterRepository, eventRepository, (ComplianceLexiconService) null, (AiRpcClient) null);
+    }
+
+    public EventQueryService(
+            MongoTemplate mongoTemplate,
+            EventClusterRepository eventClusterRepository,
+            EventRepository eventRepository,
+            ComplianceLexiconService complianceLexiconService
+    ) {
+        this(mongoTemplate, eventClusterRepository, eventRepository, complianceLexiconService, null);
+    }
+
+    public EventQueryService(
+            MongoTemplate mongoTemplate,
+            EventClusterRepository eventClusterRepository,
+            EventRepository eventRepository,
+            ComplianceLexiconService complianceLexiconService,
+            AiRpcClient aiRpcClient
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.eventClusterRepository = eventClusterRepository;
         this.eventRepository = eventRepository;
+        this.complianceLexiconService = complianceLexiconService;
+        this.aiRpcClient = aiRpcClient;
     }
 
     public EventPageResponse listEvents(EventQuery query) {
-        Criteria combinedCriteria = buildListCriteria(query);
+        DynamicRulesSnapshot rules = dynamicRules();
+
+        // Fail-Closed query moderation: blocked search terms return empty immediately without RPC or DB lookup.
+        if (query.q() != null && BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(query.q(), rules)) {
+            return new EventPageResponse(
+                    query.page(), query.pageSize(), 0L, List.of(),
+                    new SearchMeta("keyword_only", true)
+            );
+        }
+
+        List<String> regionSourceNames = resolveRegionSourceNames(query.region());
+        if (!"all".equals(query.region()) && regionSourceNames.isEmpty()) {
+            return new EventPageResponse(
+                    query.page(), query.pageSize(), 0L, List.of(),
+                    query.q() != null ? new SearchMeta("keyword_only", false) : null
+            );
+        }
+
+        // Hybrid semantic search fusion when q is present and search_mode != "keyword".
+        if (query.q() != null && !"keyword".equals(query.searchMode()) && aiRpcClient != null) {
+            SemanticSearchResult semResult = aiRpcClient.requestSemanticSearch(query.q(), query.channelKey(), 40);
+            if ("blocked".equals(semResult.status()) || "blocked".equals(semResult.mode())) {
+                return new EventPageResponse(
+                        query.page(), query.pageSize(), 0L, List.of(),
+                        new SearchMeta("keyword_only", true)
+                );
+            }
+            if ("hybrid_vector".equals(semResult.mode()) && semResult.hits() != null && !semResult.hits().isEmpty()) {
+                return listEventsHybridFused(query, regionSourceNames, semResult.hits(), rules);
+            }
+        }
+
+        Criteria combinedCriteria = buildListCriteria(query, regionSourceNames);
         long total = mongoTemplate.count(Query.query(combinedCriteria), EventClusterDocument.class);
+        SearchMeta searchMeta = query.q() != null ? new SearchMeta("keyword_only", false) : null;
         if (total == 0L) {
-            return new EventPageResponse(query.page(), query.pageSize(), 0L, List.of());
+            return new EventPageResponse(query.page(), query.pageSize(), 0L, List.of(), searchMeta);
         }
 
         Sort sort = "latest".equals(query.sort())
@@ -73,7 +157,7 @@ public class EventQueryService {
 
         List<EventClusterDocument> clusters = mongoTemplate.find(pageQuery, EventClusterDocument.class);
         if (clusters.isEmpty()) {
-            return new EventPageResponse(query.page(), query.pageSize(), total, List.of());
+            return new EventPageResponse(query.page(), query.pageSize(), total, List.of(), searchMeta);
         }
 
         List<String> clusterIds = clusters.stream()
@@ -85,13 +169,107 @@ public class EventQueryService {
                 .stream()
                 .collect(Collectors.toMap(EventDocument::clusterId, Function.identity(), (a, b) -> a));
 
-        List<EventListItemResponse> items = clusters.stream()
+        List<EventClusterDocument> passedClusters = clusters.stream()
                 .filter(cluster -> SafetyStatus.isPassed(cluster.safetyStatus()))
-                .filter(cluster -> !isHardBlocked(cluster, eventsByClusterId.get(cluster.clusterId())))
+                .toList();
+        List<EventListItemResponse> items = passedClusters.stream()
+                .filter(cluster -> !isHardBlocked(cluster, eventsByClusterId.get(cluster.clusterId()), rules))
                 .map(cluster -> toListItem(cluster, eventsByClusterId.get(cluster.clusterId())))
                 .toList();
 
-        return new EventPageResponse(query.page(), query.pageSize(), total, items);
+        long filteredOut = clusters.size() - items.size();
+        long adjustedTotal = Math.max(items.size(), total - filteredOut);
+        return new EventPageResponse(query.page(), query.pageSize(), adjustedTotal, items, searchMeta);
+    }
+
+    private EventPageResponse listEventsHybridFused(
+            EventQuery query,
+            List<String> regionSourceNames,
+            List<SemanticSearchHit> semanticHits,
+            DynamicRulesSnapshot rules
+    ) {
+        Map<String, Double> semanticScoreByClusterId = new LinkedHashMap<>();
+        for (SemanticSearchHit hit : semanticHits) {
+            semanticScoreByClusterId.merge(hit.clusterId(), hit.semanticScore(), Math::max);
+        }
+
+        Criteria facetCriteria = buildFacetCriteria(query, regionSourceNames);
+        Pattern escapedPattern = Pattern.compile(Pattern.quote(query.q()), Pattern.CASE_INSENSITIVE);
+        Set<String> keywordEventClusterIds = findMatchingEventClusterIds(escapedPattern);
+
+        List<Criteria> matchBranches = new ArrayList<>();
+        matchBranches.add(Criteria.where("representative_title").regex(escapedPattern));
+        if (!keywordEventClusterIds.isEmpty()) {
+            matchBranches.add(Criteria.where("cluster_id").in(keywordEventClusterIds));
+        }
+        matchBranches.add(Criteria.where("cluster_id").in(semanticScoreByClusterId.keySet()));
+
+        Criteria fusedCriteria = new Criteria().andOperator(
+                facetCriteria,
+                new Criteria().orOperator(matchBranches.toArray(Criteria[]::new))
+        );
+
+        List<EventClusterDocument> candidates = mongoTemplate.find(
+                Query.query(fusedCriteria).limit(120),
+                EventClusterDocument.class
+        );
+        if (candidates == null || candidates.isEmpty()) {
+            return new EventPageResponse(
+                    query.page(), query.pageSize(), 0L, List.of(),
+                    new SearchMeta("hybrid_vector", false)
+            );
+        }
+
+        List<String> clusterIds = candidates.stream().map(EventClusterDocument::clusterId).toList();
+        Map<String, EventDocument> eventsByClusterId = eventRepository
+                .findByClusterIdInAndSafetyStatus(clusterIds, SafetyStatus.PASSED.getValue())
+                .stream()
+                .collect(Collectors.toMap(EventDocument::clusterId, Function.identity(), (a, b) -> a));
+
+        record ScoredItem(EventListItemResponse item, double relevance, double heat, Instant activeAt) {
+        }
+
+        List<ScoredItem> scored = new ArrayList<>();
+        for (EventClusterDocument cluster : candidates) {
+            if (!SafetyStatus.isPassed(cluster.safetyStatus())) {
+                continue;
+            }
+            EventDocument event = eventsByClusterId.get(cluster.clusterId());
+            if (isHardBlocked(cluster, event, rules)) {
+                continue;
+            }
+            EventListItemResponse item = toListItem(cluster, event);
+            double semScore = semanticScoreByClusterId.getOrDefault(cluster.clusterId(), 0.0);
+            boolean kwHit = escapedPattern.matcher(cluster.representativeTitle() != null ? cluster.representativeTitle() : "").find()
+                    || keywordEventClusterIds.contains(cluster.clusterId());
+            double kwScore = kwHit ? 1.0 : 0.0;
+            double heatBoost = Math.min(0.10, item.heatScore() / 1000.0);
+            double relevance = semScore * 0.70 + kwScore * 0.30 + heatBoost;
+            Instant activeAt = cluster.lastActiveAt() != null ? cluster.lastActiveAt() : item.updatedAt();
+            scored.add(new ScoredItem(item, relevance, item.heatScore(), activeAt));
+        }
+
+        if ("latest".equals(query.sort())) {
+            scored.sort(Comparator.comparing(ScoredItem::activeAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        } else if ("heat".equals(query.sort())) {
+            scored.sort(Comparator.comparingDouble(ScoredItem::heat).reversed());
+        } else {
+            scored.sort(Comparator.comparingDouble(ScoredItem::relevance).thenComparingDouble(ScoredItem::heat).reversed());
+        }
+
+        long total = scored.size();
+        int fromIdx = (query.page() - 1) * query.pageSize();
+        List<EventListItemResponse> pageItems = fromIdx >= scored.size()
+                ? List.of()
+                : scored.subList(fromIdx, Math.min(fromIdx + query.pageSize(), scored.size()))
+                        .stream()
+                        .map(ScoredItem::item)
+                        .toList();
+
+        return new EventPageResponse(
+                query.page(), query.pageSize(), total, pageItems,
+                new SearchMeta("hybrid_vector", false)
+        );
     }
 
     public EventDetailResponse getEventDetail(String eventId) {
@@ -100,13 +278,14 @@ public class EventQueryService {
             throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
         }
 
+        DynamicRulesSnapshot rules = dynamicRules();
         Optional<EventDocument> eventOpt = eventRepository.findByEventIdAndSafetyStatus(
                 eventId,
                 SafetyStatus.PASSED.getValue()
         );
         if (eventOpt.isPresent()) {
             EventDocument event = eventOpt.get();
-            if (!SafetyStatus.isPassed(event.safetyStatus()) || isHardBlocked(clusterOpt.orElse(null), event)) {
+            if (!SafetyStatus.isPassed(event.safetyStatus()) || isHardBlocked(clusterOpt.orElse(null), event, rules)) {
                 throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
             }
             String summaryStatus = clusterOpt
@@ -117,7 +296,7 @@ public class EventQueryService {
 
         if (clusterOpt.isPresent()) {
             EventClusterDocument cluster = clusterOpt.get();
-            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle())) {
+            if (isHardBlocked(cluster, null, rules)) {
                 throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
             }
             return toDetailFromCluster(cluster);
@@ -126,7 +305,27 @@ public class EventQueryService {
         throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
     }
 
-    private Criteria buildListCriteria(EventQuery query) {
+    private List<String> resolveRegionSourceNames(String region) {
+        if (region == null || "all".equals(region)) {
+            return List.of();
+        }
+        Query sourceQuery = Query.query(Criteria.where("region").is(region));
+        sourceQuery.fields().include("name");
+        List<Document> docs = mongoTemplate.find(sourceQuery, Document.class, "sources");
+        if (docs == null || docs.isEmpty()) {
+            return List.of();
+        }
+        Set<String> names = new LinkedHashSet<>();
+        for (Document doc : docs) {
+            String name = doc.getString("name");
+            if (name != null && !name.isBlank()) {
+                names.add(name.trim());
+            }
+        }
+        return List.copyOf(names);
+    }
+
+    private Criteria buildFacetCriteria(EventQuery query, List<String> regionSourceNames) {
         List<Criteria> criteria = new ArrayList<>();
         // HARD INVARIANT: never expose pending or blocked clusters on public endpoints.
         criteria.add(Criteria.where("safety_status").is(SafetyStatus.PASSED.getValue()));
@@ -134,23 +333,46 @@ public class EventQueryService {
         if (query.channelKey() != null) {
             criteria.add(Criteria.where("channel_key").is(query.channelKey()));
         }
-
-        if (query.q() != null) {
-            Pattern escapedPattern = Pattern.compile(Pattern.quote(query.q()), Pattern.CASE_INSENSITIVE);
-            Set<String> matchedEventClusterIds = findMatchingEventClusterIds(escapedPattern);
-            if (matchedEventClusterIds.isEmpty()) {
-                criteria.add(Criteria.where("representative_title").regex(escapedPattern));
-            } else {
-                criteria.add(new Criteria().orOperator(
-                        Criteria.where("representative_title").regex(escapedPattern),
-                        Criteria.where("cluster_id").in(matchedEventClusterIds)
-                ));
+        if ("ready".equals(query.summaryStatus())) {
+            criteria.add(Criteria.where("summary_status").is(SummaryStatus.READY.getValue()));
+        }
+        if (!"all".equals(query.timeRange())) {
+            Instant cutoff = switch (query.timeRange()) {
+                case "24h" -> Instant.now().minus(24, ChronoUnit.HOURS);
+                case "7d" -> Instant.now().minus(7, ChronoUnit.DAYS);
+                case "30d" -> Instant.now().minus(30, ChronoUnit.DAYS);
+                default -> null;
+            };
+            if (cutoff != null) {
+                criteria.add(Criteria.where("last_active_at").gte(cutoff));
             }
+        }
+        if (regionSourceNames != null && !regionSourceNames.isEmpty()) {
+            criteria.add(Criteria.where("source_names").in(regionSourceNames));
+        }
+        if (query.source() != null) {
+            criteria.add(Criteria.where("source_names").is(query.source()));
         }
 
         return criteria.size() == 1
                 ? criteria.get(0)
                 : new Criteria().andOperator(criteria.toArray(Criteria[]::new));
+    }
+
+    private Criteria buildListCriteria(EventQuery query, List<String> regionSourceNames) {
+        Criteria facetCriteria = buildFacetCriteria(query, regionSourceNames);
+        if (query.q() == null) {
+            return facetCriteria;
+        }
+        Pattern escapedPattern = Pattern.compile(Pattern.quote(query.q()), Pattern.CASE_INSENSITIVE);
+        Set<String> matchedEventClusterIds = findMatchingEventClusterIds(escapedPattern);
+        Criteria qCriteria = matchedEventClusterIds.isEmpty()
+                ? Criteria.where("representative_title").regex(escapedPattern)
+                : new Criteria().orOperator(
+                        Criteria.where("representative_title").regex(escapedPattern),
+                        Criteria.where("cluster_id").in(matchedEventClusterIds)
+                );
+        return new Criteria().andOperator(facetCriteria, qCriteria);
     }
 
     private Set<String> findMatchingEventClusterIds(Pattern escapedPattern) {
@@ -300,28 +522,55 @@ public class EventQueryService {
         );
     }
 
-    private static boolean isHardBlocked(EventClusterDocument cluster, EventDocument event) {
-        if (cluster != null && BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle())) {
-            return true;
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private static boolean isHardBlocked(
+            EventClusterDocument cluster,
+            EventDocument event,
+            DynamicRulesSnapshot rules
+    ) {
+        if (cluster != null) {
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(cluster.representativeTitle(), rules)) {
+                return true;
+            }
+            for (String sourceName : safeList(cluster.sourceNames())) {
+                if (BuiltInSensitiveWordGuard.hasHardBlockSignal(sourceName, rules)) {
+                    return true;
+                }
+            }
         }
         if (event == null) {
             return false;
         }
-        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(event.title(), event.summaryLead())) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, event.title(), event.summaryLead())) {
             return true;
         }
+        for (String sourceName : safeList(event.sourceNames())) {
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(sourceName, rules)) {
+                return true;
+            }
+        }
         for (var metric : safeList(event.keyMetrics())) {
-            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(metric.label(), metric.value(), metric.context())) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, metric.label(), metric.value(), metric.context())) {
+                return true;
+            }
+        }
+        for (var mosaic : safeList(event.sourceMosaic())) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, mosaic.angle(), mosaic.sourceName())) {
                 return true;
             }
         }
         for (var node : safeList(event.timeline())) {
-            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(node.fact())) {
+            if (BuiltInSensitiveWordGuard.hasHardBlockSignal(node.fact(), rules)) {
                 return true;
             }
         }
         for (var citation : safeList(event.citations())) {
-            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(citation.title(), citation.verbatimQuote())) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, citation.sourceName(), citation.title(), citation.verbatimQuote())) {
                 return true;
             }
         }

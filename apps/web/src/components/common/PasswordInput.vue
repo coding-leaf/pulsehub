@@ -46,7 +46,7 @@ const visible = ref(false);
       :required="required"
       :disabled="disabled"
       :placeholder="placeholder"
-      class="w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] py-2 pr-14 pl-3.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none disabled:opacity-60"
+      class="ph-input w-full rounded-xl py-2 pr-14 pl-3.5 text-sm placeholder:text-[var(--ph-text-muted)] disabled:opacity-60"
     />
     <button
       type="button"

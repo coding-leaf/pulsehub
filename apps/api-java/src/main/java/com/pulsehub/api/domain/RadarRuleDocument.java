@@ -9,7 +9,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 /**
- * Personal topic radar rule document aligned with contracts/mongodb-schema.md (v0.5).
+ * Personal topic radar rule document aligned with contracts/mongodb-schema.md.
  */
 @Document(collection = "radar_rules")
 public record RadarRuleDocument(
@@ -32,15 +32,63 @@ public record RadarRuleDocument(
         @Field("digest_schedule_enabled") Boolean digestScheduleEnabled,
         @Field("digest_schedule_time") String digestScheduleTime,
         @Field("last_scheduled_digest_day") String lastScheduledDigestDay,
+        @Field("notification_channel_ids") List<String> notificationChannelIds,
+        @Field("last_sync_status") String lastSyncStatus,
+        @Field("last_synced_at") Instant lastSyncedAt,
         @Field("created_at") Instant createdAt,
         @Field("updated_at") Instant updatedAt,
         @Field("schema_version") String schemaVersion
 ) {
 
     public static final String CURRENT_SCHEMA_VERSION = "1.0";
+    public static final String SYNC_STATUS_SYNCED = "synced";
+    public static final String SYNC_STATUS_LEXICAL_ONLY = "lexical_only";
+    public static final String SYNC_STATUS_PENDING = "pending";
 
     @PersistenceCreator
     public RadarRuleDocument {
+    }
+
+    public String effectiveSyncStatus() {
+        if (lastSyncStatus != null && !lastSyncStatus.isBlank()) {
+            return lastSyncStatus;
+        }
+        return qdrantPointId != null ? SYNC_STATUS_SYNCED : SYNC_STATUS_PENDING;
+    }
+
+    /**
+     * Backward-compatible 22-arg constructor for pre-Slice-2 callers and tests.
+     */
+    public RadarRuleDocument(
+            String id,
+            String radarId,
+            String userId,
+            String workspaceId,
+            String name,
+            List<String> keywords,
+            List<String> entities,
+            String semanticQuery,
+            List<String> channelKeys,
+            Long qdrantPointId,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            RadarDigestSnapshot latestDigest,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            Instant createdAt,
+            Instant updatedAt,
+            String schemaVersion
+    ) {
+        this(
+                id, radarId, userId, workspaceId, name, keywords, entities, semanticQuery, channelKeys,
+                qdrantPointId, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                latestDigest, digestScheduleEnabled, digestScheduleTime, lastScheduledDigestDay,
+                List.of(), null, null, createdAt, updatedAt, schemaVersion
+        );
     }
 
     /**
@@ -70,7 +118,7 @@ public record RadarRuleDocument(
         this(
                 id, radarId, userId, workspaceId, name, keywords, entities, semanticQuery, channelKeys,
                 qdrantPointId, minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
-                latestDigest, false, "08:00", null, createdAt, updatedAt, schemaVersion
+                latestDigest, false, "08:00", null, List.of(), null, null, createdAt, updatedAt, schemaVersion
         );
     }
 

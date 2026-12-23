@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QaAskPanel from '@/components/QaAskPanel.vue';
 import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
+import PhStateCard from '@/components/common/PhStateCard.vue';
 import RadarActivityStrip from '@/components/radars/RadarActivityStrip.vue';
 import RadarDigestCard from '@/components/radars/RadarDigestCard.vue';
 import RadarFeedList from '@/components/radars/RadarFeedList.vue';
@@ -20,6 +21,7 @@ import { useChannelsStore } from '@/stores/channels';
 import { useRadarsStore } from '@/stores/radars';
 import type { RadarItem, RadarWorkspacePayload } from '@/types/radars';
 import { formatDateTime } from '@/utils/format';
+import { resolveRadarSyncMeta } from '@/utils/radarStrategy';
 
 const route = useRoute();
 const router = useRouter();
@@ -146,7 +148,7 @@ async function handleDeliverDigest(): Promise<void> {
         `本次简报未送达外部渠道（已跳过 ${res.skipped_channels} 个渠道，请检查渠道状态或配置）`,
       );
     } else {
-      showFeedback('error', '暂未配置启用的外部通知渠道，请先在消息中心绑定飞书、钉钉、企微或邮箱');
+      showFeedback('error', '暂未配置启用的外部通知渠道，请先在消息中绑定飞书、钉钉、企微或邮箱');
     }
     void authStore.refreshMe().catch(() => {});
   } catch (err) {
@@ -237,50 +239,40 @@ watch(
     </div>
 
     <!-- 404 Not Found -->
-    <section
+    <PhStateCard
       v-else-if="notFound"
-      class="mx-auto max-w-lg rounded-2xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-10 text-center"
+      class="mx-auto max-w-lg"
+      variant="empty"
+      code="404"
+      title="雷达不存在或暂无权访问"
+      description="该追踪雷达可能已被删除，请返回我的雷达列表查看其他主题。"
     >
-      <p
-        class="font-mono text-xs font-semibold tracking-widest text-[var(--ph-text-muted)] uppercase"
-      >
-        404
-      </p>
-      <h1 class="mt-2 text-lg font-semibold text-[var(--ph-text)]">雷达不存在或暂无权访问</h1>
-      <p class="mt-1.5 text-sm text-[var(--ph-text-secondary)]">
-        该追踪雷达可能已被删除，请返回我的雷达列表查看其他主题。
-      </p>
-      <RouterLink
-        to="/radars"
-        class="mt-6 inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
-      >
-        ← 返回我的雷达
-      </RouterLink>
-    </section>
-
-    <!-- Load Error -->
-    <section
-      v-else-if="loadError"
-      role="alert"
-      class="mx-auto max-w-lg rounded-2xl border border-[var(--ph-danger)]/30 bg-[var(--ph-danger-soft)] p-8 text-center"
-    >
-      <p class="text-sm font-medium text-[var(--ph-danger)]">{{ loadError }}</p>
-      <div class="mt-4 flex items-center justify-center gap-3">
-        <button
-          type="button"
-          class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text)] hover:border-[var(--ph-accent)]"
-          @click="loadWorkspace()"
-        >
-          重试加载
-        </button>
+      <template #actions>
         <RouterLink
           to="/radars"
-          class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-1.5 text-xs font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]"
+          class="ph-btn ph-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
         >
+          ← 返回我的雷达
+        </RouterLink>
+      </template>
+    </PhStateCard>
+
+    <!-- Load Error -->
+    <PhStateCard
+      v-else-if="loadError"
+      class="mx-auto max-w-lg"
+      variant="error"
+      :title="loadError"
+    >
+      <template #actions>
+        <button type="button" class="ph-btn ph-btn-secondary" @click="loadWorkspace()">
+          重试加载
+        </button>
+        <RouterLink to="/radars" class="ph-btn ph-btn-secondary">
           返回我的雷达
         </RouterLink>
-      </div>
-    </section>
+      </template>
+    </PhStateCard>
 
     <!-- Workspace Main -->
     <template v-else-if="workspace">
@@ -308,8 +300,11 @@ watch(
 
             <button
               type="button"
-              :disabled="digestLoading"
-              class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-60 dark:text-[#0f1414]"
+              :disabled="digestLoading || workspace.items.length === 0"
+              :title="
+                workspace.items.length === 0 ? '暂未命中已通过事件，无法生成简报' : undefined
+              "
+              class="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               @click="handleGenerateDigest(false)"
             >
               {{ digestLoading ? '简报整理中…' : '更新主题简报' }}
@@ -340,6 +335,14 @@ watch(
             ]"
           >
             {{ workspace.radar.enabled ? '运行中' : '已暂停' }}
+          </span>
+          <span
+            :class="[
+              'inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[11px] font-medium',
+              resolveRadarSyncMeta(workspace.radar.sync_status).badgeClass,
+            ]"
+          >
+            {{ resolveRadarSyncMeta(workspace.radar.sync_status).label }}
           </span>
           <span
             v-if="workspace.unread_count > 0"
@@ -396,6 +399,7 @@ watch(
       <RadarDigestCard
         :radar="workspace.radar"
         :digest="workspace.latest_digest ?? null"
+        :has-matched-events="workspace.items.length > 0"
         :digest-loading="digestLoading"
         :delivering-digest="deliveringDigest"
         :saving-schedule="savingSchedule"

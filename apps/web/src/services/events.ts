@@ -4,6 +4,7 @@ import type {
   EventDetail,
   EventListQuery,
   EventPagePayload,
+  RelatedEventsPayload,
   SummaryRequestPayload,
 } from '@/types/events';
 
@@ -19,6 +20,13 @@ export async function fetchEvents(query: EventListQuery = {}): Promise<EventPage
   const params = new URLSearchParams();
   if (query.channel_key) params.set('channel_key', query.channel_key);
   if (query.q?.trim()) params.set('q', query.q.trim());
+  if (query.search_mode) params.set('search_mode', query.search_mode);
+  if (query.time_range && query.time_range !== 'all') params.set('time_range', query.time_range);
+  if (query.region && query.region !== 'all') params.set('region', query.region);
+  if (query.source?.trim()) params.set('source', query.source.trim());
+  if (query.summary_status && query.summary_status !== 'all') {
+    params.set('summary_status', query.summary_status);
+  }
   if (query.sort) params.set('sort', query.sort);
   if (query.page && query.page > 0) params.set('page', String(query.page));
   if (query.page_size && query.page_size > 0) params.set('page_size', String(query.page_size));
@@ -26,6 +34,13 @@ export async function fetchEvents(query: EventListQuery = {}): Promise<EventPage
   const qs = params.toString();
   const url = qs ? `/api/v1/events?${qs}` : '/api/v1/events';
   return requestApi<EventPagePayload>(url);
+}
+
+export async function fetchRelatedEvents(eventId: string, limit = 6): Promise<RelatedEventsPayload> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  return requestApi<RelatedEventsPayload>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/related?${params.toString()}`,
+  );
 }
 
 export async function fetchEventDetail(eventId: string): Promise<EventDetail> {

@@ -1,11 +1,14 @@
 import type { CitationItem } from '@/types/events';
 
+export type RadarSyncStatus = 'synced' | 'lexical_only' | 'pending';
+
 export interface RadarUpsertRequest {
   name: string;
   semantic_query?: string | null;
   keywords?: string[];
   entities?: string[];
   channel_keys?: string[];
+  notification_channel_ids?: string[];
   min_match_score?: number;
   enabled?: boolean;
   digest_schedule_enabled?: boolean;
@@ -18,6 +21,7 @@ export interface RadarPatchRequest {
   keywords?: string[];
   entities?: string[];
   channel_keys?: string[];
+  notification_channel_ids?: string[];
   min_match_score?: number;
   enabled?: boolean;
   digest_schedule_enabled?: boolean;
@@ -31,8 +35,11 @@ export interface RadarItem {
   keywords: string[];
   entities: string[];
   channel_keys: string[];
+  notification_channel_ids?: string[];
   min_match_score: number;
   enabled: boolean;
+  sync_status?: RadarSyncStatus;
+  last_synced_at?: string | null;
   digest_schedule_enabled?: boolean;
   digest_schedule_time?: string;
   last_scheduled_digest_day?: string | null;
@@ -80,6 +87,8 @@ export interface RadarActivityPoint {
   count: number;
 }
 
+export type RadarAlertType = 'new_match' | 'evolution_update' | 'heat_spike';
+
 export interface RadarFeedItem {
   delivery_id: string;
   event_id: string;
@@ -93,9 +102,28 @@ export interface RadarFeedItem {
   heat_score?: number;
   match_score: number;
   matched_terms: string[];
+  alert_type?: RadarAlertType;
+  alert_reason?: string | null;
   is_new: boolean;
   matched_at: string;
   published_at?: string | null;
+}
+
+export interface RadarDigestArchiveItem {
+  digest_id: string;
+  radar_id: string;
+  summary: string;
+  key_changes: RadarDigestKeyChange[];
+  citations: CitationItem[];
+  covered_event_count: number;
+  source_event_ids: string[];
+  model?: string | null;
+  created_at: string;
+}
+
+export interface RadarDigestArchivePayload {
+  items: RadarDigestArchiveItem[];
+  total: number;
 }
 
 export interface RadarOriginEvent {
@@ -112,4 +140,63 @@ export interface RadarWorkspacePayload {
   total_matched_count: number;
   activity_7d: RadarActivityPoint[];
   items: RadarFeedItem[];
+}
+
+export interface RadarTemplate {
+  template_id: string;
+  name: string;
+  description: string;
+  category: string;
+  semantic_query: string;
+  keywords: string[];
+  entities: string[];
+  channel_keys: string[];
+  min_match_score: number;
+  digest_schedule_enabled: boolean;
+  digest_schedule_time: string;
+}
+
+export interface RadarTemplateListPayload {
+  items: RadarTemplate[];
+}
+
+export interface RadarPreviewRequest {
+  name?: string;
+  semantic_query?: string;
+  keywords?: string[];
+  entities?: string[];
+  channel_keys?: string[];
+  min_match_score?: number;
+  hours?: number;
+  limit?: number;
+}
+
+export interface RadarIgnoredTerm {
+  term: string;
+  reason: string;
+  message: string;
+}
+
+export interface RadarPreviewMatch {
+  event_id: string;
+  cluster_id: string;
+  title: string;
+  summary_lead?: string | null;
+  channel_key: string;
+  heat_score: number;
+  updated_at: string;
+  match_score: number;
+  lexical_score: number;
+  semantic_score: number | null;
+  matched_terms: string[];
+  match_reason: string;
+}
+
+export interface RadarPreviewPayload {
+  evaluated_event_count: number;
+  matched_count: number;
+  effective_terms: string[];
+  ignored_terms: RadarIgnoredTerm[];
+  warnings: string[];
+  matches: RadarPreviewMatch[];
 }

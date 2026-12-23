@@ -56,24 +56,24 @@ export const SUMMARY_STATUS_META: Record<SummaryStatus, SummaryStatusMeta> = {
     label: '待整理摘要',
     hint: '点击上方「生成深度摘要」，即可整合多方报道并附上原文出处。',
     badgeClass:
-      'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      'border-[var(--ph-border-strong)] bg-[var(--ph-surface-subtle)] text-[var(--ph-text-secondary)]',
   },
   generating: {
     label: '摘要整理中',
     hint: '正在整合多方报道并核对原文出处，请稍候…',
     badgeClass:
-      'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-300',
+      'border-[var(--ph-warning)]/40 bg-[var(--ph-warning-soft)] text-[var(--ph-warning)]',
   },
   ready: {
     label: '摘要已就绪',
     hint: '已整合多方报道并附上原文出处。',
     badgeClass:
-      'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-300',
+      'border-[var(--ph-success)]/40 bg-[var(--ph-success-soft)] text-[var(--ph-success)]',
   },
   failed: {
     label: '摘要生成失败',
     hint: '本次摘要未能生成，请点击上方按钮重试。',
     badgeClass:
-      'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700/60 dark:bg-rose-950/50 dark:text-rose-300',
+      'border-[var(--ph-danger)]/40 bg-[var(--ph-danger-soft)] text-[var(--ph-danger)]',
   },
 };

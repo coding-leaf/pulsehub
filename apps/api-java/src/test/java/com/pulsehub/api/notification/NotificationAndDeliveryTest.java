@@ -3,6 +3,7 @@ package com.pulsehub.api.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -411,6 +412,11 @@ class NotificationAndDeliveryTest {
         when(mongoTemplate.count(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(1L);
         when(deliveryRepo.countByUserIdAndChannelTypeAndReadAtIsNull("usr_1", "in_app")).thenReturn(2L);
         when(mongoTemplate.find(any(Query.class), eq(DeliveryLogDocument.class))).thenReturn(List.of(failedEmail));
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed"))).thenReturn(List.of(
+                new EventDocument(null, "evt_1", "evt_1", "business_industry", "核电突破", "摘要", null,
+                        List.of(), List.of(), List.of(), List.of(), List.of(), 1, 1, "passed", true, 80.0,
+                        Instant.now(), Instant.now(), "0.5")
+        ));
 
         NotificationPageResponse page = inboxService.listNotifications(
                 new NotificationQuery("usr_1", false, null, "external", "failed", 1, 20)

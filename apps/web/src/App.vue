@@ -18,19 +18,21 @@ const mobileAccountContainer = ref<HTMLElement | null>(null);
 interface NavItem {
   to: string;
   label: string;
-  matchPrefix?: string;
-  icon: 'compass' | 'radar' | 'bell';
+  matchPrefixes?: string[];
+  icon: 'compass' | 'radar' | 'bookmark' | 'globe' | 'bell';
 }
 
 const primaryNav: NavItem[] = [
-  { to: '/', label: '广场', matchPrefix: '/events', icon: 'compass' },
-  { to: '/radars', label: '雷达', matchPrefix: '/radars', icon: 'radar' },
+  { to: '/', label: '广场', matchPrefixes: ['/events', '/topics'], icon: 'compass' },
+  { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
+  { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
+  { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 
 function isNavActive(item: NavItem): boolean {
   if (route.path === item.to) return true;
-  if (item.matchPrefix && route.path.startsWith(item.matchPrefix)) return true;
+  if (item.matchPrefixes?.some((prefix) => route.path.startsWith(prefix))) return true;
   return false;
 }
 
@@ -152,7 +154,7 @@ onUnmounted(() => {
             :to="item.to"
             :aria-current="isNavActive(item) ? 'page' : undefined"
             :class="[
-              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[10px] transition-colors',
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition-colors',
               isNavActive(item)
                 ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                 : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
@@ -190,6 +192,29 @@ onUnmounted(() => {
                 <path d="M12 12l5-5" />
               </svg>
               <svg
+                v-else-if="item.icon === 'bookmark'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-7-4-7 4V4z" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'globe'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+              </svg>
+              <svg
                 v-else
                 class="h-[18px] w-[18px]"
                 viewBox="0 0 24 24"
@@ -203,7 +228,7 @@ onUnmounted(() => {
               </svg>
               <span
                 v-if="item.icon === 'bell' && unreadBadgeText"
-                class="ph-tabular absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-white"
+                class="ph-tabular absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-[var(--ph-on-danger)]"
               >
                 {{ unreadBadgeText }}
               </span>
@@ -216,7 +241,7 @@ onUnmounted(() => {
             to="/admin"
             :aria-current="route.path === '/admin' ? 'page' : undefined"
             :class="[
-              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[10px] transition-colors',
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition-colors',
               route.path === '/admin'
                 ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                 : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
@@ -286,7 +311,7 @@ onUnmounted(() => {
           aria-label="登录"
           title="登录账号"
           :class="[
-            'flex w-12 flex-col items-center gap-0.5 rounded-xl border py-1.5 text-[10px] font-medium transition-colors',
+            'flex w-12 flex-col items-center gap-0.5 rounded-xl border py-1.5 text-[11px] font-medium transition-colors',
             route.path === '/login'
               ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
               : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
@@ -365,12 +390,20 @@ onUnmounted(() => {
                 我的雷达
               </RouterLink>
               <RouterLink
+                to="/library"
+                role="menuitem"
+                class="rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
+                @click="closeAccountMenu"
+              >
+                情报库
+              </RouterLink>
+              <RouterLink
                 to="/notifications"
                 role="menuitem"
                 class="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-[var(--ph-text-secondary)] transition-colors hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]"
                 @click="closeAccountMenu"
               >
-                <span>消息中心</span>
+                <span>消息</span>
                 <span
                   v-if="unreadBadgeText"
                   class="ph-tabular text-[11px] font-medium text-[var(--ph-accent)]"
@@ -394,70 +427,74 @@ onUnmounted(() => {
 
     <!-- Compact Mobile Header (< 640px only) -->
     <header
-      class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2.5 sm:hidden"
+      class="sticky top-0 z-30 border-b border-[var(--ph-border)] bg-[var(--ph-surface)] px-4 py-2 sm:hidden"
     >
-      <div class="flex items-center justify-between gap-2">
-        <RouterLink to="/" class="flex items-center gap-2 font-semibold text-[var(--ph-text)]">
+      <div class="flex items-center justify-between gap-3">
+        <RouterLink
+          to="/"
+          class="inline-flex min-h-9 items-center gap-2 font-semibold text-[var(--ph-text)]"
+        >
           <span
-            class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--ph-accent-soft)] text-xs font-bold text-[var(--ph-accent)]"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]"
           >
-            PH
+            <svg
+              class="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path
+                d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+              />
+            </svg>
           </span>
-          <span class="text-sm">PulseHub</span>
+          <span class="text-sm tracking-tight">PulseHub</span>
         </RouterLink>
 
-        <nav aria-label="Primary" class="flex items-center gap-1">
-          <RouterLink
-            v-for="item in primaryNav"
-            :key="item.to"
-            :to="item.to"
-            :aria-current="isNavActive(item) ? 'page' : undefined"
-            :class="[
-              'relative rounded-lg px-2.5 py-1 text-xs',
-              isNavActive(item)
-                ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
-                : 'font-medium text-[var(--ph-text-secondary)]',
-            ]"
-          >
-            <span>{{ item.label }}</span>
-            <span
-              v-if="item.icon === 'bell' && unreadBadgeText"
-              class="ph-tabular ml-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-white"
-            >
-              {{ unreadBadgeText }}
-            </span>
-          </RouterLink>
-
-          <RouterLink
-            v-if="authStore.isAdmin"
-            to="/admin"
-            :aria-current="route.path === '/admin' ? 'page' : undefined"
-            :class="[
-              'rounded-lg px-2 py-1 text-xs',
-              route.path === '/admin'
-                ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
-                : 'font-medium text-[var(--ph-text-secondary)]',
-            ]"
-          >
-            管理
-          </RouterLink>
-        </nav>
-
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-2">
           <button
             type="button"
             :aria-pressed="themeStore.isDark"
             :aria-label="themeStore.isDark ? '切换为浅色主题' : '切换为深色主题'"
-            class="rounded-lg border border-[var(--ph-border)] px-2 py-1 text-xs text-[var(--ph-text-secondary)]"
+            :title="themeStore.isDark ? '切换浅色主题' : '切换深色主题'"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]"
             @click="themeStore.toggle()"
           >
-            {{ themeStore.isDark ? '浅' : '深' }}
+            <svg
+              v-if="themeStore.isDark"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path
+                d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+              />
+            </svg>
+            <svg
+              v-else
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
           </button>
 
           <RouterLink
             v-if="!authStore.isAuthenticated"
             to="/login"
-            class="rounded-lg border border-[var(--ph-border)] px-2 py-1 text-xs font-medium text-[var(--ph-text-secondary)]"
+            :aria-current="route.path === '/login' ? 'page' : undefined"
+            class="inline-flex h-9 items-center justify-center rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]"
           >
             登录
           </RouterLink>
@@ -468,7 +505,7 @@ onUnmounted(() => {
               :aria-expanded="accountMenuOpen"
               aria-haspopup="menu"
               :aria-label="`账号菜单：${authStore.user?.display_name || authStore.user?.email}`"
-              class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-xs font-semibold text-[var(--ph-accent)]"
+              class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--ph-border-strong)] bg-[var(--ph-accent-soft)] text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)]"
               @click="toggleAccountMenu"
             >
               {{ userInitial }}
@@ -492,7 +529,7 @@ onUnmounted(() => {
                   to="/account"
                   role="menuitem"
                   :class="[
-                    'rounded-lg px-2.5 py-1.5 text-xs transition-colors',
+                    'rounded-lg px-2.5 py-2 text-xs transition-colors',
                     route.path === '/account'
                       ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                       : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
@@ -501,10 +538,24 @@ onUnmounted(() => {
                 >
                   账户与配额
                 </RouterLink>
+                <RouterLink
+                  v-if="authStore.isAdmin"
+                  to="/admin"
+                  role="menuitem"
+                  :class="[
+                    'rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    route.path === '/admin'
+                      ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                      : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+                  ]"
+                  @click="closeAccountMenu"
+                >
+                  管理控制台
+                </RouterLink>
                 <button
                   type="button"
                   role="menuitem"
-                  class="mt-1 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ph-danger)] hover:bg-[var(--ph-danger-soft)]"
+                  class="mt-1 w-full rounded-lg border border-[var(--ph-border)] px-2.5 py-2 text-left text-xs font-medium text-[var(--ph-danger)] hover:bg-[var(--ph-danger-soft)]"
                   @click="handleLogout"
                 >
                   退出登录
@@ -516,9 +567,107 @@ onUnmounted(() => {
       </div>
     </header>
 
+    <!-- Fixed Mobile Bottom 5-Tab Navigation (< 640px only) -->
+    <nav
+      aria-label="Primary"
+      class="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--ph-border)] bg-[var(--ph-surface)] pb-[env(safe-area-inset-bottom)] sm:hidden"
+    >
+      <div class="grid grid-cols-5">
+        <RouterLink
+          v-for="item in primaryNav"
+          :key="`mobile-${item.to}`"
+          :to="item.to"
+          :aria-current="isNavActive(item) ? 'page' : undefined"
+          :class="[
+            'relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-xs transition-colors',
+            isNavActive(item)
+              ? 'bg-[var(--ph-accent-soft)]/60 font-semibold text-[var(--ph-accent)]'
+              : 'font-medium text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+          ]"
+        >
+          <span
+            v-if="isNavActive(item)"
+            class="absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-[var(--ph-accent)]"
+            aria-hidden="true"
+          />
+          <span class="relative inline-flex items-center justify-center">
+            <svg
+              v-if="item.icon === 'compass'"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2" />
+            </svg>
+            <svg
+              v-else-if="item.icon === 'radar'"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="12" cy="12" r="5" />
+              <path d="M12 12l5-5" />
+            </svg>
+            <svg
+              v-else-if="item.icon === 'bookmark'"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-7-4-7 4V4z" />
+            </svg>
+            <svg
+              v-else-if="item.icon === 'globe'"
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+            </svg>
+            <svg
+              v-else
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span
+              v-if="item.icon === 'bell' && unreadBadgeText"
+              class="ph-tabular absolute -top-1.5 -right-2.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--ph-danger)] px-1 text-[9px] font-semibold leading-none text-[var(--ph-on-danger)]"
+            >
+              {{ unreadBadgeText }}
+            </span>
+          </span>
+          <span class="leading-tight">{{ item.label }}</span>
+        </RouterLink>
+      </div>
+    </nav>
+
     <!-- Right Main Content Canvas -->
-    <div class="flex min-h-dvh flex-1 flex-col sm:pl-16">
-      <main class="mx-auto w-full min-w-0 max-w-[1140px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
+    <div
+      class="flex min-h-dvh flex-1 flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-0 sm:pl-16"
+    >
+      <main class="mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-4 py-8 sm:px-8 sm:py-10">
         <div
           v-if="authStore.hasTransientHydrateError"
           role="alert"
@@ -539,7 +688,7 @@ onUnmounted(() => {
 
       <footer class="border-t border-[var(--ph-border)] px-6 py-4">
         <div
-          class="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]"
+          class="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 text-[11px] text-[var(--ph-text-muted)]"
         >
           <p>PulseHub 脉络智汇 · 基于公开报道整理事件脉络与主题追踪，仅供参考，不构成投资建议。</p>
 

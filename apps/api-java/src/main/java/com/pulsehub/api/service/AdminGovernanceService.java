@@ -153,8 +153,15 @@ public class AdminGovernanceService {
                         .set("updated_at", nowDate),
                 "events"
         );
+        List<String> articleIds = extractStringList(clusterDoc != null ? clusterDoc.get("article_ids") : null);
+        Criteria rawArticleCriteria = articleIds.isEmpty()
+                ? Criteria.where("cluster_id").is(clusterId)
+                : new Criteria().orOperator(
+                        Criteria.where("cluster_id").is(clusterId),
+                        Criteria.where("article_id").in(articleIds)
+                );
         UpdateResult rawArticlesResult = mongoTemplate.updateMulti(
-                Query.query(Criteria.where("cluster_id").is(clusterId)),
+                Query.query(rawArticleCriteria),
                 new Update()
                         .set("safety_status", blockedStatus)
                         .set("safety_reason", reason),
@@ -461,6 +468,22 @@ public class AdminGovernanceService {
 
     private static String asString(Object value) {
         return com.pulsehub.api.common.BsonDocumentUtils.asString(value);
+    }
+
+    private static List<String> extractStringList(Object raw) {
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null) {
+                String value = item.toString().trim();
+                if (!value.isEmpty()) {
+                    result.add(value);
+                }
+            }
+        }
+        return result;
     }
 
     public record AdminActor(

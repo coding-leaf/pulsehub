@@ -3,6 +3,9 @@ import PlazaView from '@/views/PlazaView.vue';
 import EventDetailView from '@/views/EventDetailView.vue';
 import RadarsView from '@/views/RadarsView.vue';
 import RadarWorkspaceView from '@/views/RadarWorkspaceView.vue';
+import LibraryView from '@/views/LibraryView.vue';
+import SourcesDirectoryView from '@/views/SourcesDirectoryView.vue';
+import TopicHubView from '@/views/TopicHubView.vue';
 import NotificationsView from '@/views/NotificationsView.vue';
 import AdminView from '@/views/AdminView.vue';
 import AccountView from '@/views/AccountView.vue';
@@ -41,6 +44,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/library',
+      name: 'library',
+      component: LibraryView,
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/notifications',
       name: 'notifications',
       component: NotificationsView,
@@ -58,7 +67,21 @@ const router = createRouter({
       component: AdminView,
       meta: { requiresAuth: true, requiresAdmin: true },
     },
-    { path: '/login', name: 'login', component: LoginView },
+    {
+      path: '/sources',
+      name: 'sources-directory',
+      component: SourcesDirectoryView,
+    },
+    {
+      path: '/topics/:topic',
+      name: 'topic-hub',
+      component: TopicHubView,
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: LoginView,
+    },
   ],
 });
 

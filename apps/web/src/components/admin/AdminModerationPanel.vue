@@ -165,7 +165,7 @@ defineExpose({ reload });
           type="text"
           spellcheck="false"
           placeholder="输入事件 ID（如 evt_123456）"
-          class="min-w-[220px] flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 font-mono text-xs text-[var(--ph-text)] placeholder:font-sans placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-danger)] focus:outline-none"
+          class="min-w-[220px] flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 font-mono text-xs text-[var(--ph-text)] outline-2 outline-transparent outline-offset-2 placeholder:font-sans placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-danger)] focus:ring-[3px] focus:ring-[var(--ph-danger)]/20"
         />
         <button
           type="submit"
@@ -193,12 +193,12 @@ defineExpose({ reload });
             v-model="searchInput"
             type="search"
             placeholder="按标题或关键词检索..."
-            class="w-56 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input w-56 rounded-xl px-3 py-1.5 text-xs placeholder:text-[var(--ph-text-muted)]"
           />
           <button
             type="submit"
             :disabled="loading"
-            class="rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50 dark:text-[#0f1414]"
+            class="rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
           >
             检索
           </button>

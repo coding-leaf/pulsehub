@@ -61,7 +61,7 @@ class RadarServiceTest {
 
         when(repo.countByUserId("usr_1")).thenReturn(10L);
         assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
-                "超出上限", null, null, null, null, null, null
+                "超出上限", "关注芯片产业链", List.of("芯片"), null, null, null, null
         )))
                 .isInstanceOf(PulseHubException.class)
                 .extracting("errorCode")
@@ -98,5 +98,41 @@ class RadarServiceTest {
         assertThat(envCaptor.getValue().eventType()).isEqualTo("radar.deleted");
         RadarSyncPayload deletedPayload = objectMapper.readValue(envCaptor.getValue().payload(), RadarSyncPayload.class);
         assertThat(deletedPayload.enabled()).isFalse();
+    }
+
+    @Test
+    void createRadarRejectsLeaderNameAndFragmentAndToResponseSanitizesLegacyRules() {
+        RadarRuleRepository repo = mock(RadarRuleRepository.class);
+        QuotaService quotaService = mock(QuotaService.class);
+        SlidingWindowRateLimiter limiter = mock(SlidingWindowRateLimiter.class);
+        RadarSyncPublisher publisher = mock(RadarSyncPublisher.class);
+        RadarService service = new RadarService(repo, quotaService, limiter, publisher, objectMapper);
+        AuthenticatedUser user = new AuthenticatedUser("usr_1", "a@b.com", "user", "beta_free");
+
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "习近平政策追踪", "关注最新动态", List.of("政策"), List.of(), List.of(), 0.62, true
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+
+        assertThatThrownBy(() -> service.createRadar(user, new RadarUpsertRequest(
+                "普通名称", "关注最新动态", List.of("近平"), List.of(), List.of(), 0.62, true
+        )))
+                .isInstanceOf(PulseHubException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.CONTENT_MODERATION_BLOCKED);
+
+        RadarRuleDocument legacy = new RadarRuleDocument(
+                "id_legacy", "rad_legacy", "usr_1", "usr_1",
+                "习近平专题雷达", List.of("习近平", "芯片"), List.of("习近平"),
+                "追踪习近平重要讲话", List.of("policy_macro"), null, 0.62, true,
+                null, Instant.now(), Instant.now(), "1.0"
+        );
+        var response = RadarService.toResponse(legacy);
+        assertThat(response.name()).doesNotContain("习近平").contains("国家领导人");
+        assertThat(response.semanticQuery()).doesNotContain("习近平").contains("国家领导人");
+        assertThat(response.keywords()).containsExactly("国家领导人", "芯片");
+        assertThat(response.entities()).containsExactly("国家领导人");
     }
 }

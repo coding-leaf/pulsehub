@@ -8,3 +8,6 @@
 | 2026-12-22 | slice15-source-channel-crud | slice15-source-channel-crud | [plan.md](2026-12-22-slice15-source-channel-crud/plan.md) |
 | 2026-12-23 | user-push-channel-ux | user-push-channel-ux | [plan.md](2026-12-23-user-push-channel-ux/plan.md) |
 | 2026-12-23 | builtin-sensitive-words-guard | builtin-sensitive-words-guard | [plan.md](2026-12-23-builtin-sensitive-words-guard/plan.md) |
+| 2026-12-23 | ui-design-system-p1 | ui-design-system-p1 | [plan.md](2026-12-23-ui-design-system-p1/plan.md) |
+| 2026-12-23 | ui-design-system-p0 | ui-design-system-p0 | [plan.md](2026-12-23-ui-design-system-p0/plan.md) |
+| 2026-12-23 | compliance-lexicon-hardening | compliance-lexicon-hardening | [plan.md](2026-12-23-compliance-lexicon-hardening/plan.md) |

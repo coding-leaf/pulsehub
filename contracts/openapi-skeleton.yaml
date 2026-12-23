@@ -28,6 +28,10 @@ tags:
     description: 库内有据 AI 追问（仅检索 safety_status=passed 语料，带原文引文溯源，Slice 5）
   - name: Notifications
     description: 站内消息、推送渠道配置与个人专属 RSS（Slice 2）
+  - name: Library
+    description: 个人情报库收藏、分组、标签、批注与专题简报导出
+  - name: Discovery
+    description: 公开信源目录与主题/实体聚合页
   - name: Admin
     description: 安全拦截统计、采集健康度与 AI 预算熔断监控（Slice 4）
 
@@ -81,8 +85,40 @@ paths:
           required: false
           schema:
             type: string
-            enum: [heat, latest]
+            enum: [heat, latest, relevance]
             default: heat
+        - name: search_mode
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [hybrid, keyword]
+        - name: time_range
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, 24h, 7d, 30d]
+            default: all
+        - name: region
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, domestic, overseas]
+            default: all
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: summary_status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, ready]
+            default: all
         - name: page
           in: query
           required: false
@@ -111,6 +147,203 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/events/{event_id}/related:
+    get:
+      tags: [Events]
+      summary: 获取相关事件推荐（仅返回 safety_status=passed 且未命中硬拦截词的事件）
+      operationId: getRelatedEvents
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 6
+      responses:
+        "200":
+          description: 相关事件列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelatedEventsApiResponse"
+        "404":
+          description: 目标事件不存在或未放行
+
+  /api/v1/library:
+    get:
+      tags: [Library]
+      summary: 获取当前用户的个人情报库收藏列表（实时过滤 safety_status=passed）
+      operationId: listLibraryItems
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: folder
+          in: query
+          required: false
+          schema: { type: string }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: tag
+          in: query
+          required: false
+          schema: { type: string }
+        - name: pinned_only
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 个人情报库分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryListApiResponse"
+
+  /api/v1/library/status:
+    get:
+      tags: [Library]
+      summary: 批量查询事件是否已被当前用户收藏
+      operationId: getLibraryStatus
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: event_ids
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: 已收藏事件 ID 列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryStatusApiResponse"
+
+  /api/v1/library/items:
+    post:
+      tags: [Library]
+      summary: 收藏事件到个人情报库（幂等 upsert，校验事件放行及笔记/分组/标签合规）
+      operationId: saveLibraryItem
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibrarySaveRequest"
+      responses:
+        "200":
+          description: 收藏成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedEventApiResponse"
+        "400":
+          description: 参数非法或命中合规拦截（code=40006）
+
+  /api/v1/library/items/{saved_id}:
+    patch:
+      tags: [Library]
+      summary: 更新收藏分组、标签、批注或置顶状态
+      operationId: updateLibraryItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: saved_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryUpdateRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedEventApiResponse"
+    delete:
+      tags: [Library]
+      summary: 按 saved_id 移除个人情报库收藏
+      operationId: deleteLibraryItem
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: saved_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/library/by-event/{event_id}:
+    delete:
+      tags: [Library]
+      summary: 按 event_id 移除个人情报库收藏
+      operationId: deleteLibraryItemByEvent
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/library/export.md:
+    post:
+      tags: [Library]
+      summary: 导出选中或指定分组的专题情报简报 Markdown
+      operationId: exportLibraryMarkdown
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LibraryExportRequest"
+      responses:
+        "200":
+          description: Markdown 专题简报正文
+          content:
+            text/markdown:
+              schema:
+                type: string
 
   /api/v1/events/{event_id}:
     get:
@@ -468,6 +701,42 @@ paths:
               schema:
                 $ref: "#/components/schemas/RssTokenApiResponse"
 
+  /api/v1/radars/templates:
+    get:
+      tags: [Radars]
+      summary: 获取内置个人雷达启动模板列表
+      operationId: listRadarTemplates
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 雷达启动模板列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarTemplateListApiResponse"
+
+  /api/v1/radars/preview:
+    post:
+      tags: [Radars]
+      summary: 雷达规则实时试跑匹配预览（只读、仅基于 safety_status=passed 事件）
+      operationId: previewRadarRule
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RadarPreviewRequest"
+      responses:
+        "200":
+          description: 试跑匹配预览结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarPreviewApiResponse"
+
   /api/v1/radars:
     get:
       tags: [Radars]
@@ -618,6 +887,30 @@ paths:
               schema:
                 $ref: "#/components/schemas/GenericApiResponse"
 
+  /api/v1/radars/{radar_id}/digests:
+    get:
+      tags: [Radars]
+      summary: 获取个人雷达历史 AI 阶段简报归档（Fail-Closed 过滤已下架关联事件）
+      operationId: listRadarDigests
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: radar_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 历史简报列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RadarDigestListApiResponse"
+
   /api/v1/radars/{radar_id}/digest:
     post:
       tags: [Radars]
@@ -665,6 +958,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RadarDigestDeliverApiResponse"
+
+  /api/v1/qa/compare:
+    post:
+      tags: [QA]
+      summary: 对 2–5 条已放行事件执行多事件横向 AI 对比分析
+      operationId: compareEvents
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventsCompareRequest"
+      responses:
+        "200":
+          description: 多事件对比分析结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventsCompareApiResponse"
+        "400":
+          description: 参数非法或命中合规拦截
+
+  /api/v1/sources/directory:
+    get:
+      tags: [Discovery]
+      summary: 获取公开采集信源目录及近 7 天健康状态与覆盖数（不暴露代理与凭据）
+      operationId: getSourcesDirectory
+      parameters:
+        - name: channel
+          in: query
+          required: false
+          schema: { type: string }
+        - name: region
+          in: query
+          required: false
+          schema: { type: string, enum: [domestic, overseas] }
+      responses:
+        "200":
+          description: 公开信源目录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceDirectoryApiResponse"
+
+  /api/v1/topics/{topic}:
+    get:
+      tags: [Discovery]
+      summary: 获取实体/主题聚合页（敏感或裸领导人名称 Fail-Closed 拦截）
+      operationId: getTopicHub
+      parameters:
+        - name: topic
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: 主题聚合数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopicHubApiResponse"
 
   /api/v1/qa/ask:
     post:
@@ -1716,6 +2076,162 @@ paths:
         "403":
           description: 非管理员禁止访问（code=40301）
 
+  /api/v1/admin/compliance/lexicon/summary:
+    get:
+      tags: [Admin]
+      summary: 获取内置合规词库 v2.0.0 概览与动态规则分类统计
+      operationId: getAdminComplianceLexiconSummary
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 词库统计概览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceLexiconSummaryApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/compliance/rules:
+    get:
+      tags: [Admin]
+      summary: 查询动态合规词库规则列表
+      operationId: listAdminComplianceRules
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: rule_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [block, allow_context, finance_advice]
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: enabled
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 动态词库规则列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceRuleListApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+    post:
+      tags: [Admin]
+      summary: 新增动态合规词条并失效内存缓存
+      operationId: createAdminComplianceRule
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComplianceRuleCreateRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceRuleApiResponse"
+        "400":
+          description: 参数非法或规则重复（code=40001）
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
+  /api/v1/admin/compliance/rules/{rule_id}:
+    patch:
+      tags: [Admin]
+      summary: 更新动态合规词条状态、分类或备注
+      operationId: updateAdminComplianceRule
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComplianceRuleUpdateRequest"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceRuleApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 规则不存在（code=40401）
+    delete:
+      tags: [Admin]
+      summary: 删除动态合规词条并失效内存缓存
+      operationId: deleteAdminComplianceRule
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: rule_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+        "404":
+          description: 规则不存在（code=40401）
+
+  /api/v1/admin/compliance/test:
+    post:
+      tags: [Admin]
+      summary: 在线合规检测台（返回命中详情、投顾命中与领导人称谓脱敏预览）
+      operationId: testAdminComplianceText
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComplianceTextTestRequest"
+      responses:
+        "200":
+          description: 检测结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceTextTestApiResponse"
+        "403":
+          description: 非管理员禁止访问（code=40301）
+
   /api/v1/admin/dlq/{entry_id}:
     delete:
       tags: [Admin]
@@ -1883,6 +2399,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EventListItem"
+        search_meta:
+          $ref: "#/components/schemas/SearchMeta"
 
     KeyMetricItem:
       type: object
@@ -2182,6 +2700,10 @@ components:
         channel_keys:
           type: array
           items: { type: string }
+        notification_channel_ids:
+          type: array
+          items: { type: string }
+          description: 绑定的外部推送渠道 ID 列表（为空表示全部已启用外部渠道）
         min_match_score: { type: number, minimum: 0.4, maximum: 0.95, default: 0.62 }
         enabled: { type: boolean, default: true }
         digest_schedule_enabled: { type: boolean, default: false }
@@ -2202,6 +2724,9 @@ components:
           type: array
           items: { type: string, maxLength: 32 }
         channel_keys:
+          type: array
+          items: { type: string }
+        notification_channel_ids:
           type: array
           items: { type: string }
         min_match_score: { type: number, minimum: 0.4, maximum: 0.95 }
@@ -2227,6 +2752,17 @@ components:
         channel_keys:
           type: array
           items: { type: string }
+        notification_channel_ids:
+          type: array
+          items: { type: string }
+        sync_status:
+          type: string
+          enum: [synced, lexical_only, pending]
+        last_sync_status:
+          type: string
+          enum: [synced, lexical_only, pending]
+          nullable: true
+        last_synced_at: { type: string, format: date-time, nullable: true }
         min_match_score: { type: number }
         enabled: { type: boolean }
         origin_cluster_id: { type: string, nullable: true }
@@ -2241,6 +2777,142 @@ components:
         latest_digest_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    RadarTemplate:
+      type: object
+      required:
+        - template_id
+        - name
+        - description
+        - category
+        - semantic_query
+        - keywords
+        - entities
+        - channel_keys
+        - min_match_score
+        - digest_schedule_enabled
+        - digest_schedule_time
+      properties:
+        template_id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        category: { type: string }
+        semantic_query: { type: string }
+        keywords:
+          type: array
+          items: { type: string }
+        entities:
+          type: array
+          items: { type: string }
+        channel_keys:
+          type: array
+          items: { type: string }
+        min_match_score: { type: number }
+        digest_schedule_enabled: { type: boolean }
+        digest_schedule_time: { type: string }
+
+    RadarTemplateListPayload:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RadarTemplate" }
+
+    RadarTemplateListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarTemplateListPayload" }
+
+    RadarPreviewRequest:
+      type: object
+      properties:
+        name: { type: string, nullable: true }
+        semantic_query: { type: string, nullable: true }
+        keywords:
+          type: array
+          items: { type: string }
+        entities:
+          type: array
+          items: { type: string }
+        channel_keys:
+          type: array
+          items: { type: string }
+        min_match_score: { type: number, minimum: 0.4, maximum: 0.95, default: 0.62 }
+        hours: { type: integer, minimum: 1, maximum: 720, default: 168 }
+        limit: { type: integer, minimum: 1, maximum: 30, default: 12 }
+
+    RadarIgnoredTerm:
+      type: object
+      required: [term, reason, message]
+      properties:
+        term: { type: string }
+        reason: { type: string }
+        message: { type: string }
+
+    RadarPreviewMatchItem:
+      type: object
+      required:
+        - event_id
+        - cluster_id
+        - title
+        - summary_lead
+        - channel_key
+        - heat_score
+        - updated_at
+        - match_score
+        - lexical_score
+        - matched_terms
+        - match_reason
+      properties:
+        event_id: { type: string }
+        cluster_id: { type: string }
+        title: { type: string }
+        summary_lead: { type: string }
+        channel_key: { type: string }
+        heat_score: { type: number }
+        updated_at: { type: string, format: date-time }
+        match_score: { type: number }
+        lexical_score: { type: number }
+        semantic_score: { type: number, nullable: true }
+        matched_terms:
+          type: array
+          items: { type: string }
+        match_reason: { type: string }
+
+    RadarPreviewPayload:
+      type: object
+      required:
+        - evaluated_event_count
+        - matched_count
+        - effective_terms
+        - ignored_terms
+        - warnings
+        - matches
+      properties:
+        evaluated_event_count: { type: integer }
+        matched_count: { type: integer }
+        effective_terms:
+          type: array
+          items: { type: string }
+        ignored_terms:
+          type: array
+          items: { $ref: "#/components/schemas/RadarIgnoredTerm" }
+        warnings:
+          type: array
+          items: { type: string }
+        matches:
+          type: array
+          items: { $ref: "#/components/schemas/RadarPreviewMatchItem" }
+
+    RadarPreviewApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarPreviewPayload" }
 
     NotificationChannelCreateRequest:
       type: object
@@ -2295,6 +2967,11 @@ components:
         matched_terms:
           type: array
           items: { type: string }
+        alert_type:
+          type: string
+          enum: [new_match, evolution_update, heat_spike]
+          default: new_match
+        alert_reason: { type: string, nullable: true }
         status: { type: string, enum: [queued, retrying, sent, failed, skipped] }
         attempt_count: { type: integer, default: 0 }
         error_message: { type: string, nullable: true }
@@ -2896,6 +3573,11 @@ components:
         matched_terms:
           type: array
           items: { type: string }
+        alert_type:
+          type: string
+          enum: [new_match, evolution_update, heat_spike]
+          default: new_match
+        alert_reason: { type: string, nullable: true }
         is_new: { type: boolean }
         matched_at: { type: string, format: date-time }
         published_at: { type: string, format: date-time, nullable: true }
@@ -2925,6 +3607,12 @@ components:
           type: array
           items: { $ref: "#/components/schemas/RadarFeedItem" }
 
+    QaTurn:
+      type: object
+      properties:
+        question: { type: string }
+        answer: { type: string }
+
     QaAskRequest:
       type: object
       required: [question, scope_type]
@@ -2932,6 +3620,10 @@ components:
         question: { type: string, minLength: 2, maxLength: 300 }
         scope_type: { type: string, enum: [global, channel, event, radar] }
         scope_id: { type: string, nullable: true }
+        history:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/QaTurn" }
 
     QaKeyPoint:
       type: object
@@ -3520,3 +4212,493 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/AdminDlqBatchDeletePayload" }
+
+    ComplianceDynamicCounts:
+      type: object
+      required: [block, allow_context, finance_advice, total]
+      properties:
+        block: { type: integer }
+        allow_context: { type: integer }
+        finance_advice: { type: integer }
+        total: { type: integer }
+
+    ComplianceLexiconSummaryPayload:
+      type: object
+      required:
+        - version
+        - builtin_tier1_count
+        - builtin_category_counts
+        - builtin_leader_count
+        - builtin_finance_rule_count
+        - dynamic_counts
+      properties:
+        version: { type: string }
+        builtin_tier1_count: { type: integer }
+        builtin_category_counts:
+          type: object
+          additionalProperties: { type: integer }
+        builtin_leader_count: { type: integer }
+        builtin_finance_rule_count: { type: integer }
+        dynamic_counts:
+          $ref: "#/components/schemas/ComplianceDynamicCounts"
+
+    ComplianceLexiconSummaryApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ComplianceLexiconSummaryPayload" }
+
+    SensitiveWordRule:
+      type: object
+      required: [rule_id, term, rule_type, category, enabled, created_at, updated_at]
+      properties:
+        rule_id: { type: string }
+        term: { type: string }
+        rule_type:
+          type: string
+          enum: [block, allow_context, finance_advice]
+        category: { type: string }
+        enabled: { type: boolean }
+        note: { type: string, nullable: true }
+        created_by: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ComplianceRuleListPayload:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SensitiveWordRule" }
+        total: { type: integer }
+
+    ComplianceRuleListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ComplianceRuleListPayload" }
+
+    ComplianceRuleApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/SensitiveWordRule" }
+
+    ComplianceRuleCreateRequest:
+      type: object
+      required: [term, rule_type, category]
+      properties:
+        term: { type: string }
+        rule_type:
+          type: string
+          enum: [block, allow_context, finance_advice]
+        category: { type: string }
+        enabled: { type: boolean, default: true }
+        note: { type: string, nullable: true }
+
+    ComplianceRuleUpdateRequest:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        category: { type: string }
+        note: { type: string, nullable: true }
+
+    ComplianceTextTestRequest:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+
+    ComplianceHardBlockMatch:
+      type: object
+      required: [term, category, source]
+      properties:
+        term: { type: string }
+        category: { type: string }
+        source:
+          type: string
+          enum: [builtin, dynamic]
+
+    ComplianceTextTestPayload:
+      type: object
+      required:
+        - blocked
+        - action
+        - hard_block_matches
+        - finance_advice_matches
+        - leader_mentions
+        - sanitized_text
+      properties:
+        blocked: { type: boolean }
+        action:
+          type: string
+          enum: [block, sanitize, pass]
+        hard_block_matches:
+          type: array
+          items: { $ref: "#/components/schemas/ComplianceHardBlockMatch" }
+        finance_advice_matches:
+          type: array
+          items: { type: string }
+        leader_mentions:
+          type: array
+          items: { type: string }
+        sanitized_text: { type: string }
+
+    ComplianceTextTestApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/ComplianceTextTestPayload" }
+
+    SearchMeta:
+      type: object
+      required: [mode, query_blocked]
+      properties:
+        mode:
+          type: string
+          enum: [hybrid_vector, keyword_only]
+        query_blocked: { type: boolean }
+
+    RelatedEventItem:
+      type: object
+      required:
+        - event_id
+        - cluster_id
+        - title
+        - summary_lead
+        - channel_key
+        - heat_score
+        - source_count
+        - updated_at
+        - similarity_score
+        - relation_reason
+      properties:
+        event_id: { type: string }
+        cluster_id: { type: string }
+        title: { type: string }
+        summary_lead: { type: string }
+        channel_key: { type: string }
+        heat_score: { type: number }
+        source_count: { type: integer }
+        updated_at: { type: string, format: date-time }
+        similarity_score: { type: number }
+        relation_reason: { type: string }
+
+    RelatedEventsPayload:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RelatedEventItem" }
+
+    RelatedEventsApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RelatedEventsPayload" }
+
+    LibraryFolderStat:
+      type: object
+      required: [name, count]
+      properties:
+        name: { type: string }
+        count: { type: integer }
+
+    LibraryEventSnapshot:
+      type: object
+      required:
+        - event_id
+        - cluster_id
+        - title
+        - summary_lead
+        - channel_key
+        - heat_score
+        - source_count
+        - source_names
+        - updated_at
+        - summary_status
+      properties:
+        event_id: { type: string }
+        cluster_id: { type: string }
+        title: { type: string }
+        summary_lead: { type: string }
+        channel_key: { type: string }
+        heat_score: { type: number }
+        source_count: { type: integer }
+        source_names:
+          type: array
+          items: { type: string }
+        cover_image_url: { type: string, nullable: true }
+        updated_at: { type: string, format: date-time }
+        summary_status: { type: string }
+
+    SavedEventItem:
+      type: object
+      required:
+        - saved_id
+        - event_id
+        - cluster_id
+        - folder
+        - tags
+        - note
+        - pinned
+        - created_at
+        - updated_at
+        - event
+      properties:
+        saved_id: { type: string }
+        event_id: { type: string }
+        cluster_id: { type: string }
+        folder: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        note: { type: string }
+        pinned: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        event: { $ref: "#/components/schemas/LibraryEventSnapshot" }
+
+    LibraryListPayload:
+      type: object
+      required: [items, total, folders, all_tags]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SavedEventItem" }
+        total: { type: integer }
+        folders:
+          type: array
+          items: { $ref: "#/components/schemas/LibraryFolderStat" }
+        all_tags:
+          type: array
+          items: { type: string }
+
+    LibraryListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LibraryListPayload" }
+
+    SavedEventApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/SavedEventItem" }
+
+    LibraryStatusPayload:
+      type: object
+      required: [saved_event_ids]
+      properties:
+        saved_event_ids:
+          type: array
+          items: { type: string }
+
+    LibraryStatusApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LibraryStatusPayload" }
+
+    LibrarySaveRequest:
+      type: object
+      required: [event_id]
+      properties:
+        event_id: { type: string }
+        folder: { type: string, maxLength: 32, default: "默认收藏" }
+        tags:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 24 }
+        note: { type: string, maxLength: 1000, default: "" }
+        pinned: { type: boolean, default: false }
+
+    LibraryUpdateRequest:
+      type: object
+      properties:
+        folder: { type: string, maxLength: 32 }
+        tags:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 24 }
+        note: { type: string, maxLength: 1000 }
+        pinned: { type: boolean }
+
+    LibraryExportRequest:
+      type: object
+      properties:
+        saved_ids:
+          type: array
+          items: { type: string }
+        folder: { type: string, nullable: true }
+        title: { type: string, nullable: true }
+
+    RadarDigestListPayload:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RadarDigestPayload" }
+        total: { type: integer }
+
+    RadarDigestListApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/RadarDigestListPayload" }
+
+    EventsCompareRequest:
+      type: object
+      required: [event_ids]
+      properties:
+        event_ids:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items: { type: string }
+        focus: { type: string, maxLength: 200, nullable: true }
+
+    CompareDifferenceItem:
+      type: object
+      required: [dimension, summary, cite_ids]
+      properties:
+        dimension: { type: string }
+        summary: { type: string }
+        cite_ids:
+          type: array
+          items: { type: string }
+
+    CompareMatrixItem:
+      type: object
+      required: [event_id, title, channel_key, heat_score, core_takeaway]
+      properties:
+        event_id: { type: string }
+        title: { type: string }
+        channel_key: { type: string }
+        heat_score: { type: number }
+        core_takeaway: { type: string }
+
+    EventsComparePayload:
+      type: object
+      required:
+        - status
+        - safety_status
+        - title
+        - executive_summary
+        - common_threads
+        - key_differences
+        - event_matrix
+        - citations
+        - model
+      properties:
+        status: { type: string, enum: [ok, refused, error] }
+        safety_status: { type: string, enum: [passed, refused] }
+        title: { type: string }
+        executive_summary: { type: string }
+        common_threads:
+          type: array
+          items: { type: string }
+        key_differences:
+          type: array
+          items: { $ref: "#/components/schemas/CompareDifferenceItem" }
+        event_matrix:
+          type: array
+          items: { $ref: "#/components/schemas/CompareMatrixItem" }
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/CitationItem" }
+        model: { type: string }
+
+    EventsCompareApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/EventsComparePayload" }
+
+    SourceDirectoryItem:
+      type: object
+      required:
+        - source_id
+        - name
+        - channel_key
+        - region
+        - connector_type
+        - status
+        - recent_event_count_7d
+      properties:
+        source_id: { type: string }
+        name: { type: string }
+        channel_key: { type: string }
+        region: { type: string, enum: [domestic, overseas] }
+        connector_type: { type: string }
+        status: { type: string, enum: [healthy, degraded, cooldown] }
+        last_fetched_at: { type: string, format: date-time, nullable: true }
+        recent_event_count_7d: { type: integer }
+
+    SourceDirectoryPayload:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SourceDirectoryItem" }
+        total: { type: integer }
+
+    SourceDirectoryApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/SourceDirectoryPayload" }
+
+    TopicChannelStat:
+      type: object
+      required: [channel_key, count]
+      properties:
+        channel_key: { type: string }
+        count: { type: integer }
+
+    TopicDailyTrendPoint:
+      type: object
+      required: [date, count, avg_heat]
+      properties:
+        date: { type: string }
+        count: { type: integer }
+        avg_heat: { type: number }
+
+    TopicHubPayload:
+      type: object
+      required: [topic, blocked, total_events, channels, daily_trend, items]
+      properties:
+        topic: { type: string }
+        blocked: { type: boolean }
+        total_events: { type: integer }
+        channels:
+          type: array
+          items: { $ref: "#/components/schemas/TopicChannelStat" }
+        daily_trend:
+          type: array
+          items: { $ref: "#/components/schemas/TopicDailyTrendPoint" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/EventListItem" }
+
+    TopicHubApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/TopicHubPayload" }

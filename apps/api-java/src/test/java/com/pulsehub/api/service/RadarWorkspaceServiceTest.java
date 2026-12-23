@@ -98,9 +98,10 @@ class RadarWorkspaceServiceTest {
     @Test
     void listRadarsComputesUnreadAndTotalCountsInSingleProjectionQuery() {
         RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
         MongoTemplate mongoTemplate = mock(MongoTemplate.class);
         RadarWorkspaceService service = createService(
-                radarRepo, mock(DeliveryLogRepository.class), mock(EventRepository.class),
+                radarRepo, mock(DeliveryLogRepository.class), eventRepo,
                 mongoTemplate, mock(QuotaService.class), mock(SlidingWindowRateLimiter.class),
                 mock(RadarSyncPublisher.class), mock(AiRpcClient.class)
         );
@@ -117,13 +118,20 @@ class RadarWorkspaceServiceTest {
         when(radarRepo.findByUserIdOrderByCreatedAtDesc("usr_1")).thenReturn(List.of(r1));
 
         Document d1 = new Document("radar_id", "rad_1")
+                .append("event_id", "evt_1")
                 .append("created_at", Date.from(viewedAt.minusSeconds(60)))
                 .append("read_at", Date.from(viewedAt));
         Document d2 = new Document("radar_id", "rad_1")
+                .append("event_id", "evt_2")
                 .append("created_at", Date.from(viewedAt.plusSeconds(120)))
                 .append("read_at", null);
         when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
                 .thenReturn(List.of(d1, d2));
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed")))
+                .thenReturn(List.of(
+                        sampleEvent("evt_1", "passed", "国产核电新机组开工"),
+                        sampleEvent("evt_2", "passed", "核电审批提速")
+                ));
 
         List<RadarResponse> list = service.listRadars("usr_1");
         assertThat(list).hasSize(1);
@@ -187,13 +195,14 @@ class RadarWorkspaceServiceTest {
         assertThat(createdResp.radar().originClusterId()).isEqualTo("evt_1");
         assertThat(createdResp.radar().channelKeys()).isEmpty();
         assertThat(createdResp.radar().minMatchScore()).isEqualTo(0.62);
-        assertThat(createdResp.radar().unreadCount()).isEqualTo(1);
+        assertThat(createdResp.radar().unreadCount()).isEqualTo(0);
         assertThat(createdResp.radar().totalMatchedCount()).isEqualTo(1);
 
         ArgumentCaptor<DeliveryLogDocument> anchorCaptor = ArgumentCaptor.forClass(DeliveryLogDocument.class);
         verify(deliveryRepo).save(anchorCaptor.capture());
         DeliveryLogDocument anchor = anchorCaptor.getValue();
         assertThat(anchor.channelType()).isEqualTo("in_app");
+        assertThat(anchor.readAt()).isNotNull();
         assertThat(anchor.matchScore()).isEqualTo(1.0);
         assertThat(anchor.matchedTerms()).containsExactly("源事件锚点");
         assertThat(anchor.idempotencyKey()).endsWith(":evt_1:in_app:origin");
@@ -237,8 +246,8 @@ class RadarWorkspaceServiceTest {
                 .thenReturn(List.of(logPassedNew, logUnpassed));
         when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
                 .thenReturn(List.of(
-                        new Document("created_at", Date.from(afterViewed)).append("read_at", null),
-                        new Document("created_at", Date.from(beforeViewed)).append("read_at", Date.from(viewedAt))
+                        new Document("event_id", "evt_1").append("created_at", Date.from(afterViewed)).append("read_at", null),
+                        new Document("event_id", "evt_blocked").append("created_at", Date.from(beforeViewed)).append("read_at", Date.from(viewedAt))
                 ));
 
         EventDocument passedEvt1 = sampleEvent("evt_1", "passed", "国产核电新机组开工");
@@ -252,16 +261,17 @@ class RadarWorkspaceServiceTest {
         assertThat(workspace.originEvent()).isNotNull();
         assertThat(workspace.originEvent().eventId()).isEqualTo("evt_1");
         assertThat(workspace.unreadCount()).isEqualTo(1);
-        assertThat(workspace.totalMatchedCount()).isEqualTo(2);
+        assertThat(workspace.totalMatchedCount()).isEqualTo(1);
         assertThat(workspace.activity7d()).hasSize(7);
     }
 
     @Test
     void markViewedUpdatesRadarAndUnreadInAppLogs() {
         RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
         MongoTemplate mongoTemplate = mock(MongoTemplate.class);
         RadarWorkspaceService service = createService(
-                radarRepo, mock(DeliveryLogRepository.class), mock(EventRepository.class),
+                radarRepo, mock(DeliveryLogRepository.class), eventRepo,
                 mongoTemplate, mock(QuotaService.class), mock(SlidingWindowRateLimiter.class),
                 mock(RadarSyncPublisher.class), mock(AiRpcClient.class)
         );

@@ -4,7 +4,20 @@ export type SummaryStatus = 'pending' | 'generating' | 'ready' | 'failed';
 
 export type TimelineNodeType = '首发' | '权威发布' | '跟进' | '补充细节';
 
-export type EventSortOrder = 'heat' | 'latest';
+export type EventSortOrder = 'heat' | 'latest' | 'relevance';
+
+export type EventSearchMode = 'hybrid' | 'keyword';
+
+export type EventTimeRange = 'all' | '24h' | '7d' | '30d';
+
+export type EventRegionFilter = 'all' | 'domestic' | 'overseas';
+
+export type EventSummaryFilter = 'all' | 'ready';
+
+export interface EventSearchMeta {
+  mode: 'hybrid_vector' | 'keyword_only';
+  query_blocked: boolean;
+}
 
 export type ChannelItem = BaseChannelItem;
 
@@ -24,14 +37,38 @@ export interface EventListItem {
   updated_at: string;
 }
 
-export type EventPagePayload = PagePayload<EventListItem>;
+export interface EventPagePayload extends PagePayload<EventListItem> {
+  search_meta?: EventSearchMeta;
+}
 
 export interface EventListQuery {
   channel_key?: string;
   q?: string;
+  search_mode?: EventSearchMode;
+  time_range?: EventTimeRange;
+  region?: EventRegionFilter;
+  source?: string;
+  summary_status?: EventSummaryFilter;
   sort?: EventSortOrder;
   page?: number;
   page_size?: number;
+}
+
+export interface RelatedEventItem {
+  event_id: string;
+  cluster_id: string;
+  title: string;
+  summary_lead: string | null;
+  channel_key: string;
+  heat_score: number;
+  source_count: number;
+  updated_at: string;
+  similarity_score: number;
+  relation_reason: string;
+}
+
+export interface RelatedEventsPayload {
+  items: RelatedEventItem[];
 }
 
 export interface KeyMetricItem {

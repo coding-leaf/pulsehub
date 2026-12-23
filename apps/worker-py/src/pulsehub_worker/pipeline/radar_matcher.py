@@ -6,10 +6,12 @@ import hashlib
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from pulsehub_worker.ai.sensitive_guard import has_user_input_blocked_signal
 from pulsehub_worker.bus.streams import (
     CURRENT_SCHEMA_VERSION,
     STREAM_RADAR_MATCHES,
@@ -25,16 +27,29 @@ from pulsehub_worker.pipeline.clustering import (
     _cosine_similarity,
     _l2_normalize,
 )
+from pulsehub_worker.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MIN_MATCH_SCORE = 0.62
+RADAR_QDRANT_SEARCH_LIMIT = 200
+RADAR_BACKFILL_EVENT_LIMIT = 150
+RADAR_BACKFILL_TOP_K = 10
 
-_SINGLE_TERM_SEM_GATE = 0.45
-_SINGLE_TERM_SEM_BOOST = 0.12
-_SINGLE_TERM_CAP = 0.50
-_MULTI_TERM_SEM_GATE = 0.35
-_MULTI_TERM_LOW_SEM_CAP = 0.58
+_ENTITY_DEGRADED_SCORE = 0.72
+_KEYWORD_DEGRADED_SCORE = 0.64
+_ENTITY_VECTOR_MIN_SEM = 0.30
+_ENTITY_VECTOR_FLOOR = 0.68
+_ENTITY_VECTOR_BOOST = 0.18
+_ENTITY_VECTOR_LOW_CAP = 0.50
+_KEYWORD_VECTOR_HIGH_SEM = 0.38
+_KEYWORD_VECTOR_HIGH_FLOOR = 0.64
+_KEYWORD_VECTOR_HIGH_BOOST = 0.14
+_KEYWORD_VECTOR_MID_SEM = 0.30
+_KEYWORD_VECTOR_MID_BOOST = 0.10
+_KEYWORD_VECTOR_LOW_CAP = 0.48
+_MULTI_VECTOR_MIN_SEM = 0.25
+_MULTI_VECTOR_LOW_CAP = 0.56
 
 _ASCII_TERM_RE = re.compile(r"^[A-Za-z0-9.+-]+$")
 _HAS_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
@@ -102,6 +117,29 @@ _STANDALONE_STOPWORDS: frozenset[str] = frozenset(
 )
 
 
+def _resolve_db(stores: Any, mongo_store: Any) -> Any:
+    db = getattr(stores, "mongo_db", None)
+    if db is not None:
+        return db
+    return getattr(mongo_store, "db", None)
+
+
+def _is_radar_rule_blocked(radar: Mapping[str, Any], db: Any = None) -> bool:
+    """Return True if any radar rule text field hits Tier-1 or Tier-2 user-input guard."""
+    candidates: list[str] = []
+    for field in ("name", "semantic_query"):
+        raw = radar.get(field)
+        if raw is not None:
+            candidates.append(str(raw))
+    for list_field in ("keywords", "entities"):
+        values = radar.get(list_field) or []
+        if isinstance(values, Iterable) and not isinstance(values, (str, bytes)):
+            for item in values:
+                if item is not None:
+                    candidates.append(str(item))
+    return any(has_user_input_blocked_signal(text, db=db) for text in candidates if text.strip())
+
+
 def _filter_match_keywords(keywords: Iterable[Any] | None) -> list[str]:
     """Filter out empty, short, pure numeric/date/percent, and broad standalone stopword terms."""
     seen_lower: set[str] = set()
@@ -150,6 +188,7 @@ class RadarSyncOutcome(BaseModel):
     action: str
     point_id: int | None = None
     matches_published: int = 0
+    sync_status: str = "pending"
 
 
 class RadarMatchReport(BaseModel):
@@ -216,6 +255,18 @@ def _embed_single(
     return _l2_normalize(vectors[0])
 
 
+def _build_match_haystack(event: Mapping[str, Any]) -> str:
+    """Build lexical match haystack from title, summary_lead, and structured key_metrics."""
+    parts = [str(event.get("title") or ""), str(event.get("summary_lead") or "")]
+    for metric in event.get("key_metrics") or []:
+        if isinstance(metric, Mapping):
+            for field in ("label", "value", "context"):
+                val = str(metric.get(field) or "").strip()
+                if val:
+                    parts.append(val)
+    return "\n".join(p for p in parts if p)
+
+
 def compute_hybrid_score(
     radar: Mapping[str, Any],
     event: Mapping[str, Any],
@@ -223,7 +274,7 @@ def compute_hybrid_score(
     *,
     vector_available: bool = True,
 ) -> RadarMatchScore:
-    """Compute Fail-Closed semantic-gated hybrid (semantic + lexical) score for a radar vs event."""
+    """Compute Fail-Closed entity-weighted hybrid (semantic + lexical) score for a radar vs event."""
     if event.get("safety_status") != "passed":
         return RadarMatchScore(matched=False, score=0.0)
     if radar.get("enabled") is False:
@@ -234,35 +285,64 @@ def compute_hybrid_score(
     if channel_keys and event_channel not in channel_keys:
         return RadarMatchScore(matched=False, score=0.0)
 
-    unique_terms = _filter_match_keywords(
-        list(radar.get("keywords") or []) + list(radar.get("entities") or [])
-    )
+    filtered_entities = _filter_match_keywords(radar.get("entities"))
+    entity_lower_set = {e.lower() for e in filtered_entities}
+    filtered_keywords = [
+        k for k in _filter_match_keywords(radar.get("keywords")) if k.lower() not in entity_lower_set
+    ]
 
-    haystack = f"{event.get('title') or ''}\n{event.get('summary_lead') or ''}"
-    matched_terms = [term for term in unique_terms if _keyword_matches_text(term, haystack)]
+    haystack = _build_match_haystack(event)
+    matched_entities = [t for t in filtered_entities if _keyword_matches_text(t, haystack)]
+    matched_keywords = [t for t in filtered_keywords if _keyword_matches_text(t, haystack)]
+    matched_terms = matched_entities + matched_keywords
 
     sem = max(0.0, min(1.0, float(semantic_score or 0.0)))
     hit_count = len(matched_terms)
+    entity_hit = bool(matched_entities)
 
-    if hit_count == 0:
-        lexical_score = 0.0
-        final = sem
-    elif hit_count == 1:
-        lexical_score = _SINGLE_TERM_CAP
-        if sem >= _SINGLE_TERM_SEM_GATE:
-            final = min(1.0, sem + _SINGLE_TERM_SEM_BOOST)
+    if not vector_available:
+        if hit_count == 0:
+            lexical_score = 0.0
+            final = 0.0
+        elif hit_count == 1:
+            lexical_score = _ENTITY_DEGRADED_SCORE if entity_hit else _KEYWORD_DEGRADED_SCORE
+            final = lexical_score
         else:
-            final = max(sem, _SINGLE_TERM_CAP)
+            lexical_score = min(
+                0.95, 0.72 + 0.10 * (hit_count - 1) + (0.06 if entity_hit else 0.0)
+            )
+            final = lexical_score
     else:
-        raw_lex = min(1.0, 0.55 + 0.15 * hit_count)
-        if vector_available and sem < _MULTI_TERM_SEM_GATE:
-            lexical_score = _MULTI_TERM_LOW_SEM_CAP
-            final = max(sem, _MULTI_TERM_LOW_SEM_CAP)
+        if hit_count == 0:
+            lexical_score = 0.0
+            final = sem
+        elif hit_count == 1 and entity_hit:
+            if sem >= _ENTITY_VECTOR_MIN_SEM:
+                lexical_score = _ENTITY_VECTOR_FLOOR
+                final = min(1.0, max(sem + _ENTITY_VECTOR_BOOST, _ENTITY_VECTOR_FLOOR))
+            else:
+                lexical_score = _ENTITY_VECTOR_LOW_CAP
+                final = _ENTITY_VECTOR_LOW_CAP
+        elif hit_count == 1:
+            if sem >= _KEYWORD_VECTOR_HIGH_SEM:
+                lexical_score = _KEYWORD_VECTOR_HIGH_FLOOR
+                final = min(
+                    1.0, max(sem + _KEYWORD_VECTOR_HIGH_BOOST, _KEYWORD_VECTOR_HIGH_FLOOR)
+                )
+            elif sem >= _KEYWORD_VECTOR_MID_SEM:
+                lexical_score = _ENTITY_VECTOR_LOW_CAP
+                final = min(1.0, sem + _KEYWORD_VECTOR_MID_BOOST)
+            else:
+                lexical_score = _KEYWORD_VECTOR_LOW_CAP
+                final = _KEYWORD_VECTOR_LOW_CAP
         else:
-            lexical_score = raw_lex
-            final = max(sem, lexical_score)
-            if sem >= _MULTI_TERM_SEM_GATE:
-                final = max(final, min(1.0, 0.65 * sem + 0.35 * lexical_score + 0.12))
+            raw_lex = min(1.0, 0.62 + 0.14 * (hit_count - 1) + (0.06 if entity_hit else 0.0))
+            if sem < _MULTI_VECTOR_MIN_SEM:
+                lexical_score = _MULTI_VECTOR_LOW_CAP
+                final = _MULTI_VECTOR_LOW_CAP
+            else:
+                lexical_score = raw_lex
+                final = min(1.0, max(sem, raw_lex, 0.60 * sem + 0.40 * raw_lex + 0.10))
 
     final = round(final, 4)
     min_raw = radar.get("min_match_score")
@@ -276,6 +356,27 @@ def compute_hybrid_score(
     )
 
 
+_SHANGHAI_TZ = timezone(timedelta(hours=8))
+
+
+def _build_match_idempotency_key(
+    user_id: str,
+    radar_id: str,
+    event_id: str,
+    *,
+    alert_type: str = "new_match",
+    evolution_version: int = 1,
+    now: datetime | None = None,
+) -> str:
+    if alert_type == "evolution_update":
+        return f"rm:{user_id}:{radar_id}:{event_id}:evo:{max(1, int(evolution_version))}"
+    if alert_type == "heat_spike":
+        ref_dt = now or datetime.now(timezone.utc)
+        day_str = ref_dt.astimezone(_SHANGHAI_TZ).strftime("%Y%m%d")
+        return f"rm:{user_id}:{radar_id}:{event_id}:spike:{day_str}"
+    return f"rm:{user_id}:{radar_id}:{event_id}"
+
+
 def _publish_radar_match(
     stores: Any,
     *,
@@ -283,10 +384,20 @@ def _publish_radar_match(
     event: Mapping[str, Any],
     score_result: RadarMatchScore,
     trace_id: str,
+    alert_type: str = "new_match",
+    evolution_version: int = 1,
+    alert_reason: str | None = None,
 ) -> dict[str, Any]:
     user_id = str(radar["user_id"])
     radar_id = str(radar["radar_id"])
     event_id = str(event.get("event_id") or event.get("cluster_id"))
+    idempotency_key = _build_match_idempotency_key(
+        user_id,
+        radar_id,
+        event_id,
+        alert_type=alert_type,
+        evolution_version=evolution_version,
+    )
     payload: dict[str, Any] = {
         "radar_id": radar_id,
         "user_id": user_id,
@@ -294,7 +405,9 @@ def _publish_radar_match(
         "channel_key": str(event.get("channel_key") or "general_hot"),
         "match_score": round(score_result.score, 4),
         "matched_terms": list(score_result.matched_terms),
-        "idempotency_key": f"rm:{user_id}:{radar_id}:{event_id}",
+        "idempotency_key": idempotency_key,
+        "alert_type": alert_type,
+        "alert_reason": alert_reason,
     }
     envelope = StreamEnvelope.create(
         event_type="radar.matched",
@@ -313,7 +426,7 @@ def sync_radar_rule(
     *,
     embedder: Embedder | None = None,
     backfill_hours: int = 72,
-    backfill_top_k: int = 5,
+    backfill_top_k: int = RADAR_BACKFILL_TOP_K,
 ) -> RadarSyncOutcome:
     """Handle pulse:radar_sync events (radar.upserted / radar.deleted) + 72h safe backfill."""
     mongo_store, qdrant_store = stores.mongo_store, stores.qdrant_store
@@ -332,35 +445,75 @@ def sync_radar_rule(
 
     db_doc = mongo_store.get_radar(radar_id)
     radar = {**payload, **(db_doc or {})}
+    db = _resolve_db(stores, mongo_store)
+
+    if _is_radar_rule_blocked(radar, db=db):
+        logger.warning("Blocking radar sync due to compliance fence radar_id=%s", radar_id)
+        qdrant_store.delete_radar_vector(point_id)
+        mongo_store.set_radar_point_id(radar_id, None, sync_status="pending")
+        if db is not None:
+            db["radar_rules"].update_one(
+                {"radar_id": radar_id},
+                {
+                    "$set": {
+                        "enabled": False,
+                        "qdrant_point_id": None,
+                        "last_sync_status": "pending",
+                        "updated_at": utc_now(),
+                    }
+                },
+            )
+        return RadarSyncOutcome(
+            radar_id=radar_id,
+            action="blocked",
+            point_id=None,
+            matches_published=0,
+            sync_status="pending",
+        )
+
     enabled = bool(radar.get("enabled", True))
 
     if not enabled:
         qdrant_store.delete_radar_vector(point_id)
-        mongo_store.set_radar_point_id(radar_id, None)
-        return RadarSyncOutcome(radar_id=radar_id, action="disabled_deleted", point_id=None)
+        mongo_store.set_radar_point_id(radar_id, None, sync_status="pending")
+        return RadarSyncOutcome(
+            radar_id=radar_id,
+            action="disabled_deleted",
+            point_id=None,
+            sync_status="pending",
+        )
 
     radar_vec = _embed_single(build_radar_text(radar), settings, embedder)
     stored_point_id: int | None = None
-    if radar_vec is not None:
-        qdrant_store.upsert_radar_vector(
-            point_id,
-            radar_vec,
-            {
-                "radar_id": radar_id,
-                "user_id": str(radar["user_id"]),
-                "channel_keys": list(radar.get("channel_keys") or []),
-                "enabled": True,
-                "min_match_score": float(
-                    radar.get("min_match_score")
-                    if radar.get("min_match_score") is not None
-                    else DEFAULT_MIN_MATCH_SCORE
-                ),
-            },
-        )
-        mongo_store.set_radar_point_id(radar_id, point_id)
-        stored_point_id = point_id
+    sync_status = "lexical_only"
+    if radar_vec is not None and qdrant_store.client is not None:
+        try:
+            qdrant_store.upsert_radar_vector(
+                point_id,
+                radar_vec,
+                {
+                    "radar_id": radar_id,
+                    "user_id": str(radar["user_id"]),
+                    "channel_keys": list(radar.get("channel_keys") or []),
+                    "enabled": True,
+                    "min_match_score": float(
+                        radar.get("min_match_score")
+                        if radar.get("min_match_score") is not None
+                        else DEFAULT_MIN_MATCH_SCORE
+                    ),
+                },
+            )
+            stored_point_id = point_id
+            sync_status = "synced"
+        except Exception as exc:
+            logger.warning("Qdrant radar upsert failed; marking lexical_only: %s", exc)
+            radar_vec = None
 
-    recent_events = mongo_store.list_recent_ready_safe_events(hours=backfill_hours, limit=40)
+    mongo_store.set_radar_point_id(radar_id, stored_point_id, sync_status=sync_status)
+
+    recent_events = mongo_store.list_recent_ready_safe_events(
+        hours=backfill_hours, limit=RADAR_BACKFILL_EVENT_LIMIT
+    )
     scored_candidates: list[tuple[float, float, dict[str, Any], RadarMatchScore]] = []
     for ev in recent_events:
         sem_score = 0.0
@@ -403,6 +556,7 @@ def sync_radar_rule(
         action="upserted",
         point_id=stored_point_id,
         matches_published=len(top_matches),
+        sync_status=sync_status,
     )
 
 
@@ -412,6 +566,9 @@ def match_event_against_radars(
     *,
     embedder: Embedder | None = None,
     trace_id: str | None = None,
+    alert_type: str = "new_match",
+    evolution_version: int = 1,
+    alert_reason: str | None = None,
 ) -> RadarMatchReport:
     """Match a passed Stage-2 event against enabled radars via Qdrant + MongoDB lexical fallback."""
     mongo_store, qdrant_store = stores.mongo_store, stores.qdrant_store
@@ -431,14 +588,16 @@ def match_event_against_radars(
 
     semantic_by_radar_id: dict[str, float] = {}
     qdrant_search_succeeded = False
+    qdrant_overflow = False
     if event_vec is not None and qdrant_store.client is not None:
         try:
             hits = qdrant_store.search_matching_radars(
                 event_vec,
                 channel_key=channel_key,
-                limit=50,
+                limit=RADAR_QDRANT_SEARCH_LIMIT,
             )
             qdrant_search_succeeded = True
+            qdrant_overflow = len(hits) >= RADAR_QDRANT_SEARCH_LIMIT
             for hit in hits:
                 rid = str((hit.get("payload") or {}).get("radar_id") or "")
                 if rid:
@@ -461,10 +620,17 @@ def match_event_against_radars(
             if doc is not None and doc.get("enabled") is True:
                 radars_by_id[rid] = doc
 
+    db = _resolve_db(stores, mongo_store)
     published: list[dict[str, Any]] = []
     for rid, radar in radars_by_id.items():
+        if _is_radar_rule_blocked(radar, db=db):
+            logger.warning("Skipping blocked legacy radar rule radar_id=%s", rid)
+            continue
+        in_hits = rid in semantic_by_radar_id
+        has_point = radar.get("qdrant_point_id") is not None
+        # Do not falsely gate with sem=0.0 when Qdrant hit the limit or radar has no vector.
         radar_vector_available = qdrant_search_succeeded and (
-            radar.get("qdrant_point_id") is not None or rid in semantic_by_radar_id
+            in_hits or (has_point and not qdrant_overflow)
         )
         score_res = compute_hybrid_score(
             radar,
@@ -480,6 +646,9 @@ def match_event_against_radars(
                     event=event,
                     score_result=score_res,
                     trace_id=eff_trace,
+                    alert_type=alert_type,
+                    evolution_version=evolution_version,
+                    alert_reason=alert_reason,
                 )
             )
 

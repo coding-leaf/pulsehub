@@ -23,12 +23,49 @@ public record RadarResponse(
         @JsonProperty("total_matched_count") int totalMatchedCount,
         @JsonProperty("latest_digest_summary") String latestDigestSummary,
         @JsonProperty("latest_digest_at") Instant latestDigestAt,
+        @JsonProperty("notification_channel_ids") List<String> notificationChannelIds,
+        @JsonProperty("sync_status") String syncStatus,
+        @JsonProperty("last_synced_at") Instant lastSyncedAt,
         @JsonProperty("digest_schedule_enabled") boolean digestScheduleEnabled,
         @JsonProperty("digest_schedule_time") String digestScheduleTime,
         @JsonProperty("last_scheduled_digest_day") String lastScheduledDigestDay,
         @JsonProperty("created_at") Instant createdAt,
         @JsonProperty("updated_at") Instant updatedAt
 ) {
+
+    /**
+     * Backward-compatible 20-arg constructor for pre-Slice-2 callers and tests.
+     */
+    public RadarResponse(
+            String radarId,
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            double minMatchScore,
+            boolean enabled,
+            String originClusterId,
+            Instant lastViewedAt,
+            Instant lastMatchedAt,
+            int unreadCount,
+            int totalMatchedCount,
+            String latestDigestSummary,
+            Instant latestDigestAt,
+            boolean digestScheduleEnabled,
+            String digestScheduleTime,
+            String lastScheduledDigestDay,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(
+                radarId, name, semanticQuery, keywords, entities, channelKeys,
+                minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
+                unreadCount, totalMatchedCount, latestDigestSummary, latestDigestAt,
+                List.of(), "pending", null, digestScheduleEnabled, digestScheduleTime,
+                lastScheduledDigestDay, createdAt, updatedAt
+        );
+    }
 
     /**
      * Backward-compatible 17-arg constructor for pre-Slice-10 callers and tests.
@@ -56,7 +93,7 @@ public record RadarResponse(
                 radarId, name, semanticQuery, keywords, entities, channelKeys,
                 minMatchScore, enabled, originClusterId, lastViewedAt, lastMatchedAt,
                 unreadCount, totalMatchedCount, latestDigestSummary, latestDigestAt,
-                false, "08:00", null, createdAt, updatedAt
+                List.of(), "pending", null, false, "08:00", null, createdAt, updatedAt
         );
     }
 

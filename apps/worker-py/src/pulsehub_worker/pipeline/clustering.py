@@ -13,6 +13,7 @@ from pulsehub_worker.ai.embedder import (
     Embedder,
     SiliconFlowEmbedder,  # noqa: F401 - re-exported for callers/tests
 )
+from pulsehub_worker.ai.sensitive_guard import find_hard_block_match
 from pulsehub_worker.config import WorkerSettings
 from pulsehub_worker.storage.seeds import CURRENT_MONGO_SCHEMA_VERSION
 from pulsehub_worker.utils.time import ensure_utc
@@ -104,6 +105,9 @@ def cluster_new_articles(
     cluster_by_id: dict[str, dict[str, Any]] = {
         c["cluster_id"]: dict(c) for c in recent_clusters if c.get("cluster_id")
     }
+    initial_heat_by_id: dict[str, float] = {
+        cid: float(c.get("heat_score") or 0.0) for cid, c in cluster_by_id.items()
+    }
 
     stats = ClusterRunStats(articles_processed=len(candidates))
 
@@ -186,6 +190,46 @@ def cluster_new_articles(
                 stats.articles_indexed += 1
                 continue
 
+            if best_cluster.get("safety_status") == "passed":
+                # Fail-Closed: screen unscreened article before merging into an already-passed cluster.
+                article_text = "\n".join(
+                    [
+                        str(article.get("title") or ""),
+                        str(article.get("summary") or ""),
+                        str(article.get("content_clean") or "")[:4000],
+                    ]
+                )
+                hard_match = find_hard_block_match(article_text, db=getattr(stores, "mongo_db", None))
+                if hard_match is not None:
+                    stores.raw_articles.update_one(
+                        {"article_id": article_id},
+                        {
+                            "$set": {
+                                "safety_status": "blocked",
+                                "safety_reason": (
+                                    f"cluster_guard_hard_block:{hard_match.category}:{hard_match.term}"
+                                ),
+                                "qdrant_indexed": True,
+                            }
+                        },
+                    )
+                    _upsert_qdrant_point(
+                        stores,
+                        point_id,
+                        vec,
+                        {
+                            "article_id": article_id,
+                            "source_id": article.get("source_id", ""),
+                            "cluster_id": None,
+                            "channel_key": article.get("channel_key", "general_hot"),
+                            "published_at_ts": int(pub_dt.timestamp()),
+                            "safety_status": "blocked",
+                        },
+                    )
+                    stats.blocked_skipped += 1
+                    stats.articles_indexed += 1
+                    continue
+
             article_ids = list(best_cluster.get("article_ids") or [])
             if article_id not in article_ids:
                 article_ids.append(article_id)
@@ -197,6 +241,8 @@ def cluster_new_articles(
                 source_names.append(article["source_name"])
 
             old_n = max(1, len(best_cluster.get("article_ids") or []))
+            old_source_count = len(best_cluster.get("source_ids") or [])
+            old_heat = float(best_cluster.get("heat_score") or 0.0)
             old_centroid = best_cluster.get("centroid_vector") or vec
             updated_centroid = _l2_normalize(
                 [(c * old_n + v) / (old_n + 1) for c, v in zip(old_centroid, vec, strict=False)]
@@ -204,22 +250,49 @@ def cluster_new_articles(
             last_active = max(_ensure_utc(best_cluster.get("last_active_at"), ref_now), pub_dt)
             heat = _compute_heat_score(len(source_ids), len(article_ids))
 
+            cluster_set: dict[str, Any] = {
+                "article_ids": article_ids,
+                "source_ids": source_ids,
+                "source_names": source_names,
+                "article_count": len(article_ids),
+                "distinct_sources": len(source_ids),
+                "centroid_vector": updated_centroid,
+                "heat_score": heat,
+                "cover_image_url": article.get("cover_image_url")
+                or best_cluster.get("cover_image_url"),
+                "last_active_at": last_active,
+                "updated_at": ref_now,
+            }
+
+            if (
+                best_cluster.get("safety_status") == "passed"
+                and best_cluster.get("summary_status") == "ready"
+            ):
+                last_sum_articles = int(best_cluster.get("last_summarized_article_count") or old_n)
+                last_sum_sources = int(
+                    best_cluster.get("last_summarized_source_count") or old_source_count
+                )
+                if (len(article_ids) - last_sum_articles >= 3) or (
+                    len(source_ids) - last_sum_sources >= 2
+                ):
+                    next_evo = max(1, int(best_cluster.get("evolution_version") or 1)) + 1
+                    cluster_set["evolution_version"] = next_evo
+                    cluster_set["summary_status"] = "pending"
+                    best_cluster["evolution_version"] = next_evo
+                    best_cluster["summary_status"] = "pending"
+
+            base_heat = initial_heat_by_id.get(target_cluster_id, old_heat)
+            heat_delta = round(heat - base_heat, 2)
+            if heat_delta >= 25.0 and heat >= 70.0:
+                cluster_set["prev_heat_score"] = base_heat
+                cluster_set["heat_spike_delta"] = heat_delta
+                best_cluster["prev_heat_score"] = base_heat
+                best_cluster["heat_spike_delta"] = heat_delta
+
             stores.event_clusters.update_one(
                 {"cluster_id": target_cluster_id},
                 {
-                    "$set": {
-                        "article_ids": article_ids,
-                        "source_ids": source_ids,
-                        "source_names": source_names,
-                        "article_count": len(article_ids),
-                        "distinct_sources": len(source_ids),
-                        "centroid_vector": updated_centroid,
-                        "heat_score": heat,
-                        "cover_image_url": article.get("cover_image_url")
-                        or best_cluster.get("cover_image_url"),
-                        "last_active_at": last_active,
-                        "updated_at": ref_now,
-                    },
+                    "$set": cluster_set,
                     "$setOnInsert": {
                         "cluster_id": target_cluster_id,
                         "channel_key": article.get("channel_key", "general_hot"),
@@ -227,6 +300,7 @@ def cluster_new_articles(
                         "safety_status": "pending",
                         "safety_reason": "",
                         "summary_status": "pending",
+                        "evolution_version": 1,
                         "first_seen_at": pub_dt,
                         "schema_version": CURRENT_MONGO_SCHEMA_VERSION,
                     },
@@ -237,6 +311,7 @@ def cluster_new_articles(
             best_cluster["article_ids"] = article_ids
             best_cluster["source_ids"] = source_ids
             best_cluster["source_names"] = source_names
+            best_cluster["heat_score"] = heat
             best_cluster["centroid_vector"] = updated_centroid
             best_cluster["cover_image_url"] = article.get("cover_image_url") or best_cluster.get(
                 "cover_image_url"
@@ -268,6 +343,7 @@ def cluster_new_articles(
                 "safety_status": "pending",
                 "safety_reason": "",
                 "summary_status": "pending",
+                "evolution_version": 1,
                 "first_seen_at": pub_dt,
                 "last_active_at": max(pub_dt, ref_now),
                 "updated_at": ref_now,

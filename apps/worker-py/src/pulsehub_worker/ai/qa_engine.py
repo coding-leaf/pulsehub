@@ -22,6 +22,8 @@ from pulsehub_worker.ai.embedder import Embedder, build_embedder
 from pulsehub_worker.ai.llm_client import LlmClient, complete_json_and_record_usage
 from pulsehub_worker.ai.sensitive_guard import (
     has_hard_block_signal,
+    has_user_input_blocked_signal,
+    redact_sensitive_text,
     sanitize_citations,
     sanitize_leader_names,
 )
@@ -71,6 +73,13 @@ _QA_SYSTEM_PROMPT = """你是 PulseHub 的资深新闻编辑助手，负责基�
 }"""
 
 
+class QaTurn(BaseModel):
+    """Single prior conversation turn for multi-turn Q&A grounding."""
+
+    question: str = ""
+    answer: str = ""
+
+
 class QaRequest(BaseModel):
     """Typed Q&A request payload aligned with contracts/redis-streams.md (v1.1)."""
 
@@ -80,6 +89,28 @@ class QaRequest(BaseModel):
     question: str
     channel_key: str | None = None
     radar_event_ids: list[str] = Field(default_factory=list)
+    history: list[QaTurn] = Field(default_factory=list)
+
+
+def _format_safe_history(history: list[QaTurn], db: Any | None = None) -> str:
+    """Keep up to last 5 safe, sanitized conversation turns for multi-turn context."""
+    if not history:
+        return ""
+    lines: list[str] = []
+    for idx, turn in enumerate(history[-5:], start=1):
+        q = str(turn.question or "").strip()[:300]
+        a = str(turn.answer or "").strip()[:600]
+        if not q and not a:
+            continue
+        combined = f"{q}\n{a}"
+        if has_hard_block_signal(combined, db=db) or _safety_mod.has_investment_advice_signal(
+            combined, db=db
+        ):
+            continue
+        lines.append(f"[轮次{idx}] 问：{sanitize_leader_names(q)}\n[轮次{idx}] 答：{sanitize_leader_names(a)}")
+    if not lines:
+        return ""
+    return "历史对话上下文（仅用于指代消解，仍须严格以参考报道素材为准作答）：\n" + "\n".join(lines) + "\n\n"
 
 
 def _extract_search_terms(question: str) -> list[str]:
@@ -311,6 +342,7 @@ def _persist_and_build_reply(
     *,
     qa_id: str,
     request: QaRequest,
+    question_to_store: str | None = None,
     answer: str,
     key_points: list[dict[str, Any]],
     citations: list[dict[str, Any]],
@@ -321,13 +353,14 @@ def _persist_and_build_reply(
     ref_now: datetime,
 ) -> dict[str, Any]:
     created_at_iso = ref_now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    safe_question = question_to_store if question_to_store is not None else request.question
     stores.mongo_store.insert_qa_log(
         {
             "qa_id": qa_id,
             "user_id": request.user_id,
             "scope_type": request.scope_type,
             "scope_id": request.scope_id,
-            "question": request.question,
+            "question": safe_question,
             "answer": answer,
             "key_points": key_points,
             "citations": citations,
@@ -345,7 +378,7 @@ def _persist_and_build_reply(
             "qa_id": qa_id,
             "scope_type": request.scope_type,
             "scope_id": request.scope_id,
-            "question": request.question,
+            "question": safe_question,
             "answer": answer,
             "key_points": key_points,
             "citations": citations,
@@ -369,16 +402,36 @@ def answer_question(
     ref_now = ensure_utc(now) or utc_now()
 
     settings = getattr(stores, "settings", None) or WorkerSettings()
+    db = getattr(stores, "mongo_db", None)
     qa_id = f"qa_{uuid.uuid4().hex[:12]}"
 
-    # Mandatory built-in Tier-1 guard: refuse immediately without calling LLM.
-    if has_hard_block_signal(request.question):
+    # Mandatory built-in + dynamic user-input guard (Tier-1 + Tier-2): refuse and redact immediately.
+    if has_user_input_blocked_signal(request.question, db=db):
         latency_ms = int((time.perf_counter() - started) * 1000)
         return _persist_and_build_reply(
             stores,
             qa_id=qa_id,
             request=request,
+            question_to_store=redact_sensitive_text("sensitive"),
             answer="当前提问包含受限敏感内容，无法生成回答。",
+            key_points=[],
+            citations=[],
+            insufficient_evidence=False,
+            safety_status="refused",
+            model=None,
+            latency_ms=latency_ms,
+            ref_now=ref_now,
+        )
+
+    # Fail-Closed investment advice pre-check: refuse and redact without calling LLM.
+    if _safety_mod.has_investment_advice_signal(request.question, db=db):
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return _persist_and_build_reply(
+            stores,
+            qa_id=qa_id,
+            request=request,
+            question_to_store=redact_sensitive_text("investment_advice"),
+            answer=SAFETY_REFUSED_ANSWER,
             key_points=[],
             citations=[],
             insufficient_evidence=False,
@@ -399,7 +452,8 @@ def answer_question(
         art
         for art in articles
         if not has_hard_block_signal(
-            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}"
+            f"{art.get('title') or ''}\n{art.get('content_clean') or art.get('summary') or ''}",
+            db=db,
         )
     ]
 
@@ -429,8 +483,10 @@ def answer_question(
 
     corpus, lookup, _source_ids_by_cite = build_numbered_corpus(articles)
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
+    history_block = _format_safe_history(request.history, db=db)
     user_prompt = (
         f"scope_type={request.scope_type} | scope_id={request.scope_id or ''}\n"
+        f"{history_block}"
         f"读者提问：{request.question}\n\n"
         f"参考报道素材：\n{corpus}"
     )
@@ -502,7 +558,7 @@ def answer_question(
                 cite["event_id"] = request.scope_id
 
     combined_output = f"{audited_answer}\n" + "\n".join(kp["text"] for kp in audited_kps)
-    if has_hard_block_signal(combined_output):
+    if has_hard_block_signal(combined_output, db=db):
         latency_ms = int((time.perf_counter() - started) * 1000)
         return _persist_and_build_reply(
             stores,
@@ -517,7 +573,7 @@ def answer_question(
             latency_ms=latency_ms,
             ref_now=ref_now,
         )
-    if _safety_mod.has_investment_advice_signal(combined_output):
+    if _safety_mod.has_investment_advice_signal(combined_output, db=db):
         latency_ms = int((time.perf_counter() - started) * 1000)
         return _persist_and_build_reply(
             stores,

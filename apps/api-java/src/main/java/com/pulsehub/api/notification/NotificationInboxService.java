@@ -3,6 +3,8 @@ package com.pulsehub.api.notification;
 import com.pulsehub.api.api.dto.NotificationItemResponse;
 import com.pulsehub.api.api.dto.NotificationPageResponse;
 import com.pulsehub.api.api.dto.NotificationQuery;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -17,10 +19,18 @@ import com.pulsehub.api.repository.DeliveryLogRepository;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.security.SecretBox;
+import com.pulsehub.api.service.ComplianceLexiconService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -45,6 +55,34 @@ public class NotificationInboxService {
     private final ExternalNotificationDispatcher dispatcher;
     private final SlidingWindowRateLimiter rateLimiter;
     private final PulseHubProperties properties;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public NotificationInboxService(
+            MongoTemplate mongoTemplate,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                mongoTemplate,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                secretBox,
+                mailSender,
+                webhookClient,
+                rateLimiter,
+                properties,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public NotificationInboxService(
             MongoTemplate mongoTemplate,
@@ -57,6 +95,32 @@ public class NotificationInboxService {
             SlidingWindowRateLimiter rateLimiter,
             PulseHubProperties properties
     ) {
+        this(
+                mongoTemplate,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                secretBox,
+                mailSender,
+                webhookClient,
+                rateLimiter,
+                properties,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public NotificationInboxService(
+            MongoTemplate mongoTemplate,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
@@ -64,6 +128,7 @@ public class NotificationInboxService {
         this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.rateLimiter = rateLimiter;
         this.properties = properties;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public NotificationPageResponse listNotifications(NotificationQuery query) {
@@ -81,11 +146,39 @@ public class NotificationInboxService {
                 .skip(offset)
                 .limit(query.pageSize());
 
-        List<NotificationItemResponse> items = mongoTemplate.find(pageQuery, DeliveryLogDocument.class).stream()
-                .map(NotificationInboxService::toItemResponse)
-                .toList();
+        List<DeliveryLogDocument> rawLogs = mongoTemplate.find(pageQuery, DeliveryLogDocument.class);
+        if (rawLogs == null || rawLogs.isEmpty()) {
+            return new NotificationPageResponse(query.page(), query.pageSize(), total, unreadCount, List.of());
+        }
 
-        return new NotificationPageResponse(query.page(), query.pageSize(), total, unreadCount, items);
+        // Fail-Closed: batch-load referenced events and exclude missing, unpassed, or hard-blocked notifications.
+        Set<String> eventIds = rawLogs.stream()
+                .map(DeliveryLogDocument::eventId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        Map<String, EventDocument> passedEventsById = eventIds.isEmpty()
+                ? Map.of()
+                : eventRepository.findByEventIdInAndSafetyStatus(eventIds, SafetyStatus.PASSED.getValue())
+                        .stream()
+                        .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                        .collect(Collectors.toMap(EventDocument::eventId, Function.identity(), (a, b) -> a));
+
+        DynamicRulesSnapshot rules = dynamicRules();
+        List<NotificationItemResponse> items = new ArrayList<>();
+        int excludedCount = 0;
+        for (DeliveryLogDocument doc : rawLogs) {
+            EventDocument event = doc.eventId() != null ? passedEventsById.get(doc.eventId()) : null;
+            if (event == null || isBlockedNotification(doc, event, rules)) {
+                excludedCount++;
+                continue;
+            }
+            items.add(toItemResponse(doc));
+        }
+
+        long adjustedTotal = Math.max(items.size(), total - excludedCount);
+        long adjustedUnread = Math.max(0L, unreadCount - Math.min(unreadCount, excludedCount));
+        return new NotificationPageResponse(query.page(), query.pageSize(), adjustedTotal, adjustedUnread, items);
     }
 
     public void markRead(String userId, String deliveryId) {
@@ -145,17 +238,21 @@ public class NotificationInboxService {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "通知状态已变更，请刷新后重试");
         }
 
-        // Fail-Closed: re-verify event safety_status == "passed" before resending.
+        // Fail-Closed: re-verify event safety_status == "passed" and sensitive guard before resending.
+        DynamicRulesSnapshot rules = dynamicRules();
         EventDocument passedEvent = null;
         if (claimed.eventId() != null && !claimed.eventId().isBlank()) {
             Optional<EventDocument> eventOpt = eventRepository
                     .findByEventIdAndSafetyStatus(claimed.eventId(), SafetyStatus.PASSED.getValue())
                     .filter(e -> SafetyStatus.isPassed(e.safetyStatus()));
-            if (eventOpt.isEmpty()) {
+            if (eventOpt.isEmpty() || isBlockedNotification(claimed, eventOpt.get(), rules)) {
                 updateRetryOutcome(deliveryId, "skipped", "事件已下线或未通过安全校验", null);
                 throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
             }
             passedEvent = eventOpt.get();
+        } else if (isBlockedDeliveryFields(claimed, rules)) {
+            updateRetryOutcome(deliveryId, "skipped", "内容未通过安全校验", null);
+            throw new PulseHubException(ErrorCode.EVENT_NOT_FOUND);
         }
 
         Optional<NotificationChannelDocument> channelOpt = resolveEnabledChannel(userId, claimed);
@@ -165,10 +262,12 @@ public class NotificationInboxService {
         }
         NotificationChannelDocument channel = channelOpt.get();
 
+        String safeRadarName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(claimed.radarName());
         String messageText = buildRetryMessage(claimed, passedEvent);
         String subject = passedEvent != null
-                ? "【PulseHub 追踪进展】" + claimed.radarName() + "：" + passedEvent.title()
-                : "【PulseHub 每日追踪简报】" + claimed.radarName();
+                ? "【PulseHub 追踪进展】" + safeRadarName + "："
+                        + BuiltInSensitiveWordGuard.sanitizeLeaderNames(passedEvent.title())
+                : "【PulseHub 每日追踪简报】" + safeRadarName;
         ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
                 channel,
                 subject,
@@ -223,7 +322,8 @@ public class NotificationInboxService {
         }
         String last = parts[parts.length - 1];
         String prev = parts[parts.length - 2];
-        if (!last.isBlank() && (channelType == null || channelType.equals(prev) || last.startsWith("chn_"))) {
+        if (!last.isBlank() && (channelType == null || channelType.equals(prev)
+                || last.startsWith("nch_") || last.startsWith("chn_"))) {
             return last;
         }
         return null;
@@ -250,15 +350,16 @@ public class NotificationInboxService {
     }
 
     private String buildRetryMessage(DeliveryLogDocument doc, EventDocument event) {
-        String title = event != null ? event.title() : doc.eventTitle();
-        String summaryLead = event != null ? event.summaryLead() : doc.eventSummaryLead();
+        String title = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event != null ? event.title() : doc.eventTitle());
+        String summaryLead = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                event != null ? event.summaryLead() : doc.eventSummaryLead());
         String cleanSummary = EditorialTextUtils.stripInlineCitations(summaryLead);
         String eventUrl = (doc.eventId() != null && !doc.eventId().isBlank())
                 ? properties.webBaseUrl() + "/events/" + doc.eventId()
                 : properties.webBaseUrl() + "/radars";
         StringBuilder sb = new StringBuilder();
         sb.append("【PulseHub 脉络智汇 · 追踪通知】\n");
-        sb.append("关注雷达：").append(doc.radarName()).append("\n");
+        sb.append("关注雷达：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.radarName())).append("\n");
         if (title != null && !title.isBlank()) {
             sb.append("动态标题：").append(title).append("\n");
         }
@@ -289,24 +390,67 @@ public class NotificationInboxService {
         return new Criteria().andOperator(parts.toArray(Criteria[]::new));
     }
 
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private static boolean isBlockedNotification(
+            DeliveryLogDocument doc,
+            EventDocument event,
+            DynamicRulesSnapshot rules
+    ) {
+        if (isBlockedDeliveryFields(doc, rules)) {
+            return true;
+        }
+        if (event != null && BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                rules, event.title(), event.summaryLead())) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isBlockedDeliveryFields(DeliveryLogDocument doc, DynamicRulesSnapshot rules) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                rules, doc.eventTitle(), doc.eventSummaryLead(), doc.radarName())) {
+            return true;
+        }
+        if (doc.matchedTerms() != null) {
+            for (String term : doc.matchedTerms()) {
+                if (BuiltInSensitiveWordGuard.hasHardBlockSignal(term, rules)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static NotificationItemResponse toItemResponse(DeliveryLogDocument doc) {
+        List<String> sanitizedTerms = doc.matchedTerms() == null
+                ? List.of()
+                : doc.matchedTerms().stream()
+                        .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                        .toList();
         return new NotificationItemResponse(
                 doc.deliveryId(),
                 doc.radarId(),
-                doc.radarName(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.radarName()),
                 doc.eventId(),
-                doc.eventTitle(),
-                doc.eventSummaryLead(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.eventTitle()),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.eventSummaryLead()),
                 doc.channelKey(),
                 doc.channelType() != null ? doc.channelType() : "in_app",
                 doc.matchScore(),
-                doc.matchedTerms() != null ? doc.matchedTerms() : List.of(),
+                sanitizedTerms,
                 doc.status(),
                 doc.attemptCount(),
                 doc.errorMessage(),
                 doc.readAt() != null,
                 doc.readAt(),
-                doc.createdAt()
+                doc.createdAt(),
+                doc.effectiveAlertType(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.alertReason())
         );
     }
 }

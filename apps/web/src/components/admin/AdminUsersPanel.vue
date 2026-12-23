@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import PhDialog from '@/components/common/PhDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchAdminUsers, revokeAdminUserSessions, updateAdminUser } from '@/services/admin';
 import { useAuthStore } from '@/stores/auth';
@@ -245,19 +246,8 @@ async function confirmPendingAction(): Promise<void> {
   }
 }
 
-function handleKeydown(ev: KeyboardEvent): void {
-  if (ev.key === 'Escape' && pendingAction.value && !submittingAction.value) {
-    closeModal();
-  }
-}
-
 onMounted(() => {
-  window.addEventListener('keydown', handleKeydown);
   void loadUsers(1);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown);
 });
 
 defineExpose({ reload });
@@ -327,14 +317,14 @@ defineExpose({ reload });
           v-model="searchInput"
           type="search"
           placeholder="搜索邮箱或昵称..."
-          class="min-w-[200px] flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+          class="ph-input min-w-[200px] flex-1 rounded-xl px-3 py-1.5 text-xs placeholder:text-[var(--ph-text-muted)]"
         />
 
         <label for="admin-users-status" class="sr-only">按状态筛选</label>
         <select
           id="admin-users-status"
           v-model="statusFilter"
-          class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+          class="ph-input rounded-xl px-3 py-1.5 text-xs"
           @change="handleFilterChange"
         >
           <option value="">全部状态</option>
@@ -346,7 +336,7 @@ defineExpose({ reload });
         <select
           id="admin-users-role"
           v-model="roleFilter"
-          class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+          class="ph-input rounded-xl px-3 py-1.5 text-xs"
           @change="handleFilterChange"
         >
           <option value="">全部角色</option>
@@ -358,7 +348,7 @@ defineExpose({ reload });
         <select
           id="admin-users-plan"
           v-model="planFilter"
-          class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+          class="ph-input rounded-xl px-3 py-1.5 text-xs"
           @change="handleFilterChange"
         >
           <option value="">全部套餐</option>
@@ -369,7 +359,7 @@ defineExpose({ reload });
         <button
           type="submit"
           :disabled="loading"
-          class="rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50 dark:text-[#0f1414]"
+          class="rounded-xl bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-50"
         >
           查询
         </button>
@@ -588,15 +578,15 @@ defineExpose({ reload });
     </section>
 
     <!-- User Governance Confirmation Modal -->
-    <div
-      v-if="pendingAction"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-user-action-title"
-      @click.self="closeModal"
+    <PhDialog
+      :open="Boolean(pendingAction)"
+      mode="modal"
+      labelled-by="admin-user-action-title"
+      :disabled-close="submittingAction"
+      panel-class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl"
+      @close="closeModal"
     >
-      <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
+      <template v-if="pendingAction">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 id="admin-user-action-title" class="text-base font-semibold text-[var(--ph-text)]">
@@ -650,7 +640,7 @@ defineExpose({ reload });
               maxlength="200"
               :disabled="submittingAction"
               placeholder="例如：账号异常排查 / 套餐升级"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs placeholder:text-[var(--ph-text-muted)]"
             />
           </div>
 
@@ -675,17 +665,17 @@ defineExpose({ reload });
               type="submit"
               :disabled="submittingAction"
               :class="[
-                'rounded-xl px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55',
+                'rounded-xl px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-55',
                 pendingAction.danger
-                  ? 'bg-[var(--ph-danger)]'
-                  : 'bg-[var(--ph-accent)] dark:text-[#0f1414]',
+                  ? 'bg-[var(--ph-danger)] text-[var(--ph-on-danger)]'
+                  : 'bg-[var(--ph-accent)] text-[var(--ph-on-accent)]',
               ]"
             >
               {{ submittingAction ? '正在提交...' : '确认执行' }}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </template>
+    </PhDialog>
   </div>
 </template>

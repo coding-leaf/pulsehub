@@ -1,6 +1,8 @@
 package com.pulsehub.api.notification;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -21,12 +23,15 @@ import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.repository.UserRepository;
 import com.pulsehub.api.security.SecretBox;
+import com.pulsehub.api.service.ComplianceLexiconService;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -53,6 +58,40 @@ public class RadarMatchDeliveryService {
     private final QuotaService quotaService;
     private final ExternalNotificationDispatcher dispatcher;
     private final PulseHubProperties properties;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public RadarMatchDeliveryService(
+            ObjectMapper objectMapper,
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            UserRepository userRepository,
+            NotificationChannelRepository channelRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SecretBox secretBox,
+            WebhookClient webhookClient,
+            MailSender mailSender,
+            PulseHubProperties properties,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                objectMapper,
+                eventRepository,
+                radarRuleRepository,
+                userRepository,
+                channelRepository,
+                deliveryLogRepository,
+                mongoTemplate,
+                quotaService,
+                secretBox,
+                webhookClient,
+                mailSender,
+                properties,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public RadarMatchDeliveryService(
             ObjectMapper objectMapper,
@@ -68,6 +107,38 @@ public class RadarMatchDeliveryService {
             MailSender mailSender,
             PulseHubProperties properties
     ) {
+        this(
+                objectMapper,
+                eventRepository,
+                radarRuleRepository,
+                userRepository,
+                channelRepository,
+                deliveryLogRepository,
+                mongoTemplate,
+                quotaService,
+                secretBox,
+                webhookClient,
+                mailSender,
+                properties,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public RadarMatchDeliveryService(
+            ObjectMapper objectMapper,
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            UserRepository userRepository,
+            NotificationChannelRepository channelRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SecretBox secretBox,
+            WebhookClient webhookClient,
+            MailSender mailSender,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.objectMapper = objectMapper;
         this.eventRepository = eventRepository;
         this.radarRuleRepository = radarRuleRepository;
@@ -78,6 +149,7 @@ public class RadarMatchDeliveryService {
         this.quotaService = quotaService;
         this.dispatcher = new ExternalNotificationDispatcher(secretBox, mailSender, webhookClient);
         this.properties = properties;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public void processMatchEnvelope(StreamEnvelope envelope) {
@@ -113,6 +185,14 @@ public class RadarMatchDeliveryService {
         }
         RadarRuleDocument radar = radarOpt.get();
 
+        // Fail-Closed sensitive word check (built-in + dynamic) before dispatching any in-app or external notification.
+        DynamicRulesSnapshot rules = dynamicRules();
+        if (isMatchBlocked(event, radar, match, rules)) {
+            log.warn("Compliance guard blocked radar delivery event_id={} user_id={} radar_id={}",
+                    match.eventId(), match.userId(), match.radarId());
+            return;
+        }
+
         Optional<UserDocument> userOpt = userRepository.findByUserId(match.userId());
         if (userOpt.isEmpty() || !"active".equals(userOpt.get().status())) {
             return;
@@ -125,7 +205,12 @@ public class RadarMatchDeliveryService {
 
         List<NotificationChannelDocument> channels = channelRepository
                 .findByUserIdAndEnabledTrueOrderByCreatedAtAsc(user.userId());
+        List<String> scopedExternalIds = radar.notificationChannelIds();
+        boolean restrictExternal = scopedExternalIds != null && !scopedExternalIds.isEmpty();
         List<NotificationChannelDocument> pendingChannels = channels.stream()
+                .filter(channel -> "in_app".equals(channel.channelType())
+                        || !restrictExternal
+                        || scopedExternalIds.contains(channel.channelConfigId()))
                 .filter(channel -> !deliveryLogRepository.existsByIdempotencyKey(
                         buildDeliveryKey(matchKey, channel)))
                 .toList();
@@ -167,28 +252,44 @@ public class RadarMatchDeliveryService {
         boolean isInApp = "in_app".equals(channel.channelType());
         Instant now = Instant.now();
 
+        String safeRadarName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(radar.name());
+        String safeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title());
+        String safeSummaryLead = BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.summaryLead());
+        List<String> safeMatchedTerms = match.matchedTerms() == null
+                ? List.of()
+                : match.matchedTerms().stream()
+                        .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                        .toList();
+
+        String safeAlertType = match.effectiveAlertType();
+        String safeAlertReason = match.alertReason() != null
+                ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(match.alertReason().trim())
+                : null;
+
         DeliveryLogDocument initial = new DeliveryLogDocument(
                 null,
                 "dlv_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
                 idempotencyKey,
                 user.userId(),
                 radar.radarId(),
-                radar.name(),
+                safeRadarName,
                 event.eventId(),
-                event.title(),
-                event.summaryLead(),
+                safeTitle,
+                safeSummaryLead,
                 !isBlank(match.channelKey()) ? match.channelKey() : event.channelKey(),
                 channel.channelType(),
                 channel.channelConfigId(),
                 match.matchScore(),
-                match.matchedTerms() != null ? match.matchedTerms() : List.of(),
+                safeMatchedTerms,
                 isInApp ? "sent" : "queued",
                 null,
                 isInApp ? 1 : 0,
                 null,
                 isInApp ? now : null,
                 now,
-                DeliveryLogDocument.CURRENT_SCHEMA_VERSION
+                DeliveryLogDocument.CURRENT_SCHEMA_VERSION,
+                safeAlertType,
+                safeAlertReason
         );
 
         DeliveryLogDocument saved;
@@ -213,10 +314,17 @@ public class RadarMatchDeliveryService {
             throw ex;
         }
 
-        String messageText = formatExternalNotification(radar, event, match);
+        String alertPrefix = switch (safeAlertType) {
+            case RadarMatchPayload.ALERT_EVOLUTION_UPDATE -> "【进展更新】";
+            case RadarMatchPayload.ALERT_HEAT_SPIKE -> "【热度异动】";
+            default -> "【PulseHub 追踪进展】";
+        };
+        String messageText = formatExternalNotification(
+                alertPrefix, safeAlertReason, safeRadarName, safeTitle, safeSummaryLead, safeMatchedTerms, event, match
+        );
         ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
                 channel,
-                "【PulseHub 追踪进展】" + radar.name() + "：" + event.title(),
+                alertPrefix + safeRadarName + "：" + safeTitle,
                 messageText,
                 "encrypted target decrypt failed",
                 "missing encrypted target"
@@ -296,16 +404,58 @@ public class RadarMatchDeliveryService {
         );
     }
 
-    private String formatExternalNotification(RadarRuleDocument radar, EventDocument event, RadarMatchPayload match) {
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private static boolean isMatchBlocked(
+            EventDocument event,
+            RadarRuleDocument radar,
+            RadarMatchPayload match,
+            DynamicRulesSnapshot rules
+    ) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                rules, event.title(), event.summaryLead(), radar.name())) {
+            return true;
+        }
+        if (match.matchedTerms() != null) {
+            for (String term : match.matchedTerms()) {
+                if (BuiltInSensitiveWordGuard.hasHardBlockSignal(term, rules)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String formatExternalNotification(
+            String alertPrefix,
+            String alertReason,
+            String safeRadarName,
+            String safeTitle,
+            String safeSummaryLead,
+            List<String> safeMatchedTerms,
+            EventDocument event,
+            RadarMatchPayload match
+    ) {
         String eventUrl = properties.webBaseUrl() + "/events/" + event.eventId();
-        String terms = (match.matchedTerms() != null && !match.matchedTerms().isEmpty())
-                ? String.join("、", match.matchedTerms())
+        String terms = !safeMatchedTerms.isEmpty()
+                ? String.join("、", safeMatchedTerms)
                 : "语义关联";
-        String cleanSummary = EditorialTextUtils.stripInlineCitations(event.summaryLead());
+        String cleanSummary = EditorialTextUtils.stripInlineCitations(safeSummaryLead);
         StringBuilder sb = new StringBuilder();
-        sb.append("【PulseHub 脉络智汇 · 追踪进展】\n");
-        sb.append("关注雷达：").append(radar.name()).append("\n");
-        sb.append("最新事件：").append(event.title()).append("\n");
+        if ("【进展更新】".equals(alertPrefix) || "【热度异动】".equals(alertPrefix)) {
+            sb.append(alertPrefix).append("PulseHub 脉络智汇\n");
+        } else {
+            sb.append("【PulseHub 脉络智汇 · 追踪进展】\n");
+        }
+        if (!isBlank(alertReason)) {
+            sb.append("提醒原因：").append(alertReason).append("\n");
+        }
+        sb.append("关注雷达：").append(safeRadarName).append("\n");
+        sb.append("最新事件：").append(safeTitle).append("\n");
         if (!isBlank(cleanSummary)) {
             sb.append("摘要：").append(cleanSummary).append("\n");
         }

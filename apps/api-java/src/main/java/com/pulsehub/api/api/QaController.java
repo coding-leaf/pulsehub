@@ -2,6 +2,8 @@ package com.pulsehub.api.api;
 
 import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
+import com.pulsehub.api.api.dto.QaCompareRequest;
+import com.pulsehub.api.api.dto.QaCompareResponse;
 import com.pulsehub.api.api.dto.QaHistoryResponse;
 import com.pulsehub.api.common.ApiResponse;
 import com.pulsehub.api.security.AuthenticatedUser;
@@ -36,6 +38,14 @@ public class QaController {
             @CurrentUser AuthenticatedUser user
     ) {
         return ApiResponse.ok(qaService.ask(user, request));
+    }
+
+    @PostMapping("/compare")
+    public ApiResponse<QaCompareResponse> compare(
+            @Valid @RequestBody QaCompareRequest request,
+            @CurrentUser AuthenticatedUser user
+    ) {
+        return ApiResponse.ok(qaService.compareEvents(user, request));
     }
 
     @GetMapping("/history")

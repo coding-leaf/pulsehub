@@ -296,9 +296,6 @@ onMounted(() => {
         <h1 class="mt-1 text-2xl font-semibold tracking-tight text-[var(--ph-text)]">
           账户与配额中心
         </h1>
-        <p class="mt-1 text-sm text-[var(--ph-text-secondary)]">
-          管理个人资料、查看今日资源配额、维护密码与设备会话安全及专属 RSS 订阅。
-        </p>
       </div>
       <button
         type="button"
@@ -306,7 +303,7 @@ onMounted(() => {
         class="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3.5 py-2 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-60"
         @click="handleRefreshAccount"
       >
-        <span>{{ refreshing ? '刷新中...' : '刷新用量' }}</span>
+        <span>{{ refreshing ? '刷新中…' : '刷新用量' }}</span>
       </button>
     </header>
 
@@ -404,14 +401,14 @@ onMounted(() => {
                 autocomplete="name"
                 maxlength="40"
                 placeholder="输入个人显示昵称（最多 40 字）"
-                class="min-w-0 flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input min-w-0 flex-1 rounded-xl px-3.5 py-2 text-sm placeholder:text-[var(--ph-text-muted)]"
               />
               <button
                 type="submit"
                 :disabled="savingProfile || !profileChanged"
-                class="inline-flex shrink-0 items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-55 dark:text-[#0f1414]"
+                class="inline-flex shrink-0 items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {{ savingProfile ? '保存中...' : '保存昵称' }}
+                {{ savingProfile ? '保存中…' : '保存昵称' }}
               </button>
               <button
                 v-if="profileChanged"
@@ -461,7 +458,7 @@ onMounted(() => {
           </div>
 
           <!-- Radar Count / Limit Highlight Bar -->
-          <div class="mt-5 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] p-4">
+          <div class="mt-5 rounded-xl bg-[var(--ph-surface-subtle)]/65 p-4">
             <div class="flex items-center justify-between gap-2 text-xs">
               <div class="min-w-0">
                 <span class="font-medium text-[var(--ph-text)]">主题雷达总数</span>
@@ -492,7 +489,7 @@ onMounted(() => {
             <div
               v-for="item in orderedQuotas"
               :key="item.metric"
-              class="min-w-0 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-surface)] p-3.5"
+              class="min-w-0 rounded-xl bg-[var(--ph-surface-subtle)]/65 p-3.5"
             >
               <div class="flex items-baseline justify-between gap-2">
                 <span class="truncate text-xs font-semibold text-[var(--ph-text)]">
@@ -623,9 +620,9 @@ onMounted(() => {
             <button
               type="submit"
               :disabled="changingPassword"
-              class="inline-flex w-full items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
+              class="inline-flex w-full items-center justify-center rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {{ changingPassword ? '正在更新密码...' : '更新密码' }}
+              {{ changingPassword ? '正在更新密码…' : '更新密码' }}
             </button>
           </form>
 
@@ -643,7 +640,7 @@ onMounted(() => {
                 class="flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface-subtle)] px-3 py-2 text-xs font-medium text-[var(--ph-text)] transition-colors hover:border-[var(--ph-text-secondary)] disabled:cursor-not-allowed disabled:opacity-60"
                 @click="handleLogoutCurrent"
               >
-                {{ loggingOutSingle ? '正在退出...' : '退出当前设备' }}
+                {{ loggingOutSingle ? '正在退出…' : '退出当前设备' }}
               </button>
               <button
                 type="button"
@@ -677,10 +674,10 @@ onMounted(() => {
                 <button
                   type="button"
                   :disabled="loggingOutAll"
-                  class="rounded-lg bg-[var(--ph-danger)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                  class="rounded-lg bg-[var(--ph-danger)] px-3 py-1.5 text-xs font-semibold text-[var(--ph-on-danger)] transition-opacity hover:opacity-90 disabled:opacity-60"
                   @click="handleLogoutAllDevices"
                 >
-                  {{ loggingOutAll ? '正在下线...' : '确认全部下线' }}
+                  {{ loggingOutAll ? '正在下线…' : '确认全部下线' }}
                 </button>
               </div>
             </div>

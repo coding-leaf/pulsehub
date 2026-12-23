@@ -275,7 +275,7 @@ defineExpose({ reload });
           <select
             id="audit-action-filter"
             v-model="actionFilter"
-            class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input rounded-xl px-3 py-1.5 text-xs"
             @change="handleFilterChange"
           >
             <option value="">全部操作</option>
@@ -288,7 +288,7 @@ defineExpose({ reload });
           <select
             id="audit-target-filter"
             v-model="targetTypeFilter"
-            class="rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-1.5 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+            class="ph-input rounded-xl px-3 py-1.5 text-xs"
             @change="handleFilterChange"
           >
             <option value="">全部对象</option>

@@ -55,7 +55,7 @@ class BuiltInSensitiveWordGuardTest {
 
     @Test
     void tier1HardBlocksRedlineAndObfuscatedVariants() {
-        assertThat(BuiltInSensitiveWordGuard.lexiconVersion()).isEqualTo("1.0.0");
+        assertThat(BuiltInSensitiveWordGuard.lexiconVersion()).isEqualTo("2.1.0");
 
         List<String> blocked = List.of(
                 "关于8964的讨论",
@@ -340,6 +340,77 @@ class BuiltInSensitiveWordGuardTest {
         String xml = rss.renderPersonalRss("tok_rss_1");
         assertThat(xml).doesNotContain("小熊维尼").doesNotContain("习近平");
         assertThat(xml).contains("国家领导人出席峰会").contains("中方领导人发表讲话");
+    }
+
+    @Test
+    void userInputBlockedSignalCoversTier1DynamicTier2AndSplitFragments() {
+        assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(null)).isFalse();
+        assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal("")).isFalse();
+        assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal("   ")).isFalse();
+        assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal("...")).isFalse();
+
+        // Tier-2 full names & obfuscations (blocked on user input, still allowed as sanitized news)
+        List<String> leaderInputs = List.of(
+                "习近平",
+                "习近平总书记",
+                "習近平",
+                "习\u200b近\u200c平",
+                "习*近*平",
+                "毛泽东",
+                "邓小平",
+                "何立峰",
+                "张又侠",
+                "薄熙来",
+                "关于李强总理讲话的讨论"
+        );
+        for (String input : leaderInputs) {
+            assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(input))
+                    .as("Expected user-input block for leader name: %s", input)
+                    .isTrue();
+            assertThat(BuiltInSensitiveWordGuard.hasHardBlockSignal(input))
+                    .as("Official news naming %s must remain non-Tier-1 hard-blocked", input)
+                    .isFalse();
+        }
+
+        // Split 2-char fragments (including punctuation/traditional obfuscation)
+        for (String frag : List.of("习近", "近平", "习.近", "習近", "毛泽", "泽东", "立峰", "又侠", "熙来", "胡锦", "江泽")) {
+            assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(frag))
+                    .as("Expected user-input block for fragment: %s", frag)
+                    .isTrue();
+        }
+
+        // Expanded Tier-1 & pinyin variants
+        for (String t1 : List.of("xijinping", "xi.jin.ping", "baizhigeming", "sitongqiao", "ai换脸诈骗教程", "盗u授权脚本", "免费社工库")) {
+            assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(t1))
+                    .as("Expected user-input block for Tier-1 term: %s", t1)
+                    .isTrue();
+        }
+
+        // Dynamic block rule integration
+        BuiltInSensitiveWordGuard.DynamicRulesSnapshot dynamicRules = new BuiltInSensitiveWordGuard.DynamicRulesSnapshot(
+                List.of(BuiltInSensitiveWordGuard.compileDynamicBlockTerm("测试动态违禁词", "custom")),
+                List.of(),
+                List.of()
+        );
+        assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal("包含测试动态违禁词", dynamicRules)).isTrue();
+        assertThat(BuiltInSensitiveWordGuard.hasAnyUserInputBlockedSignal(dynamicRules, "正常科技新闻", "习近")).isTrue();
+        assertThat(BuiltInSensitiveWordGuard.hasAnyUserInputBlockedSignal(dynamicRules, "人工智能", "美联储利率")).isFalse();
+
+        // Benign tech/finance/news phrases remain unblocked
+        for (String benign : List.of(
+                "人工智能大模型",
+                "美联储利率决议",
+                "英伟达财报分析",
+                "新能源车出口数据",
+                "生物医药创新药",
+                "历史博物馆展览",
+                "平台独立部署",
+                "国家反诈中心宣传"
+        )) {
+            assertThat(BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(benign))
+                    .as("Expected benign user input to pass: %s", benign)
+                    .isFalse();
+        }
     }
 
     @Test

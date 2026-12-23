@@ -302,7 +302,7 @@ defineExpose({ reload });
         <button
           type="button"
           :disabled="dlqBusy"
-          class="rounded-lg bg-[var(--ph-danger)] px-3 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-55"
+          class="rounded-lg bg-[var(--ph-danger)] px-3 py-1 text-xs font-semibold text-[var(--ph-on-danger)] transition-opacity hover:opacity-90 disabled:opacity-55"
           @click="executeConfirmedDlqDelete"
         >
           {{ deletingEntryId || batchDeletingDlq ? '正在删除...' : '确认删除' }}

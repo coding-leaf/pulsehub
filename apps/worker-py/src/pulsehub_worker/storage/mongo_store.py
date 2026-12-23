@@ -225,6 +225,34 @@ class MongoStore:
             expireAfterSeconds=ADMIN_AUDIT_LOGS_TTL_SECONDS,
         )
 
+        sensitive_word_rules = self.db["sensitive_word_rules"]
+        _safe_create_index(sensitive_word_rules, [("rule_id", 1)], name="uk_rule_id", unique=True)
+        _safe_create_index(
+            sensitive_word_rules,
+            [("term", 1), ("rule_type", 1)],
+            name="uk_term_type",
+            unique=True,
+        )
+        _safe_create_index(
+            sensitive_word_rules,
+            [("enabled", 1), ("rule_type", 1)],
+            name="idx_enabled_type",
+        )
+
+        saved_events = self.db["saved_events"]
+        _safe_create_index(saved_events, [("saved_id", 1)], name="uk_saved_id", unique=True)
+        _safe_create_index(
+            saved_events,
+            [("user_id", 1), ("event_id", 1)],
+            name="uk_user_event",
+            unique=True,
+        )
+        _safe_create_index(
+            saved_events,
+            [("user_id", 1), ("folder", 1), ("updated_at", -1)],
+            name="idx_user_folder_updated",
+        )
+
     def _ensure_heat_timeseries_collection(self) -> None:
         try:
             if hasattr(self.db, "list_collection_names"):
@@ -252,11 +280,19 @@ class MongoStore:
     def get_radar(self, radar_id: str) -> dict[str, Any] | None:
         return self.db["radar_rules"].find_one({"radar_id": radar_id})
 
-    def set_radar_point_id(self, radar_id: str, point_id: int | None) -> None:
-        self.db["radar_rules"].update_one(
-            {"radar_id": radar_id},
-            {"$set": {"qdrant_point_id": point_id, "updated_at": utc_now()}},
-        )
+    def set_radar_point_id(
+        self,
+        radar_id: str,
+        point_id: int | None,
+        *,
+        sync_status: str | None = None,
+    ) -> None:
+        now = utc_now()
+        fields: dict[str, Any] = {"qdrant_point_id": point_id, "updated_at": now}
+        if sync_status is not None:
+            fields["last_sync_status"] = sync_status
+            fields["last_synced_at"] = now
+        self.db["radar_rules"].update_one({"radar_id": radar_id}, {"$set": fields})
 
     def list_enabled_radars(self, channel_key: str | None = None) -> list[dict[str, Any]]:
         radars = list(self.db["radar_rules"].find({"enabled": True}))

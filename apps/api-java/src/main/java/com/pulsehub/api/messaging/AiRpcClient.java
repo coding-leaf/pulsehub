@@ -3,7 +3,9 @@ package com.pulsehub.api.messaging;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsehub.api.api.dto.QaAskRequest;
 import com.pulsehub.api.api.dto.QaAskResponse;
+import com.pulsehub.api.api.dto.QaCompareResponse;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -27,7 +29,10 @@ public class AiRpcClient {
 
     public static final String EVENT_QA_ASK = "qa.ask";
     public static final String EVENT_RADAR_DIGEST = "radar.digest";
+    public static final String EVENT_SEARCH_SEMANTIC = "search.semantic";
+    public static final String EVENT_EVENTS_COMPARE = "events.compare";
     private static final Duration DEFAULT_REPLY_TIMEOUT = Duration.ofSeconds(40);
+    private static final Duration SEMANTIC_SEARCH_TIMEOUT = Duration.ofSeconds(4);
 
     private final StringRedisTemplate redisTemplate;
     private final RedisStreamPublisher streamPublisher;
@@ -76,8 +81,27 @@ public class AiRpcClient {
         payload.put("question", request.question());
         payload.put("channel_key", request.channelKey());
         payload.put("radar_event_ids", request.radarEventIds() != null ? request.radarEventIds() : List.of());
+        if (request.history() != null && !request.history().isEmpty()) {
+            payload.put("history", request.history());
+        }
 
         return executeRpc(EVENT_QA_ASK, request.traceId(), replyKey, payload, QaAskResponse.class);
+    }
+
+    public QaCompareResponse requestEventsCompare(EventsCompareRpcRequest request) {
+        String requestId = newRequestId();
+        String replyKey = StreamTopics.RPC_REPLY_PREFIX + requestId;
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("request_id", requestId);
+        payload.put("reply_key", replyKey);
+        payload.put("user_id", request.userId());
+        payload.put("event_ids", request.eventIds() != null ? request.eventIds() : List.of());
+        if (request.focus() != null && !request.focus().isBlank()) {
+            payload.put("focus", request.focus().trim());
+        }
+
+        return executeRpc(EVENT_EVENTS_COMPARE, request.traceId(), replyKey, payload, QaCompareResponse.class);
     }
 
     public RadarDigestResponse requestRadarDigest(RadarDigestRpcRequest request) {
@@ -95,6 +119,56 @@ public class AiRpcClient {
         payload.put("force", request.force());
 
         return executeRpc(EVENT_RADAR_DIGEST, request.traceId(), replyKey, payload, RadarDigestResponse.class);
+    }
+
+    public SemanticSearchResult requestSemanticSearch(String query, String channelKey, int limit) {
+        if (query == null || query.isBlank() || redisTemplate == null || streamPublisher == null) {
+            return SemanticSearchResult.fallback();
+        }
+        String requestId = newRequestId();
+        String replyKey = StreamTopics.RPC_REPLY_PREFIX + requestId;
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("request_id", requestId);
+        payload.put("reply_key", replyKey);
+        payload.put("query", query.trim());
+        payload.put("channel_key", channelKey);
+        payload.put("limit", Math.max(1, Math.min(limit, 60)));
+
+        try {
+            String payloadJson = objectMapper.writeValueAsString(payload);
+            StreamEnvelope envelope = StreamEnvelope.aiRequest(EVENT_SEARCH_SEMANTIC, null, payloadJson);
+            streamPublisher.publish(StreamTopics.AI_REQUESTS, envelope);
+            String rawReply = redisTemplate.opsForList().leftPop(replyKey, SEMANTIC_SEARCH_TIMEOUT);
+            if (rawReply == null || rawReply.isBlank()) {
+                return SemanticSearchResult.fallback();
+            }
+            JsonNode root = objectMapper.readTree(rawReply);
+            if (!root.path("ok").asBoolean(false)) {
+                return SemanticSearchResult.fallback();
+            }
+            JsonNode data = root.path("data");
+            String status = data.path("status").asText("ok");
+            String mode = data.path("mode").asText("lexical_fallback");
+            if ("blocked".equals(status) || "blocked".equals(mode)) {
+                return new SemanticSearchResult("blocked", "blocked", List.of());
+            }
+            List<SemanticSearchHit> hits = new java.util.ArrayList<>();
+            JsonNode hitsNode = data.path("hits");
+            if (hitsNode.isArray()) {
+                for (JsonNode hit : hitsNode) {
+                    String clusterId = hit.path("cluster_id").asText("");
+                    String eventId = hit.path("event_id").asText(clusterId);
+                    double score = hit.path("semantic_score").asDouble(0.0);
+                    if (!clusterId.isBlank() && score > 0.0) {
+                        hits.add(new SemanticSearchHit(clusterId, eventId, score));
+                    }
+                }
+            }
+            return new SemanticSearchResult(status, mode, List.copyOf(hits));
+        } catch (Exception ex) {
+            return SemanticSearchResult.fallback();
+        }
     }
 
     private <T> T executeRpc(
@@ -190,6 +264,27 @@ public class AiRpcClient {
             String question,
             String channelKey,
             List<String> radarEventIds,
+            String traceId,
+            List<QaAskRequest.QaTurn> history
+    ) {
+
+        public QaAskRpcRequest(
+                String userId,
+                String scopeType,
+                String scopeId,
+                String question,
+                String channelKey,
+                List<String> radarEventIds,
+                String traceId
+        ) {
+            this(userId, scopeType, scopeId, question, channelKey, radarEventIds, traceId, List.of());
+        }
+    }
+
+    public record EventsCompareRpcRequest(
+            String userId,
+            List<String> eventIds,
+            String focus,
             String traceId
     ) {
     }
@@ -203,5 +298,22 @@ public class AiRpcClient {
             boolean force,
             String traceId
     ) {
+    }
+
+    public record SemanticSearchHit(
+            String clusterId,
+            String eventId,
+            double semanticScore
+    ) {
+    }
+
+    public record SemanticSearchResult(
+            String status,
+            String mode,
+            List<SemanticSearchHit> hits
+    ) {
+        public static SemanticSearchResult fallback() {
+            return new SemanticSearchResult("ok", "lexical_fallback", List.of());
+        }
     }
 }

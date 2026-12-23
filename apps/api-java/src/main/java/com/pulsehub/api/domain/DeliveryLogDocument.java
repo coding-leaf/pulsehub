@@ -9,7 +9,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 /**
- * Idempotent multi-channel delivery log and in-app inbox item aligned with contracts/mongodb-schema.md (v0.8).
+ * Idempotent multi-channel delivery log and in-app inbox item aligned with contracts/mongodb-schema.md.
  */
 @Document(collection = "delivery_logs")
 public record DeliveryLogDocument(
@@ -33,13 +33,54 @@ public record DeliveryLogDocument(
         @Field("error_message") String errorMessage,
         @Field("sent_at") Instant sentAt,
         @Field("created_at") Instant createdAt,
-        @Field("schema_version") String schemaVersion
+        @Field("schema_version") String schemaVersion,
+        @Field("alert_type") String alertType,
+        @Field("alert_reason") String alertReason
 ) {
 
     public static final String CURRENT_SCHEMA_VERSION = "1.0";
+    public static final String DEFAULT_ALERT_TYPE = "new_match";
 
     @PersistenceCreator
     public DeliveryLogDocument {
+    }
+
+    public String effectiveAlertType() {
+        return (alertType == null || alertType.isBlank()) ? DEFAULT_ALERT_TYPE : alertType.trim();
+    }
+
+    /**
+     * Backward-compatible 21-arg constructor for pre-Slice-4 callers and tests.
+     */
+    public DeliveryLogDocument(
+            String id,
+            String deliveryId,
+            String idempotencyKey,
+            String userId,
+            String radarId,
+            String radarName,
+            String eventId,
+            String eventTitle,
+            String eventSummaryLead,
+            String channelKey,
+            String channelType,
+            String channelConfigId,
+            double matchScore,
+            List<String> matchedTerms,
+            String status,
+            Instant readAt,
+            int attemptCount,
+            String errorMessage,
+            Instant sentAt,
+            Instant createdAt,
+            String schemaVersion
+    ) {
+        this(
+                id, deliveryId, idempotencyKey, userId, radarId, radarName, eventId, eventTitle,
+                eventSummaryLead, channelKey, channelType, channelConfigId, matchScore, matchedTerms,
+                status, readAt, attemptCount, errorMessage, sentAt, createdAt, schemaVersion,
+                DEFAULT_ALERT_TYPE, null
+        );
     }
 
     /**
@@ -70,7 +111,8 @@ public record DeliveryLogDocument(
         this(
                 id, deliveryId, idempotencyKey, userId, radarId, radarName, eventId, eventTitle,
                 eventSummaryLead, channelKey, channelType, null, matchScore, matchedTerms,
-                status, readAt, attemptCount, errorMessage, sentAt, createdAt, schemaVersion
+                status, readAt, attemptCount, errorMessage, sentAt, createdAt, schemaVersion,
+                DEFAULT_ALERT_TYPE, null
         );
     }
 }

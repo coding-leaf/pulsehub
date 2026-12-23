@@ -43,6 +43,8 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureSlice5Indexes();
         ensureSlice13Indexes();
         ensureSlice14Indexes();
+        ensureComplianceIndexes();
+        ensureLibraryIndexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -197,5 +199,34 @@ public class MongoIndexInitializer implements ApplicationRunner {
                 .on("updated_at", Sort.Direction.ASC)
                 .named("ttl_updated_at")
                 .expire(Duration.ofDays(180)));
+    }
+
+    private void ensureComplianceIndexes() {
+        IndexOperations rules = mongoTemplate.indexOps("sensitive_word_rules");
+        rules.ensureIndex(new Index().on("rule_id", Sort.Direction.ASC).named("uk_rule_id").unique());
+        rules.ensureIndex(new Index()
+                .on("term", Sort.Direction.ASC)
+                .on("rule_type", Sort.Direction.ASC)
+                .named("uk_term_type")
+                .unique());
+        rules.ensureIndex(new Index()
+                .on("enabled", Sort.Direction.ASC)
+                .on("rule_type", Sort.Direction.ASC)
+                .named("idx_enabled_type"));
+    }
+
+    private void ensureLibraryIndexes() {
+        IndexOperations savedEvents = mongoTemplate.indexOps("saved_events");
+        savedEvents.ensureIndex(new Index().on("saved_id", Sort.Direction.ASC).named("uk_saved_id").unique());
+        savedEvents.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("event_id", Sort.Direction.ASC)
+                .named("uk_user_event")
+                .unique());
+        savedEvents.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("folder", Sort.Direction.ASC)
+                .on("updated_at", Sort.Direction.DESC)
+                .named("idx_user_folder_updated"));
     }
 }

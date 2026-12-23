@@ -13,6 +13,7 @@ import com.pulsehub.api.api.dto.AdminSourceItem;
 import com.pulsehub.api.api.dto.AdminSourcePatchRequest;
 import com.pulsehub.api.api.dto.AdminSourceTestPayload;
 import com.pulsehub.api.common.BsonDocumentUtils;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.domain.ChannelDocument;
@@ -83,6 +84,7 @@ public class AdminSourceChannelService {
     private final OpsCommandPublisher opsCommandPublisher;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final ComplianceLexiconService complianceLexiconService;
 
     @Autowired
     public AdminSourceChannelService(
@@ -93,7 +95,8 @@ public class AdminSourceChannelService {
             SourceUrlValidator sourceUrlValidator,
             ObjectProvider<AdminAuditLogService> auditLogServiceProvider,
             ObjectProvider<OpsCommandPublisher> opsCommandPublisherProvider,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
     ) {
         this(
                 mongoTemplate,
@@ -107,7 +110,8 @@ public class AdminSourceChannelService {
                 HttpClient.newBuilder()
                         .connectTimeout(TEST_TIMEOUT)
                         .followRedirects(HttpClient.Redirect.NEVER)
-                        .build()
+                        .build(),
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
         );
     }
 
@@ -122,6 +126,32 @@ public class AdminSourceChannelService {
             ObjectMapper objectMapper,
             HttpClient httpClient
     ) {
+        this(
+                mongoTemplate,
+                channelRepository,
+                redisTemplate,
+                rateLimiter,
+                sourceUrlValidator,
+                auditLogService,
+                opsCommandPublisher,
+                objectMapper,
+                httpClient,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public AdminSourceChannelService(
+            MongoTemplate mongoTemplate,
+            ChannelRepository channelRepository,
+            StringRedisTemplate redisTemplate,
+            SlidingWindowRateLimiter rateLimiter,
+            SourceUrlValidator sourceUrlValidator,
+            AdminAuditLogService auditLogService,
+            OpsCommandPublisher opsCommandPublisher,
+            ObjectMapper objectMapper,
+            HttpClient httpClient,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.mongoTemplate = mongoTemplate;
         this.channelRepository = channelRepository;
         this.redisTemplate = redisTemplate;
@@ -131,6 +161,7 @@ public class AdminSourceChannelService {
         this.opsCommandPublisher = opsCommandPublisher;
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public List<AdminSourceItem> listSources() {
@@ -213,6 +244,7 @@ public class AdminSourceChannelService {
     public AdminSourceItem createSource(AdminSourceCreateRequest request, AuthenticatedUser actor, String actorIp) {
         String sourceId = request.sourceId().trim();
         String name = requireNonBlank(request.name(), "name");
+        assertTextAllowed(name, "信源名称");
         String region = validateEnum(request.region(), VALID_REGIONS, "region");
         String connectorType = validateEnum(request.connectorType(), VALID_CONNECTOR_TYPES, "connector_type");
         URI validatedUri = sourceUrlValidator.validate(request.baseUrl());
@@ -282,6 +314,7 @@ public class AdminSourceChannelService {
         }
         if (request.name() != null) {
             String trimmedName = requireNonBlank(request.name(), "name");
+            assertTextAllowed(trimmedName, "信源名称");
             update.set("name", trimmedName);
             after.put("name", trimmedName);
         }
@@ -410,6 +443,8 @@ public class AdminSourceChannelService {
         String channelKey = request.channelKey().trim();
         String displayName = requireNonBlank(request.displayName(), "display_name");
         String description = request.description() != null ? request.description().trim() : "";
+        assertTextAllowed(displayName, "频道名称");
+        assertTextAllowed(description, "频道描述");
         int sortOrder = validateRange(request.sortOrder(), 0, 999, "sort_order");
         boolean enabled = Boolean.TRUE.equals(request.enabled());
 
@@ -469,6 +504,12 @@ public class AdminSourceChannelService {
         String nextDescription = request.description() != null
                 ? request.description().trim()
                 : existing.description();
+        if (request.displayName() != null) {
+            assertTextAllowed(nextDisplayName, "频道名称");
+        }
+        if (request.description() != null) {
+            assertTextAllowed(nextDescription, "频道描述");
+        }
         int nextSortOrder = request.sortOrder() != null
                 ? validateRange(request.sortOrder(), 0, 999, "sort_order")
                 : existing.sortOrder();
@@ -741,6 +782,20 @@ public class AdminSourceChannelService {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, field + " must be between " + min + " and " + max);
         }
         return value;
+    }
+
+    private void assertTextAllowed(String text, String fieldLabel) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        if (complianceLexiconService != null) {
+            complianceLexiconService.assertTextAllowed(text, fieldLabel);
+        } else if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(text)) {
+            throw new PulseHubException(
+                    ErrorCode.CONTENT_MODERATION_BLOCKED,
+                    "输入内容「" + fieldLabel + "」包含受限或违规词汇，请修改后重试"
+            );
+        }
     }
 
     private static String requireNonBlank(String value, String field) {

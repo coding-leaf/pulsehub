@@ -53,26 +53,38 @@ const emit = defineEmits<{
       </div>
 
       <div v-else-if="hotKeywords.length > 0" class="mt-3 flex flex-wrap gap-1.5">
-        <button
+        <div
           v-for="kw in hotKeywords"
           :key="kw.keyword"
-          type="button"
-          :aria-pressed="activeQuery === kw.keyword"
           :class="[
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+            'inline-flex items-center rounded-full border text-xs transition-colors',
             activeQuery === kw.keyword
               ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
               : 'border-[var(--ph-border)] bg-[var(--ph-surface-subtle)] font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
           ]"
-          @click="emit('toggleKeyword', kw.keyword)"
         >
-          <span
-            v-if="kw.burst_ratio >= 1.5"
-            class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]"
-            aria-hidden="true"
-          />
-          <span>{{ kw.keyword }}</span>
-        </button>
+          <button
+            type="button"
+            :aria-pressed="activeQuery === kw.keyword"
+            class="inline-flex items-center gap-1.5 py-1 pl-2.5 pr-1.5"
+            @click="emit('toggleKeyword', kw.keyword)"
+          >
+            <span
+              v-if="kw.burst_ratio >= 1.5"
+              class="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ph-accent)]"
+              aria-hidden="true"
+            />
+            <span>{{ kw.keyword }}</span>
+          </button>
+          <RouterLink
+            :to="`/topics/${encodeURIComponent(kw.keyword)}`"
+            :aria-label="`进入「${kw.keyword}」主题页`"
+            :title="`查看「${kw.keyword}」主题页`"
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-r-full text-xs opacity-70 transition-colors hover:text-[var(--ph-accent)] hover:opacity-100"
+          >
+            ↗
+          </RouterLink>
+        </div>
       </div>
 
       <p v-else class="mt-3 text-xs text-[var(--ph-text-muted)]">暂无近期突发热词</p>

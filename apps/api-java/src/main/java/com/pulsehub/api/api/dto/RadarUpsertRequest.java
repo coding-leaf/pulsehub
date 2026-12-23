@@ -16,6 +16,7 @@ public record RadarUpsertRequest(
         @JsonProperty("channel_keys") List<String> channelKeys,
         @JsonProperty("min_match_score") @DecimalMin("0.40") @DecimalMax("0.95") Double minMatchScore,
         Boolean enabled,
+        @JsonProperty("notification_channel_ids") @Size(max = 20) List<@Size(max = 64) String> notificationChannelIds,
         @JsonProperty("digest_schedule_enabled") Boolean digestScheduleEnabled,
         @JsonProperty("digest_schedule_time")
         @Pattern(regexp = "^([01]\\d|2[0-3]):[0-5]\\d$", message = "digest_schedule_time must be HH:mm")
@@ -29,8 +30,23 @@ public record RadarUpsertRequest(
             List<String> entities,
             List<String> channelKeys,
             Double minMatchScore,
+            Boolean enabled,
+            Boolean digestScheduleEnabled,
+            String digestScheduleTime
+    ) {
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null,
+                digestScheduleEnabled, digestScheduleTime);
+    }
+
+    public RadarUpsertRequest(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities,
+            List<String> channelKeys,
+            Double minMatchScore,
             Boolean enabled
     ) {
-        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null, null);
+        this(name, semanticQuery, keywords, entities, channelKeys, minMatchScore, enabled, null, null, null);
     }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.CitationDto;
 import com.pulsehub.api.api.dto.RadarActivityPointDto;
+import com.pulsehub.api.api.dto.RadarDigestArchiveResponse;
 import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
 import com.pulsehub.api.api.dto.RadarDigestKeyChangeDto;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
@@ -13,6 +14,7 @@ import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarTrackFromEventResponse;
 import com.pulsehub.api.api.dto.RadarWorkspaceResponse;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -63,6 +65,8 @@ import java.util.stream.Collectors;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -95,6 +99,46 @@ public class RadarWorkspaceService {
     private final SlidingWindowRateLimiter rateLimiter;
     private final RadarSyncPublisher radarSyncPublisher;
     private final ObjectMapper objectMapper;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public RadarWorkspaceService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            AiRpcClient aiRpcClient,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            PulseHubProperties properties,
+            ObjectMapper objectMapper,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                radarSyncPublisher,
+                aiRpcClient,
+                secretBox,
+                mailSender,
+                webhookClient,
+                properties,
+                objectMapper,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public RadarWorkspaceService(
             RadarRuleRepository radarRuleRepository,
@@ -113,6 +157,44 @@ public class RadarWorkspaceService {
             PulseHubProperties properties,
             ObjectMapper objectMapper
     ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                radarSyncPublisher,
+                aiRpcClient,
+                secretBox,
+                mailSender,
+                webhookClient,
+                properties,
+                objectMapper,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public RadarWorkspaceService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            AiRpcClient aiRpcClient,
+            SecretBox secretBox,
+            MailSender mailSender,
+            WebhookClient webhookClient,
+            PulseHubProperties properties,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
@@ -123,6 +205,7 @@ public class RadarWorkspaceService {
         this.rateLimiter = rateLimiter;
         this.radarSyncPublisher = radarSyncPublisher;
         this.objectMapper = objectMapper;
+        this.complianceLexiconService = complianceLexiconService;
         this.digestService = new RadarDigestService(
                 radarRuleRepository,
                 deliveryLogRepository,
@@ -134,7 +217,8 @@ public class RadarWorkspaceService {
                 rateLimiter,
                 aiRpcClient,
                 new com.pulsehub.api.notification.ExternalNotificationDispatcher(secretBox, mailSender, webhookClient),
-                properties
+                properties,
+                complianceLexiconService
         );
     }
 
@@ -150,14 +234,39 @@ public class RadarWorkspaceService {
         // Single partial projection to org.bson.Document (avoids N+1 queries and primitive record pitfalls).
         Query logsQuery = Query.query(Criteria.where("user_id").is(userId)
                 .and("channel_type").is(CHANNEL_IN_APP));
-        logsQuery.fields().include("radar_id").include("created_at").include("read_at");
+        logsQuery.fields().include("radar_id").include("event_id").include("created_at").include("read_at").include("matched_terms");
         List<Document> logDocs = mongoTemplate.find(logsQuery, Document.class, "delivery_logs");
 
+        Set<String> candidateEventIds = new LinkedHashSet<>();
+        for (Document doc : logDocs) {
+            String eventId = doc.getString("event_id");
+            if (eventId != null && !eventId.isBlank()) {
+                candidateEventIds.add(eventId);
+            }
+        }
+        Map<String, EventDocument> passedEventsById = candidateEventIds.isEmpty()
+                ? Map.of()
+                : eventRepository.findByEventIdInAndSafetyStatus(candidateEventIds, SafetyStatus.PASSED.getValue())
+                        .stream()
+                        .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                        .collect(Collectors.toMap(EventDocument::eventId, Function.identity(), (a, b) -> a));
+
+        DynamicRulesSnapshot rules = dynamicRules();
         Map<String, int[]> countsByRadarId = new HashMap<>();
+        Map<String, Set<String>> seenEventsByRadarId = new HashMap<>();
         for (Document doc : logDocs) {
             String radarId = doc.getString("radar_id");
             RadarRuleDocument radar = radarId != null ? radarById.get(radarId) : null;
             if (radar == null) {
+                continue;
+            }
+            String eventId = doc.getString("event_id");
+            EventDocument event = eventId != null ? passedEventsById.get(eventId) : null;
+            if (event == null || isEventHardBlocked(event, rules) || isMatchedTermsBlocked(doc.get("matched_terms"), rules)) {
+                continue;
+            }
+            Set<String> seen = seenEventsByRadarId.computeIfAbsent(radarId, k -> new HashSet<>());
+            if (!seen.add(eventId)) {
                 continue;
             }
             int[] counters = countsByRadarId.computeIfAbsent(radarId, k -> new int[2]);
@@ -231,7 +340,7 @@ public class RadarWorkspaceService {
         insertAnchorDeliveryLog(user.userId(), saved, event, now);
         publishRadarUpserted(saved);
 
-        return new RadarTrackFromEventResponse(RadarService.toResponse(saved, 1, 1), false);
+        return new RadarTrackFromEventResponse(RadarService.toResponse(saved, 0, 1), false);
     }
 
     public RadarWorkspaceResponse getWorkspace(AuthenticatedUser user, String radarId, int limit) {
@@ -257,21 +366,27 @@ public class RadarWorkspaceService {
                         .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
                         .collect(Collectors.toMap(EventDocument::eventId, Function.identity(), (a, b) -> a));
 
+        DynamicRulesSnapshot rules = dynamicRules();
         List<RadarFeedItemDto> items = new ArrayList<>();
         Set<String> seenEventIds = new HashSet<>();
         for (DeliveryLogDocument log : logs) {
             EventDocument event = passedEventsById.get(log.eventId());
-            if (event == null || !seenEventIds.add(event.eventId())) {
+            if (event == null || isFeedItemBlocked(event, log, rules) || !seenEventIds.add(event.eventId())) {
                 continue;
             }
             Instant matchedAt = log.createdAt();
             boolean isNew = radar.lastViewedAt() == null
                     || (matchedAt != null && matchedAt.isAfter(radar.lastViewedAt()));
+            List<String> sanitizedTerms = log.matchedTerms() == null
+                    ? List.of()
+                    : log.matchedTerms().stream()
+                            .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                            .toList();
             items.add(new RadarFeedItemDto(
                     log.deliveryId(),
                     event.eventId(),
-                    event.title(),
-                    event.summaryLead(),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.title()),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(event.summaryLead()),
                     event.coverImageUrl(),
                     event.channelKey(),
                     event.sourceNames() != null ? event.sourceNames() : List.of(),
@@ -279,17 +394,19 @@ public class RadarWorkspaceService {
                     event.distinctSources(),
                     event.heatScore(),
                     log.matchScore(),
-                    log.matchedTerms() != null ? log.matchedTerms() : List.of(),
+                    sanitizedTerms,
                     isNew,
                     matchedAt,
-                    event.publishedAt()
+                    event.publishedAt(),
+                    log.effectiveAlertType(),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(log.alertReason())
             ));
         }
 
-        RadarStats stats = computeSingleRadarStats(user.userId(), radar);
-        RadarOriginEventDto originEvent = resolveOriginEvent(radar.originClusterId(), passedEventsById);
+        RadarStats stats = computeSingleRadarStats(user.userId(), radar, passedEventsById, rules);
+        RadarOriginEventDto originEvent = resolveOriginEvent(radar.originClusterId(), passedEventsById, rules);
         RadarDigestResponse latestDigest = radar.latestDigest() != null
-                ? toDigestResponse(radar.latestDigest(), false)
+                ? RadarDigestService.toDigestResponse(radar.latestDigest(), false, rules)
                 : null;
         RadarResponse radarDto = RadarService.toResponse(radar, stats.unreadCount(), stats.totalMatchedCount());
 
@@ -323,6 +440,10 @@ public class RadarWorkspaceService {
         );
     }
 
+    public RadarDigestArchiveResponse listDigestArchive(AuthenticatedUser user, String radarId, int limit) {
+        return digestService.listDigestArchive(user, radarId, limit);
+    }
+
     public RadarDigestResponse generateDigest(AuthenticatedUser user, String radarId, boolean force) {
         return digestService.generateDigest(user, radarId, force);
     }
@@ -352,7 +473,8 @@ public class RadarWorkspaceService {
 
     private RadarOriginEventDto resolveOriginEvent(
             String originClusterId,
-            Map<String, EventDocument> cachedPassedEvents
+            Map<String, EventDocument> cachedPassedEvents,
+            DynamicRulesSnapshot rules
     ) {
         if (originClusterId == null || originClusterId.isBlank()) {
             return null;
@@ -363,7 +485,7 @@ public class RadarWorkspaceService {
                     .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
                     .orElse(null);
         }
-        if (origin == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(origin.title(), origin.summaryLead())) {
+        if (origin == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, origin.title(), origin.summaryLead())) {
             return null;
         }
         return new RadarOriginEventDto(
@@ -374,13 +496,38 @@ public class RadarWorkspaceService {
     }
 
     private RadarStats computeSingleRadarStats(String userId, RadarRuleDocument radar) {
+        return computeSingleRadarStats(userId, radar, Map.of(), dynamicRules());
+    }
+
+    private RadarStats computeSingleRadarStats(
+            String userId,
+            RadarRuleDocument radar,
+            Map<String, EventDocument> cachedPassedEvents,
+            DynamicRulesSnapshot rules
+    ) {
         Query statsQuery = Query.query(Criteria.where("user_id").is(userId)
                 .and("radar_id").is(radar.radarId())
                 .and("channel_type").is(CHANNEL_IN_APP));
-        statsQuery.fields().include("created_at").include("read_at");
+        statsQuery.fields().include("event_id").include("created_at").include("read_at").include("matched_terms");
         List<Document> docs = mongoTemplate.find(statsQuery, Document.class, "delivery_logs");
 
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Set<String> missingEventIds = new LinkedHashSet<>();
+        for (Document doc : docs) {
+            String eventId = doc.getString("event_id");
+            if (eventId != null && !eventId.isBlank() && !cachedPassedEvents.containsKey(eventId)) {
+                missingEventIds.add(eventId);
+            }
+        }
+        Map<String, EventDocument> passedEvents = new HashMap<>(cachedPassedEvents);
+        if (!missingEventIds.isEmpty()) {
+            eventRepository.findByEventIdInAndSafetyStatus(missingEventIds, SafetyStatus.PASSED.getValue())
+                    .stream()
+                    .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                    .forEach(e -> passedEvents.putIfAbsent(e.eventId(), e));
+        }
+
+        ZoneId shanghaiZone = ZoneId.of("Asia/Shanghai");
+        LocalDate today = LocalDate.now(shanghaiZone);
         LocalDate startDate = today.minusDays(ACTIVITY_DAYS - 1L);
         Map<LocalDate, Integer> dailyCounts = new LinkedHashMap<>();
         for (int i = 0; i < ACTIVITY_DAYS; i++) {
@@ -389,14 +536,24 @@ public class RadarWorkspaceService {
 
         int total = 0;
         int unread = 0;
+        Set<String> seenEventIds = new HashSet<>();
         for (Document doc : docs) {
+            String eventId = doc.getString("event_id");
+            EventDocument event = eventId != null ? passedEvents.get(eventId) : null;
+            if (event == null || isEventHardBlocked(event, rules)
+                    || isMatchedTermsBlocked(doc.get("matched_terms"), rules)) {
+                continue;
+            }
+            if (!seenEventIds.add(eventId)) {
+                continue;
+            }
             total++;
             if (isUnreadLog(doc, radar.lastViewedAt())) {
                 unread++;
             }
             Instant createdAt = readInstant(doc.get("created_at"));
             if (createdAt != null) {
-                LocalDate day = createdAt.atZone(ZoneOffset.UTC).toLocalDate();
+                LocalDate day = createdAt.atZone(shanghaiZone).toLocalDate();
                 if (dailyCounts.containsKey(day)) {
                     dailyCounts.put(day, dailyCounts.get(day) + 1);
                 }
@@ -407,6 +564,56 @@ public class RadarWorkspaceService {
                 .map(entry -> new RadarActivityPointDto(entry.getKey().toString(), entry.getValue()))
                 .toList();
         return new RadarStats(unread, total, activity7d);
+    }
+
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private static boolean isEventHardBlocked(EventDocument event, DynamicRulesSnapshot rules) {
+        if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, event.title(), event.summaryLead())) {
+            return true;
+        }
+        if (event.sourceNames() != null) {
+            for (String sourceName : event.sourceNames()) {
+                if (BuiltInSensitiveWordGuard.hasHardBlockSignal(sourceName, rules)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isMatchedTermsBlocked(Object rawTerms, DynamicRulesSnapshot rules) {
+        if (!(rawTerms instanceof List<?> terms) || terms.isEmpty()) {
+            return false;
+        }
+        for (Object item : terms) {
+            if (item != null && BuiltInSensitiveWordGuard.hasHardBlockSignal(item.toString(), rules)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isFeedItemBlocked(
+            EventDocument event,
+            DeliveryLogDocument log,
+            DynamicRulesSnapshot rules
+    ) {
+        if (isEventHardBlocked(event, rules)) {
+            return true;
+        }
+        if (log.matchedTerms() != null) {
+            for (String term : log.matchedTerms()) {
+                if (BuiltInSensitiveWordGuard.hasHardBlockSignal(term, rules)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void insertAnchorDeliveryLog(
@@ -430,7 +637,7 @@ public class RadarWorkspaceService {
                 1.0,
                 List.of("源事件锚点"),
                 "sent",
-                null,
+                now,
                 1,
                 null,
                 now,

@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsehub.api.api.dto.RadarPatchRequest;
 import com.pulsehub.api.api.dto.RadarResponse;
 import com.pulsehub.api.api.dto.RadarUpsertRequest;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
+import com.pulsehub.api.domain.NotificationChannelDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.messaging.RadarSyncPayload;
 import com.pulsehub.api.messaging.RadarSyncPublisher;
@@ -14,12 +16,20 @@ import com.pulsehub.api.messaging.StreamEnvelope;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
 import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
+import com.pulsehub.api.repository.NotificationChannelRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 /**
@@ -37,6 +47,32 @@ public class RadarService {
     private final SlidingWindowRateLimiter rateLimiter;
     private final RadarSyncPublisher radarSyncPublisher;
     private final ObjectMapper objectMapper;
+    private final ComplianceLexiconService complianceLexiconService;
+    private final NotificationChannelRepository notificationChannelRepository;
+    private final MongoTemplate mongoTemplate;
+
+    @Autowired
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
+            ObjectProvider<NotificationChannelRepository> notificationChannelRepositoryProvider,
+            ObjectProvider<MongoTemplate> mongoTemplateProvider
+    ) {
+        this(
+                radarRuleRepository,
+                quotaService,
+                rateLimiter,
+                radarSyncPublisher,
+                objectMapper,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
+                notificationChannelRepositoryProvider != null ? notificationChannelRepositoryProvider.getIfAvailable() : null,
+                mongoTemplateProvider != null ? mongoTemplateProvider.getIfAvailable() : null
+        );
+    }
 
     public RadarService(
             RadarRuleRepository radarRuleRepository,
@@ -45,14 +81,54 @@ public class RadarService {
             RadarSyncPublisher radarSyncPublisher,
             ObjectMapper objectMapper
     ) {
+        this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
+                (ComplianceLexiconService) null, null, null);
+    }
+
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService
+    ) {
+        this(radarRuleRepository, quotaService, rateLimiter, radarSyncPublisher, objectMapper,
+                complianceLexiconService, null, null);
+    }
+
+    public RadarService(
+            RadarRuleRepository radarRuleRepository,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            RadarSyncPublisher radarSyncPublisher,
+            ObjectMapper objectMapper,
+            ComplianceLexiconService complianceLexiconService,
+            NotificationChannelRepository notificationChannelRepository,
+            MongoTemplate mongoTemplate
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.quotaService = quotaService;
         this.rateLimiter = rateLimiter;
         this.radarSyncPublisher = radarSyncPublisher;
         this.objectMapper = objectMapper;
+        this.complianceLexiconService = complianceLexiconService;
+        this.notificationChannelRepository = notificationChannelRepository;
+        this.mongoTemplate = mongoTemplate;
     }
 
     public RadarResponse createRadar(AuthenticatedUser user, RadarUpsertRequest request) {
+        String name = request.name() == null ? "" : request.name().trim();
+        String semanticQuery = request.semanticQuery() != null ? request.semanticQuery().trim() : "";
+        List<String> keywords = sanitizeList(request.keywords());
+        List<String> entities = sanitizeList(request.entities());
+        assertRadarRuleNotEmpty(semanticQuery, keywords, entities);
+        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities);
+
+        List<String> notificationChannelIds = validateNotificationChannelIds(
+                user.userId(), sanitizeList(request.notificationChannelIds())
+        );
+
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_CREATE, user.userId());
 
         long currentCount = radarRuleRepository.countByUserId(user.userId());
@@ -72,10 +148,10 @@ public class RadarService {
                 "rad_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16),
                 user.userId(),
                 user.userId(),
-                request.name().trim(),
-                sanitizeList(request.keywords()),
-                sanitizeList(request.entities()),
-                request.semanticQuery() != null ? request.semanticQuery().trim() : "",
+                name,
+                keywords,
+                entities,
+                semanticQuery,
                 sanitizeList(request.channelKeys()),
                 null,
                 request.minMatchScore() != null ? request.minMatchScore() : DEFAULT_MIN_SCORE,
@@ -86,6 +162,9 @@ public class RadarService {
                 null,
                 scheduleEnabled,
                 scheduleTime,
+                null,
+                notificationChannelIds,
+                RadarRuleDocument.SYNC_STATUS_PENDING,
                 null,
                 now,
                 now,
@@ -112,9 +191,14 @@ public class RadarService {
         List<String> entities = request.entities() != null
                 ? sanitizeList(request.entities())
                 : safeList(existing.entities());
+        assertRadarRuleNotEmpty(semanticQuery, keywords, entities);
+        assertRadarFieldsAllowed(name, semanticQuery, keywords, entities);
         List<String> channelKeys = request.channelKeys() != null
                 ? sanitizeList(request.channelKeys())
                 : safeList(existing.channelKeys());
+        List<String> notificationChannelIds = request.notificationChannelIds() != null
+                ? validateNotificationChannelIds(userId, sanitizeList(request.notificationChannelIds()))
+                : safeList(existing.notificationChannelIds());
         double minScore = request.minMatchScore() != null
                 ? request.minMatchScore()
                 : existing.minMatchScore();
@@ -128,6 +212,16 @@ public class RadarService {
         String scheduleTime = request.digestScheduleTime() != null
                 ? normalizeDigestScheduleTime(request.digestScheduleTime(), existingScheduleTime)
                 : existingScheduleTime;
+
+        boolean matchingCriteriaChanged = request.semanticQuery() != null
+                || request.keywords() != null
+                || request.entities() != null
+                || request.channelKeys() != null
+                || request.minMatchScore() != null
+                || request.enabled() != null;
+        String nextSyncStatus = matchingCriteriaChanged
+                ? RadarRuleDocument.SYNC_STATUS_PENDING
+                : existing.effectiveSyncStatus();
 
         RadarRuleDocument updated = new RadarRuleDocument(
                 existing.id(),
@@ -149,6 +243,9 @@ public class RadarService {
                 scheduleEnabled,
                 scheduleTime,
                 existing.lastScheduledDigestDay(),
+                notificationChannelIds,
+                nextSyncStatus,
+                matchingCriteriaChanged ? null : existing.lastSyncedAt(),
                 existing.createdAt(),
                 Instant.now(),
                 existing.schemaVersion() != null ? existing.schemaVersion() : RadarRuleDocument.CURRENT_SCHEMA_VERSION
@@ -162,6 +259,11 @@ public class RadarService {
         RadarRuleDocument existing = radarRuleRepository.findByRadarIdAndUserId(radarId, userId)
                 .orElseThrow(() -> new PulseHubException(ErrorCode.NOT_FOUND, "radar not found"));
         radarRuleRepository.delete(existing);
+        if (mongoTemplate != null) {
+            Query orphanQuery = Query.query(Criteria.where("user_id").is(userId).and("radar_id").is(radarId));
+            mongoTemplate.remove(orphanQuery, "delivery_logs");
+            mongoTemplate.remove(orphanQuery, "radar_digests");
+        }
         publishSyncEvent("radar.deleted", existing);
     }
 
@@ -191,6 +293,69 @@ public class RadarService {
             publisher.publishRadarSync(StreamEnvelope.radarSync(eventType, null, payloadJson));
         } catch (JsonProcessingException ex) {
             throw new PulseHubException(ErrorCode.INTERNAL_ERROR, "failed to serialize radar sync payload", ex);
+        }
+    }
+
+    private void assertRadarRuleNotEmpty(String semanticQuery, List<String> keywords, List<String> entities) {
+        boolean hasSemantic = semanticQuery != null && !semanticQuery.isBlank();
+        boolean hasKeywords = keywords != null && !keywords.isEmpty();
+        boolean hasEntities = entities != null && !entities.isEmpty();
+        if (!hasSemantic && !hasKeywords && !hasEntities) {
+            throw new PulseHubException(ErrorCode.RADAR_RULE_EMPTY);
+        }
+    }
+
+    private List<String> validateNotificationChannelIds(String userId, List<String> channelIds) {
+        if (channelIds == null || channelIds.isEmpty() || notificationChannelRepository == null) {
+            return channelIds == null ? List.of() : channelIds;
+        }
+        Set<String> ownedIds = notificationChannelRepository
+                .findByUserIdAndEnabledTrueOrderByCreatedAtAsc(userId)
+                .stream()
+                .map(NotificationChannelDocument::channelConfigId)
+                .collect(Collectors.toSet());
+        for (String channelId : channelIds) {
+            if (!ownedIds.contains(channelId)) {
+                throw new PulseHubException(
+                        ErrorCode.BAD_REQUEST,
+                        "无效或已停用的通知渠道 ID: " + channelId
+                );
+            }
+        }
+        return channelIds;
+    }
+
+    private void assertRadarFieldsAllowed(
+            String name,
+            String semanticQuery,
+            List<String> keywords,
+            List<String> entities
+    ) {
+        assertAllowed(name, "雷达名称");
+        assertAllowed(semanticQuery, "语义描述");
+        if (keywords != null) {
+            for (String kw : keywords) {
+                assertAllowed(kw, "关键词");
+            }
+        }
+        if (entities != null) {
+            for (String ent : entities) {
+                assertAllowed(ent, "关注实体");
+            }
+        }
+    }
+
+    private void assertAllowed(String text, String fieldLabel) {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        if (complianceLexiconService != null) {
+            complianceLexiconService.assertTextAllowed(text, fieldLabel);
+        } else if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(text)) {
+            throw new PulseHubException(
+                    ErrorCode.CONTENT_MODERATION_BLOCKED,
+                    "输入内容「" + fieldLabel + "」包含受限或违规词汇，请修改后重试"
+            );
         }
     }
 
@@ -229,12 +394,22 @@ public class RadarService {
         String scheduleTime = (doc.digestScheduleTime() != null && !doc.digestScheduleTime().isBlank())
                 ? doc.digestScheduleTime()
                 : DEFAULT_DIGEST_SCHEDULE_TIME;
+        String safeName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.name());
+        String safeSemanticQuery = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                doc.semanticQuery() != null ? doc.semanticQuery() : ""
+        );
+        List<String> safeKeywords = safeList(doc.keywords()).stream()
+                .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                .toList();
+        List<String> safeEntities = safeList(doc.entities()).stream()
+                .map(BuiltInSensitiveWordGuard::sanitizeLeaderNames)
+                .toList();
         return new RadarResponse(
                 doc.radarId(),
-                doc.name(),
-                doc.semanticQuery() != null ? doc.semanticQuery() : "",
-                safeList(doc.keywords()),
-                safeList(doc.entities()),
+                safeName,
+                safeSemanticQuery,
+                safeKeywords,
+                safeEntities,
                 safeList(doc.channelKeys()),
                 doc.minMatchScore(),
                 doc.enabled(),
@@ -245,6 +420,9 @@ public class RadarService {
                 totalMatchedCount,
                 digest != null ? digest.summary() : null,
                 digest != null ? digest.generatedAt() : null,
+                safeList(doc.notificationChannelIds()),
+                doc.effectiveSyncStatus(),
+                doc.lastSyncedAt(),
                 Boolean.TRUE.equals(doc.digestScheduleEnabled()),
                 scheduleTime,
                 doc.lastScheduledDigestDay(),

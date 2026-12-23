@@ -1,4 +1,5 @@
 import type { PagePayload } from '@/types/common';
+import type { RadarAlertType } from '@/types/radars';
 
 export type NotificationChannelType = 'in_app' | 'feishu' | 'dingtalk' | 'wecom' | 'email' | 'rss';
 
@@ -51,6 +52,8 @@ export interface NotificationItem {
   error_message?: string | null;
   match_score: number;
   matched_terms: string[];
+  alert_type?: RadarAlertType;
+  alert_reason?: string | null;
   status: DeliveryStatus;
   is_read: boolean;
   read_at?: string | null;

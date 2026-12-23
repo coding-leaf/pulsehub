@@ -1,10 +1,13 @@
 package com.pulsehub.api.service;
 
 import com.pulsehub.api.api.dto.CitationDto;
+import com.pulsehub.api.api.dto.RadarDigestArchiveResponse;
+import com.pulsehub.api.api.dto.RadarDigestArchiveResponse.RadarDigestArchiveItem;
 import com.pulsehub.api.api.dto.RadarDigestDeliverResponse;
 import com.pulsehub.api.api.dto.RadarDigestKeyChangeDto;
 import com.pulsehub.api.api.dto.RadarDigestResponse;
 import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard.DynamicRulesSnapshot;
 import com.pulsehub.api.common.EditorialTextUtils;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
@@ -12,6 +15,7 @@ import com.pulsehub.api.config.PulseHubProperties;
 import com.pulsehub.api.domain.DeliveryLogDocument;
 import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.NotificationChannelDocument;
+import com.pulsehub.api.domain.RadarDigestDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.domain.UserDocument;
@@ -39,6 +43,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.bson.Document;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -67,6 +73,38 @@ public class RadarDigestService {
     private final AiRpcClient aiRpcClient;
     private final ExternalNotificationDispatcher dispatcher;
     private final PulseHubProperties properties;
+    private final ComplianceLexiconService complianceLexiconService;
+
+    @Autowired
+    public RadarDigestService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            AiRpcClient aiRpcClient,
+            ExternalNotificationDispatcher dispatcher,
+            PulseHubProperties properties,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                aiRpcClient,
+                dispatcher,
+                properties,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public RadarDigestService(
             RadarRuleRepository radarRuleRepository,
@@ -81,6 +119,36 @@ public class RadarDigestService {
             ExternalNotificationDispatcher dispatcher,
             PulseHubProperties properties
     ) {
+        this(
+                radarRuleRepository,
+                deliveryLogRepository,
+                eventRepository,
+                channelRepository,
+                userRepository,
+                mongoTemplate,
+                quotaService,
+                rateLimiter,
+                aiRpcClient,
+                dispatcher,
+                properties,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public RadarDigestService(
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            EventRepository eventRepository,
+            NotificationChannelRepository channelRepository,
+            UserRepository userRepository,
+            MongoTemplate mongoTemplate,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            AiRpcClient aiRpcClient,
+            ExternalNotificationDispatcher dispatcher,
+            PulseHubProperties properties,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.radarRuleRepository = radarRuleRepository;
         this.deliveryLogRepository = deliveryLogRepository;
         this.eventRepository = eventRepository;
@@ -92,6 +160,95 @@ public class RadarDigestService {
         this.aiRpcClient = aiRpcClient;
         this.dispatcher = dispatcher;
         this.properties = properties;
+        this.complianceLexiconService = complianceLexiconService;
+    }
+
+    public RadarDigestArchiveResponse listDigestArchive(AuthenticatedUser user, String radarId, int requestedLimit) {
+        requireOwnedRadar(user.userId(), radarId);
+        int limit = requestedLimit <= 0 ? 20 : Math.min(requestedLimit, 50);
+
+        Query query = Query.query(Criteria.where("user_id").is(user.userId())
+                        .and("radar_id").is(radarId))
+                .with(Sort.by(Sort.Order.desc("created_at")))
+                .limit(limit);
+        List<RadarDigestDocument> docs = mongoTemplate.find(query, RadarDigestDocument.class);
+        if (docs == null || docs.isEmpty()) {
+            return new RadarDigestArchiveResponse(List.of(), 0L);
+        }
+
+        Set<String> allEventIds = new LinkedHashSet<>();
+        for (RadarDigestDocument doc : docs) {
+            if (doc.sourceEventIds() != null) {
+                for (String eventId : doc.sourceEventIds()) {
+                    if (eventId != null && !eventId.isBlank()) {
+                        allEventIds.add(eventId);
+                    }
+                }
+            }
+        }
+        DynamicRulesSnapshot rules = dynamicRules();
+        Map<String, EventDocument> passedEvents = allEventIds.isEmpty()
+                ? Map.of()
+                : eventRepository.findByEventIdInAndSafetyStatus(allEventIds, SafetyStatus.PASSED.getValue())
+                        .stream()
+                        .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                        .collect(Collectors.toMap(EventDocument::eventId, e -> e, (a, b) -> a));
+
+        List<RadarDigestArchiveItem> items = new java.util.ArrayList<>();
+        for (RadarDigestDocument doc : docs) {
+            // Fail-Closed: exclude any archived digest referencing missing, unpassed, or hard-blocked events.
+            boolean referencesBlockedEvent = false;
+            if (doc.sourceEventIds() != null && !doc.sourceEventIds().isEmpty()) {
+                for (String eventId : doc.sourceEventIds()) {
+                    EventDocument event = passedEvents.get(eventId);
+                    if (event == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                            rules, event.title(), event.summaryLead())) {
+                        referencesBlockedEvent = true;
+                        break;
+                    }
+                }
+            }
+            if (referencesBlockedEvent || BuiltInSensitiveWordGuard.hasHardBlockSignal(doc.summary(), rules)) {
+                continue;
+            }
+            List<RadarDigestKeyChangeDto> keyChanges = doc.keyChanges() == null
+                    ? List.of()
+                    : doc.keyChanges().stream()
+                            .filter(kc -> kc != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kc.fact(), rules))
+                            .map(kc -> new RadarDigestKeyChangeDto(
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(kc.fact()),
+                                    kc.eventId(),
+                                    kc.citeId()
+                            ))
+                            .toList();
+            List<CitationDto> citations = doc.citations() == null
+                    ? List.of()
+                    : doc.citations().stream()
+                            .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                                    rules, c.sourceName(), c.title(), c.verbatimQuote()))
+                            .map(c -> new CitationDto(
+                                    c.citeId(),
+                                    c.articleId(),
+                                    c.url(),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.sourceName()),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
+                                    c.resolvedEventId()
+                            ))
+                            .toList();
+            items.add(new RadarDigestArchiveItem(
+                    doc.digestId(),
+                    doc.radarId(),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.summary()),
+                    keyChanges,
+                    citations,
+                    doc.coveredEventCount(),
+                    doc.sourceEventIds() != null ? doc.sourceEventIds() : List.of(),
+                    doc.model(),
+                    doc.createdAt()
+            ));
+        }
+        return new RadarDigestArchiveResponse(List.copyOf(items), items.size());
     }
 
     public RadarDigestResponse generateDigest(AuthenticatedUser user, String radarId, boolean force) {
@@ -105,16 +262,17 @@ public class RadarDigestService {
         }
 
         // Cache check BEFORE rate limit & quota deduction.
+        // Exact set equality prevents stale cached digests that still reference blocked/removed events.
         RadarRuleDocument.RadarDigestSnapshot latest = radar.latestDigest();
         if (!force && latest != null && latest.sourceEventIds() != null
-                && new HashSet<>(latest.sourceEventIds()).containsAll(passedEventIds)) {
-            return toDigestResponse(latest, true);
+                && new HashSet<>(latest.sourceEventIds()).equals(new HashSet<>(passedEventIds))) {
+            return toDigestResponse(latest, true, dynamicRules());
         }
 
         rateLimiter.checkAllowed(RateLimitPolicies.RADAR_DIGEST, user.userId());
         quotaService.consume(user.userId(), user.planTier(), QuotaMetric.RADAR_DIGESTS);
 
-        return aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
+        RadarDigestResponse generated = aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
                 user.userId(),
                 radar.radarId(),
                 radar.name(),
@@ -123,6 +281,7 @@ public class RadarDigestService {
                 force,
                 null
         ));
+        return sanitizeDigestResponse(generated, dynamicRules());
     }
 
     public RadarDigestDeliverResponse deliverDigestForUser(AuthenticatedUser user, String radarId) {
@@ -155,11 +314,11 @@ public class RadarDigestService {
         RadarRuleDocument.RadarDigestSnapshot latest = radar.latestDigest();
         RadarDigestResponse digest;
         if (!forceGenerate && latest != null && latest.sourceEventIds() != null
-                && new HashSet<>(latest.sourceEventIds()).containsAll(passedEventIds)) {
-            digest = toDigestResponse(latest, true);
+                && new HashSet<>(latest.sourceEventIds()).equals(new HashSet<>(passedEventIds))) {
+            digest = toDigestResponse(latest, true, dynamicRules());
         } else {
             quotaService.consume(radar.userId(), planTier, QuotaMetric.RADAR_DIGESTS);
-            digest = aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
+            digest = sanitizeDigestResponse(aiRpcClient.requestRadarDigest(new AiRpcClient.RadarDigestRpcRequest(
                     radar.userId(),
                     radar.radarId(),
                     radar.name(),
@@ -167,13 +326,16 @@ public class RadarDigestService {
                     passedEventIds,
                     forceGenerate,
                     null
-            ));
+            )), dynamicRules());
         }
 
+        List<String> scopedExternalIds = radar.notificationChannelIds();
+        boolean restrictExternal = scopedExternalIds != null && !scopedExternalIds.isEmpty();
         List<NotificationChannelDocument> externalChannels = channelRepository
                 .findByUserIdAndEnabledTrueOrderByCreatedAtAsc(radar.userId())
                 .stream()
                 .filter(c -> !CHANNEL_IN_APP.equals(c.channelType()))
+                .filter(c -> !restrictExternal || scopedExternalIds.contains(c.channelConfigId()))
                 .toList();
 
         if (externalChannels.isEmpty()) {
@@ -217,7 +379,7 @@ public class RadarDigestService {
 
             ExternalNotificationDispatcher.DispatchResult result = dispatcher.dispatch(
                     channel,
-                    "【PulseHub 每日追踪简报】" + radar.name(),
+                    "【PulseHub 每日追踪简报】" + safeRadarName(radar.name()),
                     messageText,
                     "encrypted target decrypt failed",
                     "missing encrypted target"
@@ -284,7 +446,16 @@ public class RadarDigestService {
             RadarRuleDocument.RadarDigestSnapshot snapshot,
             boolean cached
     ) {
-        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(snapshot.summary())) {
+        return toDigestResponse(snapshot, cached, DynamicRulesSnapshot.EMPTY);
+    }
+
+    public static RadarDigestResponse toDigestResponse(
+            RadarRuleDocument.RadarDigestSnapshot snapshot,
+            boolean cached,
+            DynamicRulesSnapshot rules
+    ) {
+        DynamicRulesSnapshot effectiveRules = rules != null ? rules : DynamicRulesSnapshot.EMPTY;
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(snapshot.summary(), effectiveRules)) {
             return new RadarDigestResponse(
                     snapshot.digestId(),
                     "该简报涉及受限内容，暂不展示。",
@@ -299,7 +470,7 @@ public class RadarDigestService {
         List<RadarDigestKeyChangeDto> keyChanges = snapshot.keyChanges() == null
                 ? List.of()
                 : snapshot.keyChanges().stream()
-                        .filter(kc -> kc != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kc.fact()))
+                        .filter(kc -> kc != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kc.fact(), effectiveRules))
                         .map(kc -> new RadarDigestKeyChangeDto(
                                 BuiltInSensitiveWordGuard.sanitizeLeaderNames(kc.fact()),
                                 kc.eventId(),
@@ -316,7 +487,8 @@ public class RadarDigestService {
         List<CitationDto> citations = snapshot.citations() == null
                 ? List.of()
                 : snapshot.citations().stream()
-                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(c.title(), c.verbatimQuote()))
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                                effectiveRules, c.sourceName(), c.title(), c.verbatimQuote()))
                         .map(c -> {
                             String resolvedEventId = c.resolvedEventId();
                             if (resolvedEventId == null && c.citeId() != null) {
@@ -326,7 +498,7 @@ public class RadarDigestService {
                                     c.citeId(),
                                     c.articleId(),
                                     c.url(),
-                                    c.sourceName(),
+                                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.sourceName()),
                                     BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
                                     BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
                                     resolvedEventId
@@ -343,6 +515,79 @@ public class RadarDigestService {
                 cached,
                 snapshot.generatedAt()
         );
+    }
+
+    private static RadarDigestResponse sanitizeDigestResponse(
+            RadarDigestResponse response,
+            DynamicRulesSnapshot rules
+    ) {
+        if (response == null) {
+            return null;
+        }
+        DynamicRulesSnapshot effectiveRules = rules != null ? rules : DynamicRulesSnapshot.EMPTY;
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(response.summary(), effectiveRules)) {
+            return new RadarDigestResponse(
+                    response.digestId(),
+                    "该简报涉及受限内容，暂不展示。",
+                    List.of(),
+                    List.of(),
+                    0,
+                    List.of(),
+                    response.cached(),
+                    response.generatedAt()
+            );
+        }
+        List<RadarDigestKeyChangeDto> keyChanges = response.keyChanges() == null
+                ? List.of()
+                : response.keyChanges().stream()
+                        .filter(kc -> kc != null && !BuiltInSensitiveWordGuard.hasHardBlockSignal(kc.fact(), effectiveRules))
+                        .map(kc -> new RadarDigestKeyChangeDto(
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(kc.fact()),
+                                kc.eventId(),
+                                kc.citeId()
+                        ))
+                        .toList();
+        List<CitationDto> citations = response.citations() == null
+                ? List.of()
+                : response.citations().stream()
+                        .filter(c -> c != null && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                                effectiveRules, c.sourceName(), c.title(), c.verbatimQuote()))
+                        .map(c -> new CitationDto(
+                                c.citeId(),
+                                c.articleId(),
+                                c.url(),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.sourceName()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.title()),
+                                BuiltInSensitiveWordGuard.sanitizeLeaderNames(c.verbatimQuote()),
+                                c.eventId()
+                        ))
+                        .toList();
+        return new RadarDigestResponse(
+                response.digestId(),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(response.summary()),
+                keyChanges,
+                citations,
+                response.coveredEventCount(),
+                response.sourceEventIds() != null ? response.sourceEventIds() : List.of(),
+                response.cached(),
+                response.generatedAt()
+        );
+    }
+
+    private DynamicRulesSnapshot dynamicRules() {
+        return complianceLexiconService != null
+                ? complianceLexiconService.getDynamicRulesSnapshot()
+                : DynamicRulesSnapshot.EMPTY;
+    }
+
+    private String safeRadarName(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            return "追踪主题";
+        }
+        if (BuiltInSensitiveWordGuard.hasHardBlockSignal(rawName, dynamicRules())) {
+            return "追踪主题";
+        }
+        return BuiltInSensitiveWordGuard.sanitizeLeaderNames(rawName);
     }
 
     private RadarRuleDocument requireOwnedRadar(String userId, String radarId) {
@@ -393,7 +638,7 @@ public class RadarDigestService {
     private String formatDigestMessage(RadarRuleDocument radar, RadarDigestResponse digest) {
         StringBuilder sb = new StringBuilder();
         sb.append("【PulseHub 脉络智汇 · 每日追踪简报】\n");
-        sb.append("追踪主题：").append(radar.name()).append("\n");
+        sb.append("追踪主题：").append(safeRadarName(radar.name())).append("\n");
         String cleanSummary = EditorialTextUtils.stripInlineCitations(digest.summary());
         if (cleanSummary != null && !cleanSummary.isBlank()) {
             sb.append("简报摘要：").append(cleanSummary).append("\n");

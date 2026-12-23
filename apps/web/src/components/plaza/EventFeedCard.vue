@@ -13,17 +13,22 @@ const props = withDefaults(
     hasCover: boolean;
     trackedRadarId?: string | null;
     tracking?: boolean;
+    saved?: boolean;
+    savingBookmark?: boolean;
   }>(),
   {
     featured: false,
     trackedRadarId: null,
     tracking: false,
+    saved: false,
+    savingBookmark: false,
   },
 );
 
 const emit = defineEmits<{
   coverFailed: [item: EventListItem];
   track: [item: EventListItem];
+  toggleSave: [item: EventListItem];
 }>();
 
 const channelsStore = useChannelsStore();
@@ -118,10 +123,25 @@ const sourceSlice = computed(() => {
         <span class="text-[var(--ph-text-muted)]"
           >{{ item.distinct_sources }} 家媒体 · {{ item.article_count }} 篇报道</span
         >
+        <button
+          type="button"
+          :disabled="savingBookmark"
+          :aria-pressed="saved"
+          :data-testid="`bookmark-btn-${item.event_id}`"
+          :class="[
+            'inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
+            saved
+              ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+              : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+          ]"
+          @click="emit('toggleSave', item)"
+        >
+          {{ saved ? '已收藏' : '收藏' }}
+        </button>
         <RouterLink
           v-if="trackedRadarId"
           :to="`/radars/${encodeURIComponent(trackedRadarId)}`"
-          class="inline-flex items-center gap-1 rounded-lg bg-[var(--ph-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ph-accent)] hover:underline"
+          class="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-[var(--ph-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--ph-accent)] hover:underline"
         >
           已追踪 · 追踪台 →
         </RouterLink>
@@ -129,7 +149,7 @@ const sourceSlice = computed(() => {
           v-else
           type="button"
           :disabled="tracking"
-          class="inline-flex items-center gap-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
+          class="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--ph-border)] bg-[var(--ph-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
           @click="emit('track', item)"
         >
           {{ tracking ? '加入中…' : '+ 持续追踪' }}
@@ -205,14 +225,29 @@ const sourceSlice = computed(() => {
         </span>
       </div>
 
-      <div class="flex items-center gap-2.5">
+      <div class="flex flex-wrap items-center gap-2">
         <span class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
           {{ item.distinct_sources }} 家媒体 · {{ item.article_count }} 篇
         </span>
+        <button
+          type="button"
+          :disabled="savingBookmark"
+          :aria-pressed="saved"
+          :data-testid="`bookmark-btn-${item.event_id}`"
+          :class="[
+            'inline-flex min-h-[28px] items-center rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
+            saved
+              ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+              : 'border-[var(--ph-border)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+          ]"
+          @click="emit('toggleSave', item)"
+        >
+          {{ saved ? '已收藏' : '收藏' }}
+        </button>
         <RouterLink
           v-if="trackedRadarId"
           :to="`/radars/${encodeURIComponent(trackedRadarId)}`"
-          class="rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ph-accent)] hover:underline"
+          class="inline-flex min-h-[28px] items-center rounded-md bg-[var(--ph-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--ph-accent)] hover:underline"
         >
           已追踪 →
         </RouterLink>
@@ -220,7 +255,7 @@ const sourceSlice = computed(() => {
           v-else
           type="button"
           :disabled="tracking"
-          class="rounded-md border border-[var(--ph-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
+          class="inline-flex min-h-[28px] items-center rounded-md border border-[var(--ph-border)] px-2.5 py-1 text-xs font-medium text-[var(--ph-text-secondary)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:opacity-50"
           @click="emit('track', item)"
         >
           {{ tracking ? '加入中…' : '+ 持续追踪' }}

@@ -9,6 +9,8 @@ public enum ErrorCode {
     OK(0, HttpStatus.OK, "ok"),
     BAD_REQUEST(40001, HttpStatus.BAD_REQUEST, "invalid request"),
     NO_PASSED_EVENTS(40005, HttpStatus.BAD_REQUEST, "no passed events available for analysis"),
+    CONTENT_MODERATION_BLOCKED(40006, HttpStatus.BAD_REQUEST, "内容包含受限或违规词汇，请修改后重试"),
+    RADAR_RULE_EMPTY(40007, HttpStatus.BAD_REQUEST, "请至少填写关注对象、补充关键词或关注方向中的一项"),
     UNAUTHORIZED(40101, HttpStatus.UNAUTHORIZED, "unauthorized"),
     FORBIDDEN(40301, HttpStatus.FORBIDDEN, "forbidden"),
     QUOTA_EXCEEDED(40302, HttpStatus.FORBIDDEN, "quota exceeded"),

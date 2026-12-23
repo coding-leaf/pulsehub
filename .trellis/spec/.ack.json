@@ -9,9 +9,9 @@
     }
   },
   ".trellis/spec/frontend/design-system.md": {
-    "specHash": "c170f2f59ef8388b7a957f895b3f0771",
+    "specHash": "46f2e7544ce913648e5fd80e5a226682",
     "files": {
-      "apps/web/src/style.css": "00cb04326c9ebfd4fe72547821588f73"
+      "apps/web/src/style.css": "f52889eaf1fdbc2c9781d3ad9158c385"
     }
   }
 }

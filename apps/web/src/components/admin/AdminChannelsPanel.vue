@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import PhDialog from '@/components/common/PhDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { createAdminChannel, fetchAdminChannels, updateAdminChannel } from '@/services/admin';
 import type { AdminChannelItem } from '@/types/admin';
@@ -229,19 +230,8 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-function handleKeydown(ev: KeyboardEvent): void {
-  if (ev.key === 'Escape' && modalOpen.value && !submitting.value) {
-    closeModal();
-  }
-}
-
 onMounted(() => {
-  window.addEventListener('keydown', handleKeydown);
   void loadChannels();
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown);
 });
 
 defineExpose({ reload });
@@ -310,7 +300,7 @@ defineExpose({ reload });
           </button>
           <button
             type="button"
-            class="rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+            class="rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)]"
             @click="openCreateModal"
           >
             新建频道
@@ -484,15 +474,14 @@ defineExpose({ reload });
     </section>
 
     <!-- Create / Edit Channel Modal -->
-    <div
-      v-if="modalOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="admin-channel-modal-title"
-      @click.self="closeModal"
+    <PhDialog
+      :open="modalOpen"
+      mode="modal"
+      labelled-by="admin-channel-modal-title"
+      :disabled-close="submitting"
+      panel-class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl"
+      @close="closeModal"
     >
-      <div class="ph-card w-full max-w-md rounded-2xl p-6 shadow-xl">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3
@@ -534,7 +523,7 @@ defineExpose({ reload });
               spellcheck="false"
               :disabled="modalMode === 'edit' || submitting"
               placeholder="如 macro_energy（小写字母开头，含数字/下划线）"
-              class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 font-mono text-xs text-[var(--ph-text)] placeholder:font-sans placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono text-xs placeholder:font-sans placeholder:text-[var(--ph-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
               @input="enforceLockedPolicy"
             />
           </div>
@@ -554,7 +543,7 @@ defineExpose({ reload });
                 maxlength="40"
                 :disabled="submitting"
                 placeholder="如 能源与大宗"
-                class="mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input mt-1.5 w-full rounded-xl px-3 py-2 text-xs placeholder:text-[var(--ph-text-muted)]"
               />
             </div>
 
@@ -573,7 +562,7 @@ defineExpose({ reload });
                 min="0"
                 max="999"
                 :disabled="submitting"
-                class="ph-tabular mt-1.5 w-full rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] focus:border-[var(--ph-accent)] focus:outline-none"
+                class="ph-input ph-tabular mt-1.5 w-full rounded-xl px-3 py-2 text-xs"
               />
             </div>
           </div>
@@ -597,7 +586,7 @@ defineExpose({ reload });
               maxlength="200"
               :disabled="submitting"
               placeholder="简要说明该频道覆盖的新闻范围（最多 200 字）"
-              class="mt-1.5 w-full resize-none rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3 py-2 text-xs text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none"
+              class="ph-input mt-1.5 w-full resize-none rounded-xl px-3 py-2 text-xs placeholder:text-[var(--ph-text-muted)]"
             />
           </div>
 
@@ -689,13 +678,12 @@ defineExpose({ reload });
             <button
               type="submit"
               :disabled="submitting"
-              class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-55 dark:text-[#0f1414]"
+              class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:opacity-55"
             >
               {{ submitting ? '保存中...' : modalMode === 'create' ? '确认新建' : '保存修改' }}
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </PhDialog>
   </div>
 </template>

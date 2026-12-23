@@ -9,7 +9,7 @@ import { useCitationHighlight } from '@/composables/useCitationHighlight';
 import { ApiError, formatApiErrorMessage } from '@/services/api';
 import { askInCorpusQa, fetchQaHistory } from '@/services/qa';
 import { useAuthStore } from '@/stores/auth';
-import type { QaAskPayload, QaScopeType } from '@/types/qa';
+import type { QaAskPayload, QaScopeType, QaTurn } from '@/types/qa';
 import { buildCitationIndex, extractCitedIds, lookupCitation } from '@/utils/citations';
 import { formatDateTime, formatRelativeTime } from '@/utils/format';
 
@@ -45,6 +45,7 @@ const loading = ref(false);
 const validationError = ref<string | null>(null);
 const requestError = ref<{ text: string; needsLogin?: boolean } | null>(null);
 const result = ref<QaAskPayload | null>(null);
+const sessionTurns = ref<QaTurn[]>([]);
 const historyItems = ref<QaAskPayload[]>([]);
 const historyLoading = ref(false);
 const citationsOpen = ref(true);
@@ -128,8 +129,15 @@ async function submitQuestion(rawQuestion?: string): Promise<void> {
       question: candidate,
       scope_type: props.scopeType,
       scope_id: props.scopeId ?? null,
+      history: sessionTurns.value.slice(-5),
     });
     result.value = payload;
+    if (payload.safety_status !== 'refused') {
+      sessionTurns.value = [
+        ...sessionTurns.value,
+        { question: payload.question, answer: payload.answer },
+      ].slice(-5);
+    }
     citationsOpen.value = payload.citations.length > 0;
     historyItems.value = [
       payload,
@@ -188,9 +196,19 @@ function selectHistoryItem(item: QaAskPayload): void {
   citationsOpen.value = item.citations.length > 0;
 }
 
+function resetConversation(): void {
+  sessionTurns.value = [];
+  result.value = null;
+  questionInput.value = '';
+  validationError.value = null;
+  requestError.value = null;
+  clearCiteHighlight();
+}
+
 watch(
   () => [props.scopeType, props.scopeId] as const,
   () => {
+    sessionTurns.value = [];
     result.value = null;
     validationError.value = null;
     requestError.value = null;
@@ -228,11 +246,22 @@ watch(
           基于站内收录报道回答 · 每条结论可直达原文
         </p>
       </div>
-      <span
-        class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]"
-      >
-        {{ scopeBadgeLabel }}
-      </span>
+      <div class="flex items-center gap-2">
+        <button
+          v-if="sessionTurns.length > 0"
+          type="button"
+          data-testid="qa-new-conversation-btn"
+          class="rounded-md border border-[var(--ph-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+          @click="resetConversation"
+        >
+          新对话
+        </button>
+        <span
+          class="shrink-0 rounded-md bg-[var(--ph-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ph-accent)]"
+        >
+          {{ scopeBadgeLabel }}
+        </span>
+      </div>
     </div>
 
     <!-- Unauthenticated Inline Prompt -->
@@ -245,7 +274,7 @@ watch(
       </p>
       <RouterLink
         :to="loginRedirectLocation"
-        class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+        class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--ph-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)]"
       >
         <span>登录后提问</span>
         <span aria-hidden="true">→</span>
@@ -263,12 +292,12 @@ watch(
           maxlength="300"
           :disabled="loading"
           :placeholder="placeholder"
-          class="min-w-0 flex-1 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-bg)] px-3.5 py-2.5 text-sm text-[var(--ph-text)] placeholder:text-[var(--ph-text-muted)] focus:border-[var(--ph-accent)] focus:outline-none disabled:opacity-60"
+          class="ph-input min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-sm placeholder:text-[var(--ph-text-muted)] disabled:opacity-60"
         />
         <button
           type="submit"
           :disabled="loading"
-          class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60 dark:text-[#0f1414]"
+          class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--ph-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           <span>{{ loading ? '整理回答中…' : '提问' }}</span>
         </button>
@@ -289,6 +318,25 @@ watch(
         </button>
       </div>
     </form>
+
+    <!-- Active Multi-Turn Thread Preview -->
+    <div
+      v-if="sessionTurns.length > 1"
+      data-testid="qa-conversation-thread"
+      class="mt-3.5 space-y-2 border-t border-[var(--ph-border)] pt-3"
+    >
+      <p class="text-[11px] font-medium text-[var(--ph-text-muted)]">
+        当前对话上下文（{{ sessionTurns.length }} 轮）
+      </p>
+      <div
+        v-for="(turn, idx) in sessionTurns.slice(0, -1)"
+        :key="`turn-${idx}`"
+        class="space-y-1 rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3 py-2 text-xs"
+      >
+        <p class="font-medium text-[var(--ph-text)]">问：{{ turn.question }}</p>
+        <p class="line-clamp-2 text-[var(--ph-text-secondary)]">答：{{ turn.answer }}</p>
+      </div>
+    </div>
 
     <!-- Recent Q&A History Strip -->
     <div
@@ -337,7 +385,7 @@ watch(
       <RouterLink
         v-if="requestError.needsLogin"
         :to="loginRedirectLocation"
-        class="shrink-0 rounded-lg bg-[var(--ph-accent)] px-3 py-1 font-semibold text-white hover:bg-[var(--ph-accent-hover)] dark:text-[#0f1414]"
+        class="shrink-0 rounded-lg bg-[var(--ph-accent)] px-3 py-1 font-semibold text-[var(--ph-on-accent)] hover:bg-[var(--ph-accent-hover)]"
       >
         前往登录
       </RouterLink>

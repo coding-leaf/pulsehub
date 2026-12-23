@@ -16,6 +16,7 @@ import com.pulsehub.api.api.dto.SendEmailCodeRequest;
 import com.pulsehub.api.api.dto.SendEmailCodeResponse;
 import com.pulsehub.api.api.dto.UpdateProfileRequest;
 import com.pulsehub.api.api.dto.UserProfileResponse;
+import com.pulsehub.api.common.BuiltInSensitiveWordGuard;
 import com.pulsehub.api.common.ErrorCode;
 import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.config.PulseHubProperties;
@@ -41,6 +42,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -65,7 +68,45 @@ public class AuthService {
     private final LoginLockoutService loginLockoutService;
     private final TurnstileVerifier turnstileVerifier;
     private final MailSender mailSender;
+    private final ComplianceLexiconService complianceLexiconService;
     private final SecureRandom secureRandom = new SecureRandom();
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            NotificationChannelRepository notificationChannelRepository,
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            PasswordHasher passwordHasher,
+            JwtTokenProvider jwtTokenProvider,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            AuthOtpService authOtpService,
+            AuthSessionService authSessionService,
+            LoginLockoutService loginLockoutService,
+            TurnstileVerifier turnstileVerifier,
+            MailSender mailSender,
+            ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider
+    ) {
+        this(
+                userRepository,
+                notificationChannelRepository,
+                radarRuleRepository,
+                deliveryLogRepository,
+                passwordHasher,
+                jwtTokenProvider,
+                quotaService,
+                rateLimiter,
+                properties,
+                authOtpService,
+                authSessionService,
+                loginLockoutService,
+                turnstileVerifier,
+                mailSender,
+                complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null
+        );
+    }
 
     public AuthService(
             UserRepository userRepository,
@@ -83,6 +124,42 @@ public class AuthService {
             TurnstileVerifier turnstileVerifier,
             MailSender mailSender
     ) {
+        this(
+                userRepository,
+                notificationChannelRepository,
+                radarRuleRepository,
+                deliveryLogRepository,
+                passwordHasher,
+                jwtTokenProvider,
+                quotaService,
+                rateLimiter,
+                properties,
+                authOtpService,
+                authSessionService,
+                loginLockoutService,
+                turnstileVerifier,
+                mailSender,
+                (ComplianceLexiconService) null
+        );
+    }
+
+    public AuthService(
+            UserRepository userRepository,
+            NotificationChannelRepository notificationChannelRepository,
+            RadarRuleRepository radarRuleRepository,
+            DeliveryLogRepository deliveryLogRepository,
+            PasswordHasher passwordHasher,
+            JwtTokenProvider jwtTokenProvider,
+            QuotaService quotaService,
+            SlidingWindowRateLimiter rateLimiter,
+            PulseHubProperties properties,
+            AuthOtpService authOtpService,
+            AuthSessionService authSessionService,
+            LoginLockoutService loginLockoutService,
+            TurnstileVerifier turnstileVerifier,
+            MailSender mailSender,
+            ComplianceLexiconService complianceLexiconService
+    ) {
         this.userRepository = userRepository;
         this.notificationChannelRepository = notificationChannelRepository;
         this.radarRuleRepository = radarRuleRepository;
@@ -97,6 +174,7 @@ public class AuthService {
         this.loginLockoutService = loginLockoutService;
         this.turnstileVerifier = turnstileVerifier;
         this.mailSender = mailSender;
+        this.complianceLexiconService = complianceLexiconService;
     }
 
     public AuthConfigResponse getAuthConfig() {
@@ -171,6 +249,8 @@ public class AuthService {
         validatePasswordComplexity(request.password());
 
         String email = normalizeEmail(request.email());
+        String displayName = resolveDisplayName(request.displayName(), email);
+        assertDisplayNameAllowed(displayName);
         if (userRepository.findByEmail(email).isPresent()) {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "email already registered");
         }
@@ -179,7 +259,6 @@ public class AuthService {
 
         Instant now = Instant.now();
         String userId = "usr_" + generateHexToken(12);
-        String displayName = resolveDisplayName(request.displayName(), email);
         UserDocument user = new UserDocument(
                 null,
                 userId,
@@ -297,6 +376,7 @@ public class AuthService {
         if (trimmed.isEmpty() || trimmed.length() > 40) {
             throw new PulseHubException(ErrorCode.BAD_REQUEST, "display_name must be between 1 and 40 characters");
         }
+        assertDisplayNameAllowed(trimmed);
 
         UserDocument existing = userRepository.findByUserId(principal.userId())
                 .filter(u -> "active".equals(u.status()))
@@ -396,6 +476,20 @@ public class AuthService {
                 ErrorCode.BAD_REQUEST,
                 "password must be 8-72 characters and include at least one letter and one digit"
         );
+    }
+
+    private void assertDisplayNameAllowed(String displayName) {
+        if (displayName == null || displayName.isBlank()) {
+            return;
+        }
+        if (complianceLexiconService != null) {
+            complianceLexiconService.assertTextAllowed(displayName, "昵称");
+        } else if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(displayName)) {
+            throw new PulseHubException(
+                    ErrorCode.CONTENT_MODERATION_BLOCKED,
+                    "输入内容「昵称」包含受限或违规词汇，请修改后重试"
+            );
+        }
     }
 
     private static String normalizeEmail(String raw) {

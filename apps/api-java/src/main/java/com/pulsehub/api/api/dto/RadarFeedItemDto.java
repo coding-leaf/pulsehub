@@ -22,6 +22,35 @@ public record RadarFeedItemDto(
         @JsonProperty("matched_terms") List<String> matchedTerms,
         @JsonProperty("is_new") boolean isNew,
         @JsonProperty("matched_at") Instant matchedAt,
-        @JsonProperty("published_at") Instant publishedAt
+        @JsonProperty("published_at") Instant publishedAt,
+        @JsonProperty("alert_type") String alertType,
+        @JsonProperty("alert_reason") String alertReason
 ) {
+
+    /**
+     * Backward-compatible 15-arg constructor for pre-Slice-4 callers and tests.
+     */
+    public RadarFeedItemDto(
+            String deliveryId,
+            String eventId,
+            String title,
+            String summaryLead,
+            String coverImageUrl,
+            String channelKey,
+            List<String> sourceNames,
+            int articleCount,
+            int distinctSources,
+            double heatScore,
+            double matchScore,
+            List<String> matchedTerms,
+            boolean isNew,
+            Instant matchedAt,
+            Instant publishedAt
+    ) {
+        this(
+                deliveryId, eventId, title, summaryLead, coverImageUrl, channelKey,
+                sourceNames, articleCount, distinctSources, heatScore, matchScore,
+                matchedTerms, isNew, matchedAt, publishedAt, "new_match", null
+        );
+    }
 }

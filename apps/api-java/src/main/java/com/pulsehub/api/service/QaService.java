@@ -14,6 +14,7 @@ import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.QaLogDocument;
 import com.pulsehub.api.domain.RadarRuleDocument;
 import com.pulsehub.api.domain.SafetyStatus;
+import com.pulsehub.api.domain.SavedEventDocument;
 import com.pulsehub.api.messaging.AiRpcClient;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
@@ -22,6 +23,7 @@ import com.pulsehub.api.ratelimit.SlidingWindowRateLimiter;
 import com.pulsehub.api.repository.EventRepository;
 import com.pulsehub.api.repository.QaLogRepository;
 import com.pulsehub.api.repository.RadarRuleRepository;
+import com.pulsehub.api.repository.SavedEventRepository;
 import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -36,7 +38,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 /**
- * Orchestrates In-Corpus Cited AI Q&A across global, channel, event, and radar scopes.
+ * Orchestrates In-Corpus Cited AI Q&A across global, channel, event, radar, and library scopes.
  * Enforces Fail-Closed pre-checks before rate limiting, quota consumption, and RPC dispatch.
  */
 @Service
@@ -45,9 +47,12 @@ public class QaService {
     private static final int MIN_QUESTION_LEN = 2;
     private static final int MAX_QUESTION_LEN = 300;
     private static final int MAX_RADAR_CONTEXT_EVENTS = 20;
+    private static final int MAX_LIBRARY_CONTEXT_EVENTS = 30;
+    private static final int MAX_LIBRARY_SCOPE_ID_LEN = 40;
+    private static final String LIBRARY_SCOPE_ALL = "all";
     private static final int DEFAULT_HISTORY_LIMIT = 10;
     private static final int MAX_HISTORY_LIMIT = 20;
-    private static final Set<String> VALID_SCOPES = Set.of("global", "channel", "event", "radar");
+    private static final Set<String> VALID_SCOPES = Set.of("global", "channel", "event", "radar", "library");
 
     private final EventRepository eventRepository;
     private final RadarRuleRepository radarRuleRepository;
@@ -58,6 +63,7 @@ public class QaService {
     private final AiRpcClient aiRpcClient;
     private final ComplianceLexiconService complianceLexiconService;
     private final EffectivePlanService effectivePlanService;
+    private final SavedEventRepository savedEventRepository;
 
     @Autowired
     public QaService(
@@ -69,7 +75,8 @@ public class QaService {
             QuotaService quotaService,
             AiRpcClient aiRpcClient,
             ObjectProvider<ComplianceLexiconService> complianceLexiconServiceProvider,
-            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider,
+            ObjectProvider<SavedEventRepository> savedEventRepositoryProvider
     ) {
         this(
                 eventRepository,
@@ -80,7 +87,8 @@ public class QaService {
                 quotaService,
                 aiRpcClient,
                 complianceLexiconServiceProvider != null ? complianceLexiconServiceProvider.getIfAvailable() : null,
-                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null
+                effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null,
+                savedEventRepositoryProvider != null ? savedEventRepositoryProvider.getIfAvailable() : null
         );
     }
 
@@ -102,7 +110,8 @@ public class QaService {
                 quotaService,
                 aiRpcClient,
                 (ComplianceLexiconService) null,
-                (EffectivePlanService) null
+                (EffectivePlanService) null,
+                (SavedEventRepository) null
         );
     }
 
@@ -125,6 +134,7 @@ public class QaService {
                 quotaService,
                 aiRpcClient,
                 complianceLexiconService,
+                null,
                 null
         );
     }
@@ -140,6 +150,32 @@ public class QaService {
             ComplianceLexiconService complianceLexiconService,
             EffectivePlanService effectivePlanService
     ) {
+        this(
+                eventRepository,
+                radarRuleRepository,
+                qaLogRepository,
+                radarWorkspaceService,
+                rateLimiter,
+                quotaService,
+                aiRpcClient,
+                complianceLexiconService,
+                effectivePlanService,
+                null
+        );
+    }
+
+    public QaService(
+            EventRepository eventRepository,
+            RadarRuleRepository radarRuleRepository,
+            QaLogRepository qaLogRepository,
+            RadarWorkspaceService radarWorkspaceService,
+            SlidingWindowRateLimiter rateLimiter,
+            QuotaService quotaService,
+            AiRpcClient aiRpcClient,
+            ComplianceLexiconService complianceLexiconService,
+            EffectivePlanService effectivePlanService,
+            SavedEventRepository savedEventRepository
+    ) {
         this.eventRepository = eventRepository;
         this.radarRuleRepository = radarRuleRepository;
         this.qaLogRepository = qaLogRepository;
@@ -149,6 +185,7 @@ public class QaService {
         this.aiRpcClient = aiRpcClient;
         this.complianceLexiconService = complianceLexiconService;
         this.effectivePlanService = effectivePlanService;
+        this.savedEventRepository = savedEventRepository;
     }
 
     public QaAskResponse ask(AuthenticatedUser user, QaAskRequest request) {
@@ -197,7 +234,7 @@ public class QaService {
         if (!VALID_SCOPES.contains(scopeType)) {
             throw new PulseHubException(
                     ErrorCode.BAD_REQUEST,
-                    "scope_type must be one of: global, channel, event, radar"
+                    "scope_type must be one of: global, channel, event, radar, library"
             );
         }
 
@@ -233,6 +270,46 @@ public class QaService {
                         .orElseThrow(() -> new PulseHubException(ErrorCode.NOT_FOUND, "radar not found"));
                 radarEventIds = radarWorkspaceService
                         .resolvePassedRadarEventIds(user.userId(), radar, MAX_RADAR_CONTEXT_EVENTS);
+            }
+            case "library" -> {
+                scopeId = normalizeLibraryScopeId(scopeId);
+                if (!LIBRARY_SCOPE_ALL.equals(scopeId)) {
+                    if (scopeId.length() > MAX_LIBRARY_SCOPE_ID_LEN) {
+                        throw new PulseHubException(
+                                ErrorCode.BAD_REQUEST,
+                                "scope_id must be at most " + MAX_LIBRARY_SCOPE_ID_LEN + " characters for library scope"
+                        );
+                    }
+                    if (BuiltInSensitiveWordGuard.hasUserInputBlockedSignal(scopeId, rules)) {
+                        return new QaAskResponse(
+                                "qa_refused_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                                scopeType,
+                                null,
+                                "",
+                                "该分组名称涉及受限内容，无法基于该范围回答。",
+                                List.of(),
+                                List.of(),
+                                false,
+                                "refused",
+                                Instant.now()
+                        );
+                    }
+                }
+                radarEventIds = resolvePassedLibraryEventIds(user.userId(), scopeId, rules);
+                if (radarEventIds.isEmpty()) {
+                    return new QaAskResponse(
+                            "qa_empty_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                            scopeType,
+                            scopeId,
+                            BuiltInSensitiveWordGuard.sanitizeLeaderNames(question),
+                            "当前情报库暂无可供问答的已审校收藏事件，请先收藏事件后再提问。",
+                            List.of(),
+                            List.of(),
+                            true,
+                            SafetyStatus.PASSED.getValue(),
+                            Instant.now()
+                    );
+                }
             }
             default -> throw new PulseHubException(ErrorCode.BAD_REQUEST, "unsupported scope_type");
         }
@@ -351,10 +428,14 @@ public class QaService {
         if (!VALID_SCOPES.contains(normalizedScope)) {
             throw new PulseHubException(
                     ErrorCode.BAD_REQUEST,
-                    "scope_type must be one of: global, channel, event, radar"
+                    "scope_type must be one of: global, channel, event, radar, library"
             );
         }
-        String normalizedScopeId = "global".equals(normalizedScope) ? null : normalizeBlankToNull(scopeId);
+        String normalizedScopeId = switch (normalizedScope) {
+            case "global" -> null;
+            case "library" -> normalizeLibraryScopeId(scopeId);
+            default -> normalizeBlankToNull(scopeId);
+        };
         int clampedLimit = limit <= 0 ? DEFAULT_HISTORY_LIMIT : Math.min(limit, MAX_HISTORY_LIMIT);
         PageRequest pageable = PageRequest.of(0, clampedLimit);
 
@@ -615,6 +696,75 @@ public class QaService {
                 response.safetyStatus(),
                 response.createdAt()
         );
+    }
+
+    private List<String> resolvePassedLibraryEventIds(
+            String userId,
+            String scopeId,
+            DynamicRulesSnapshot rules
+    ) {
+        if (savedEventRepository == null) {
+            return List.of();
+        }
+        List<SavedEventDocument> savedDocs =
+                savedEventRepository.findByUserIdOrderByPinnedDescUpdatedAtDesc(userId);
+        if (savedDocs == null || savedDocs.isEmpty()) {
+            return List.of();
+        }
+        LinkedHashSet<String> candidateIds = new LinkedHashSet<>();
+        for (SavedEventDocument doc : savedDocs) {
+            if (doc == null || doc.eventId() == null || doc.eventId().isBlank()) {
+                continue;
+            }
+            String resolvedFolder = (doc.folder() == null || doc.folder().isBlank())
+                    ? SavedEventDocument.DEFAULT_FOLDER
+                    : doc.folder().trim();
+            if (!LIBRARY_SCOPE_ALL.equals(scopeId) && !scopeId.equals(resolvedFolder)) {
+                continue;
+            }
+            candidateIds.add(doc.eventId().trim());
+        }
+        if (candidateIds.isEmpty()) {
+            return List.of();
+        }
+        List<EventDocument> passedDocs = eventRepository.findByEventIdInAndSafetyStatus(
+                candidateIds,
+                SafetyStatus.PASSED.getValue()
+        );
+        if (passedDocs == null || passedDocs.isEmpty()) {
+            return List.of();
+        }
+        Set<String> verifiedPassedIds = new LinkedHashSet<>();
+        for (EventDocument event : passedDocs) {
+            if (event == null || event.eventId() == null || event.eventId().isBlank()) {
+                continue;
+            }
+            if (!SafetyStatus.isPassed(event.safetyStatus())) {
+                continue;
+            }
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, event.title(), event.summaryLead())) {
+                continue;
+            }
+            verifiedPassedIds.add(event.eventId().trim());
+        }
+        List<String> ordered = new ArrayList<>(Math.min(candidateIds.size(), MAX_LIBRARY_CONTEXT_EVENTS));
+        for (String id : candidateIds) {
+            if (verifiedPassedIds.contains(id)) {
+                ordered.add(id);
+                if (ordered.size() >= MAX_LIBRARY_CONTEXT_EVENTS) {
+                    break;
+                }
+            }
+        }
+        return List.copyOf(ordered);
+    }
+
+    private static String normalizeLibraryScopeId(String value) {
+        String trimmed = normalizeBlankToNull(value);
+        if (trimmed == null || LIBRARY_SCOPE_ALL.equalsIgnoreCase(trimmed)) {
+            return LIBRARY_SCOPE_ALL;
+        }
+        return trimmed;
     }
 
     private static String normalizeBlankToNull(String value) {

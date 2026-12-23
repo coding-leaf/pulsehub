@@ -84,7 +84,7 @@ class QaRequest(BaseModel):
     """Typed Q&A request payload aligned with contracts/redis-streams.md (v1.1)."""
 
     user_id: str
-    scope_type: Literal["global", "channel", "event", "radar"]
+    scope_type: Literal["global", "channel", "event", "radar", "library"]
     scope_id: str | None = None
     question: str
     channel_key: str | None = None
@@ -184,26 +184,50 @@ def _load_radar_scope_articles(
     request: QaRequest,
     embedder: Embedder | None,
 ) -> list[dict[str, Any]]:
-    event_ids = [str(eid).strip() for eid in request.radar_event_ids if str(eid).strip()]
-    if not event_ids:
+    raw_ids = [str(eid).strip() for eid in request.radar_event_ids if str(eid).strip()]
+    if not raw_ids:
         return []
-    articles = stores.mongo_store.list_passed_articles_for_clusters(event_ids, limit=32)
+
+    # Resolve event_id -> cluster_id (handles event_id != cluster_id) with Fail-Closed events check.
+    cluster_ids: list[str] = []
+    seen_cids: set[str] = set()
+    event_cache: dict[str, str | None] = {}
+    for eid in raw_ids:
+        ev = stores.events.find_one({"event_id": eid}) or stores.events.find_one(
+            {"cluster_id": eid}
+        )
+        if ev is not None and ev.get("safety_status") != "passed":
+            continue
+        cid = str((ev or {}).get("cluster_id") or eid).strip()
+        if not cid:
+            continue
+        if cid not in event_cache:
+            if ev is not None and str(ev.get("cluster_id") or "") == cid:
+                event_cache[cid] = ev.get("safety_status")
+            else:
+                ev_by_cid = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one(
+                    {"event_id": cid}
+                )
+                event_cache[cid] = ev_by_cid.get("safety_status") if ev_by_cid is not None else "passed"
+        if event_cache[cid] != "passed":
+            continue
+        if cid not in seen_cids:
+            seen_cids.add(cid)
+            cluster_ids.append(cid)
+
+    if not cluster_ids:
+        return []
+
+    articles = stores.mongo_store.list_passed_articles_for_clusters(cluster_ids, limit=32)
     if not articles:
         return []
 
-    # Exclude articles whose events doc exists and is not passed (double Fail-Closed).
-    passed_articles: list[dict[str, Any]] = []
-    event_cache: dict[str, str | None] = {}
-    for art in articles:
-        cid = str(art.get("cluster_id") or "")
-        if cid not in event_cache:
-            ev = stores.events.find_one({"cluster_id": cid}) or stores.events.find_one(
-                {"event_id": cid}
-            )
-            event_cache[cid] = ev.get("safety_status") if ev is not None else "passed"
-        if event_cache[cid] == "passed":
-            passed_articles.append(art)
-
+    # Double Fail-Closed: exclude articles whose parent events doc exists and is not passed.
+    passed_articles = [
+        art
+        for art in articles
+        if event_cache.get(str(art.get("cluster_id") or ""), "passed") == "passed"
+    ]
     if not passed_articles:
         return []
 
@@ -238,7 +262,7 @@ def _load_radar_scope_articles(
                         ranked.append(art)
                 return ranked[:MAX_QA_ARTICLES]
         except Exception as exc:
-            logger.warning("radar QA semantic ranking fallback to recency: %s", exc)
+            logger.warning("%s QA semantic ranking fallback to recency: %s", request.scope_type, exc)
 
     return passed_articles[:MAX_QA_ARTICLES]
 
@@ -443,7 +467,7 @@ def answer_question(
 
     if request.scope_type == "event":
         articles = _load_event_scope_articles(stores, request.scope_id or "")
-    elif request.scope_type == "radar":
+    elif request.scope_type in ("radar", "library"):
         articles = _load_radar_scope_articles(stores, settings, request, embedder)
     else:
         articles = _load_global_or_channel_articles(stores, settings, request, embedder)

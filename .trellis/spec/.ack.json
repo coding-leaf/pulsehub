@@ -5,7 +5,7 @@
       "apps/api-java/src/main/java/com/pulsehub/api/config/MongoIndexInitializer.java": "221e81da03f6f0dc3ee9ed182584664f",
       "apps/worker-py/src/pulsehub_worker/storage/stores.py": "eec32b7f44296e5198a9c2471247a586",
       "contracts/mongodb-schema.md": "33489ab793689aceb242bd035645b962",
-      "contracts/redis-streams.md": "616c5bbbefb6016a0dd103947f349896"
+      "contracts/redis-streams.md": "dfa717914ecb057ab194bdba4e0dde0d"
     }
   },
   ".trellis/spec/frontend/design-system.md": {

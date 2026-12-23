@@ -19,14 +19,34 @@ import {
 
 const MAX_SELECTED_EVENTS = 12;
 
-const props = defineProps<{
-  open: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    initialEventIds?: string[];
+  }>(),
+  {
+    initialEventIds: () => [],
+  },
+);
 
 const emit = defineEmits<{
   close: [];
   created: [report: ReportDetailResponse];
 }>();
+
+function normalizeInitialEventIds(ids?: string[]): string[] {
+  if (!ids || ids.length === 0) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of ids) {
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= MAX_SELECTED_EVENTS) break;
+  }
+  return result;
+}
 
 const channelsStore = useChannelsStore();
 
@@ -74,7 +94,13 @@ async function loadSources(): Promise<void> {
     if (!selectedRadarId.value && radarList.length > 0) {
       selectedRadarId.value = radarList[0]!.radar_id;
     }
-    if (libraryRes.items.length === 0 && radarList.length > 0) {
+    const preselected = normalizeInitialEventIds(props.initialEventIds);
+    if (preselected.length > 0) {
+      const savedIdSet = new Set(libraryRes.items.map((item) => item.event_id));
+      const matched = preselected.filter((id) => savedIdSet.has(id)).slice(0, MAX_SELECTED_EVENTS);
+      selectedEventIds.value = new Set(matched);
+      sourceMode.value = 'events';
+    } else if (libraryRes.items.length === 0 && radarList.length > 0) {
       sourceMode.value = 'radar';
     }
   } catch (err) {
@@ -97,6 +123,7 @@ watch(
       void loadSources();
     }
   },
+  { immediate: true },
 );
 
 function handleModeChange(nextKey: string): void {
@@ -247,6 +274,7 @@ async function handleSubmit(): Promise<void> {
             >
               <input
                 type="checkbox"
+                :data-testid="`report-source-event-${item.event_id}`"
                 :checked="selectedEventIds.has(item.event_id)"
                 :disabled="
                   generating ||

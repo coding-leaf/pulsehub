@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
 import PaginationBar from '@/components/common/PaginationBar.vue';
 import PhStateCard from '@/components/common/PhStateCard.vue';
 import EventCompareModal from '@/components/library/EventCompareModal.vue';
 import LibraryEditModal from '@/components/library/LibraryEditModal.vue';
+import QaAskPanel from '@/components/QaAskPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
   deleteLibraryItem,
@@ -19,7 +21,9 @@ import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
 const PAGE_SIZE = 20;
+const MAX_REPORT_EVENTS = 12;
 
+const router = useRouter();
 const channelsStore = useChannelsStore();
 const libraryStore = useLibraryStore();
 
@@ -47,6 +51,7 @@ const confirmingDeleteId = ref<string | null>(null);
 const editModalOpen = ref(false);
 const editingItem = ref<SavedEventItem | null>(null);
 const compareModalOpen = ref(false);
+const qaOpen = ref(false);
 
 const selectedEventIds = computed(() =>
   items.value.filter((item) => selectedIds.value.has(item.saved_id)).map((item) => item.event_id),
@@ -61,6 +66,12 @@ const selectedEventTitles = computed(() =>
 const canCompare = computed(
   () => selectedEventIds.value.length >= 2 && selectedEventIds.value.length <= 5,
 );
+
+const canGenerateReport = computed(
+  () => selectedEventIds.value.length >= 1 && selectedEventIds.value.length <= MAX_REPORT_EVENTS,
+);
+
+const qaScopeId = computed(() => selectedFolder.value || 'all');
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
@@ -151,6 +162,17 @@ function toggleSelect(savedId: string): void {
 
 function clearSelection(): void {
   selectedIds.value = new Set();
+}
+
+function handleGenerateReport(): void {
+  if (!canGenerateReport.value) return;
+  void router.push({
+    path: '/reports',
+    query: {
+      create: '1',
+      eventIds: selectedEventIds.value.join(','),
+    },
+  });
 }
 
 function openEditModal(item: SavedEventItem): void {
@@ -251,6 +273,21 @@ onMounted(() => {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="library-qa-toggle-btn"
+          :aria-expanded="qaOpen"
+          :class="[
+            'rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors',
+            qaOpen
+              ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
+              : 'border-[var(--ph-border-strong)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+          ]"
+          @click="qaOpen = !qaOpen"
+        >
+          情报库 AI 问答
+        </button>
+
         <RouterLink
           to="/reports"
           data-testid="goto-reports-link"
@@ -390,8 +427,30 @@ onMounted(() => {
       data-testid="library-batch-bar"
       class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-accent)]/35 bg-[var(--ph-accent-soft)] px-4 py-2.5 text-xs"
     >
-      <span class="font-medium text-[var(--ph-accent)]">已选择 {{ selectedCount }} 条情报</span>
       <div class="flex flex-wrap items-center gap-2">
+        <span class="font-medium text-[var(--ph-accent)]">已选择 {{ selectedCount }} 条情报</span>
+        <span
+          v-if="selectedEventIds.length > MAX_REPORT_EVENTS"
+          class="text-[var(--ph-warning)]"
+        >
+          单份研报最多选择 {{ MAX_REPORT_EVENTS }} 起事件
+        </span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="library-generate-report-btn"
+          :disabled="!canGenerateReport"
+          :title="
+            selectedEventIds.length > MAX_REPORT_EVENTS
+              ? `单份研报最多选择 ${MAX_REPORT_EVENTS} 起事件`
+              : undefined
+          "
+          class="rounded-lg border border-[var(--ph-accent)]/50 bg-[var(--ph-surface)] px-3 py-1 font-semibold text-[var(--ph-accent)] hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+          @click="handleGenerateReport"
+        >
+          生成专题研报 ({{ selectedEventIds.length }}/{{ MAX_REPORT_EVENTS }})
+        </button>
         <button
           type="button"
           data-testid="open-compare-btn"
@@ -418,6 +477,22 @@ onMounted(() => {
         </button>
       </div>
     </div>
+
+    <!-- Collapsible Library AI Q&A Panel -->
+    <QaAskPanel
+      v-if="qaOpen"
+      data-testid="library-qa-panel"
+      scope-type="library"
+      :scope-id="qaScopeId"
+      title="情报库 AI 问答"
+      placeholder="针对当前收藏事件提问，例如：这些事件有哪些共性进展？"
+      :starter-questions="[
+        '这些收藏事件有哪些共性进展？',
+        '目前披露了哪些关键数据或时间节点？',
+        '有哪些需要重点跟踪的后续信号？',
+      ]"
+      compact
+    />
 
     <!-- Loading Skeleton -->
     <div v-if="loading" class="space-y-3" aria-busy="true">

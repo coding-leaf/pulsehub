@@ -192,5 +192,49 @@ class QaAndWorkspaceControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items[0].qa_id").value("qa_hist_1"))
                 .andExpect(jsonPath("$.data.items[0].citations[0].event_id").value("evt_1"));
+
+        // Library scope history (default all + specific folder) + ask
+        doReturn(new QaAskResponse(
+                "qa_lib_ask", "library", "all", "收藏共性？", "共有两项共性 [A1-S1]。",
+                List.of(), List.of(), false, "passed", Instant.now()
+        )).when(qaService).ask(any(), any());
+        mockMvc.perform(post("/api/v1/qa/ask")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"question":"收藏共性？","scope_type":"library","scope_id":"all"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.qa_id").value("qa_lib_ask"))
+                .andExpect(jsonPath("$.data.scope_type").value("library"))
+                .andExpect(jsonPath("$.data.scope_id").value("all"));
+
+        when(qaService.listHistory(any(), eq("library"), eq("all"), eq(10)))
+                .thenReturn(List.of(new QaAskResponse(
+                        "qa_lib_all", "library", "all", "收藏共性？", "暂无更多补充。",
+                        List.of(), List.of(), true, "passed", Instant.now()
+                )));
+        mockMvc.perform(get("/api/v1/qa/history")
+                        .header("Authorization", "Bearer " + token)
+                        .param("scope_type", "library")
+                        .param("scope_id", "all"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].qa_id").value("qa_lib_all"))
+                .andExpect(jsonPath("$.data.items[0].scope_type").value("library"))
+                .andExpect(jsonPath("$.data.items[0].scope_id").value("all"));
+
+        when(qaService.listHistory(any(), eq("library"), eq("AI前沿"), eq(10)))
+                .thenReturn(List.of(new QaAskResponse(
+                        "qa_lib_folder", "library", "AI前沿", "AI进展？", "共有两项进展 [A1-S1]。",
+                        List.of(), List.of(), false, "passed", Instant.now()
+                )));
+        mockMvc.perform(get("/api/v1/qa/history")
+                        .header("Authorization", "Bearer " + token)
+                        .param("scope_type", "library")
+                        .param("scope_id", "AI前沿"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].qa_id").value("qa_lib_folder"))
+                .andExpect(jsonPath("$.data.items[0].scope_type").value("library"))
+                .andExpect(jsonPath("$.data.items[0].scope_id").value("AI前沿"));
     }
 }

@@ -1,6 +1,6 @@
 import type { CitationItem } from '@/types/events';
 
-export type QaScopeType = 'global' | 'channel' | 'event' | 'radar';
+export type QaScopeType = 'global' | 'channel' | 'event' | 'radar' | 'library';
 
 export type QaSafetyStatus = 'passed' | 'refused';
 

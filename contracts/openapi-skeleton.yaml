@@ -1210,7 +1210,7 @@ paths:
   /api/v1/qa/ask:
     post:
       tags: [QA]
-      summary: 库内有据 AI 追问（支持 global / channel / event / radar 四种作用域，仅检索 passed 语料）
+      summary: 库内有据 AI 追问（支持 global / channel / event / radar / library 五种作用域，仅检索 passed 语料）
       operationId: askInCorpusQa
       security:
         - BearerAuth: []
@@ -1241,11 +1241,12 @@ paths:
           required: false
           schema:
             type: string
-            enum: [global, channel, event, radar]
+            enum: [global, channel, event, radar, library]
             default: global
         - name: scope_id
           in: query
           required: false
+          description: 作用域 ID；当 scope_type 为 library 时，传 "all"（缺省/留空默认值）或具体收藏文件夹名
           schema:
             type: string
         - name: limit
@@ -4449,8 +4450,11 @@ components:
       required: [question, scope_type]
       properties:
         question: { type: string, minLength: 2, maxLength: 300 }
-        scope_type: { type: string, enum: [global, channel, event, radar] }
-        scope_id: { type: string, nullable: true }
+        scope_type: { type: string, enum: [global, channel, event, radar, library] }
+        scope_id:
+          type: string
+          nullable: true
+          description: 作用域 ID；当 scope_type 为 library 时，为 "all"（缺省/留空默认值）或具体收藏文件夹名
         history:
           type: array
           maxItems: 5
@@ -4468,8 +4472,11 @@ components:
       required: [qa_id, scope_type, question, answer, key_points, citations, insufficient_evidence, safety_status, created_at]
       properties:
         qa_id: { type: string }
-        scope_type: { type: string, enum: [global, channel, event, radar] }
-        scope_id: { type: string, nullable: true }
+        scope_type: { type: string, enum: [global, channel, event, radar, library] }
+        scope_id:
+          type: string
+          nullable: true
+          description: 作用域 ID；当 scope_type 为 library 时，为 "all" 或具体收藏文件夹名
         question: { type: string }
         answer: { type: string }
         key_points:

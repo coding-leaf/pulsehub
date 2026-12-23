@@ -418,4 +418,82 @@ describe('ReportsView async lifecycle', () => {
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(onCreated.mock.calls[0]?.[0]?.status).toBe('queued');
   });
+
+  it('opens ReportCreateDialog preselected from /reports?create=1&eventIds=... and cleans URL query', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [], page: 1, size: 20, total: 0 });
+      }
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope([{ key: 'ai_tech', label: 'AI 科技' }]);
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '事件一', channel_key: 'ai_tech', source_count: 5 },
+            },
+            {
+              saved_id: 'sav_2',
+              event_id: 'evt_2',
+              event: { title: '事件二', channel_key: 'ai_tech', source_count: 3 },
+            },
+            {
+              saved_id: 'sav_3',
+              event_id: 'evt_3',
+              event: { title: '事件三', channel_key: 'ai_tech', source_count: 2 },
+            },
+          ],
+          total: 3,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') {
+        return jsonEnvelope([]);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await mountReports('/reports?create=1&eventIds=evt_1,evt_missing,evt_2,evt_1');
+    // Vue Router 4 replace() settles asynchronously across >30 microtasks.
+    await flushMicrotasks();
+
+    // URL query cleaned so refresh won't re-open dialog
+    expect(router?.currentRoute.value.query.create).toBeUndefined();
+    expect(router?.currentRoute.value.query.eventIds).toBeUndefined();
+
+    // Dialog opened with matching saved events preselected (duplicates deduped, missing ignored)
+    const cb1 = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-source-event-evt_1"]',
+    );
+    const cb2 = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-source-event-evt_2"]',
+    );
+    const cb3 = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="report-source-event-evt_3"]',
+    );
+    expect(cb1?.checked).toBe(true);
+    expect(cb2?.checked).toBe(true);
+    expect(cb3?.checked).toBe(false);
+    expect(document.body.textContent).toContain('已选 2 / 12');
+
+    // Close dialog and manually reopen -> selection cleared
+    const closeBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '取消',
+    );
+    closeBtn?.click();
+    await flushMicrotasks();
+
+    container.querySelector<HTMLButtonElement>('[data-testid="open-create-report-btn"]')?.click();
+    await flushMicrotasks();
+    expect(
+      document.body.querySelector<HTMLInputElement>('[data-testid="report-source-event-evt_1"]')
+        ?.checked,
+    ).toBe(false);
+    expect(document.body.textContent).toContain('已选 0 / 12');
+  });
 });

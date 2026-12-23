@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, nextTick, type App } from 'vue';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import LibraryView from '@/views/LibraryView.vue';
 import { useAuthStore } from '@/stores/auth';
 import type { SavedEventItem } from '@/types/library';
@@ -68,15 +69,6 @@ function jsonResponse(data: unknown, status = 200, code = 0, message = 'ok'): Re
   );
 }
 
-const RouterLinkStub = defineComponent({
-  name: 'RouterLink',
-  props: { to: { type: [String, Object], required: true } },
-  setup(props, { slots }) {
-    return () =>
-      h('a', { href: typeof props.to === 'string' ? props.to : '#' }, slots.default?.());
-  },
-});
-
 async function flushPromises(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -88,9 +80,10 @@ async function flushPromises(): Promise<void> {
 describe('LibraryView', () => {
   let container: HTMLDivElement;
   let app: App<Element> | null = null;
+  let router: Router | null = null;
   const fetchMock = vi.fn<typeof fetch>();
 
-  function mountView(): HTMLDivElement {
+  async function mountView(): Promise<HTMLDivElement> {
     const pinia = createPinia();
     setActivePinia(pinia);
     const authStore = useAuthStore();
@@ -106,11 +99,24 @@ describe('LibraryView', () => {
       created_at: '2026-01-01T00:00:00Z',
     };
 
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/library', component: LibraryView },
+        { path: '/reports', component: defineComponent({ template: '<div>reports</div>' }) },
+        { path: '/events/:id', component: defineComponent({ template: '<div>event</div>' }) },
+        { path: '/login', component: defineComponent({ template: '<div>login</div>' }) },
+        { path: '/', component: defineComponent({ template: '<div>home</div>' }) },
+      ],
+    });
+    await router.push('/library');
+    await router.isReady();
+
     container = document.createElement('div');
     document.body.appendChild(container);
-    app = createApp(LibraryView);
+    app = createApp(defineComponent({ template: '<RouterView />' }));
     app.use(pinia);
-    app.component('RouterLink', RouterLinkStub);
+    app.use(router);
     app.mount(container);
     return container;
   }
@@ -125,6 +131,7 @@ describe('LibraryView', () => {
       app.unmount();
       app = null;
     }
+    router = null;
     container?.remove();
     vi.unstubAllGlobals();
   });
@@ -139,7 +146,7 @@ describe('LibraryView', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
-    const el = mountView();
+    const el = await mountView();
     await flushPromises();
 
     expect(el.querySelector('[data-testid="library-empty-state"]')?.textContent).toContain(
@@ -204,7 +211,7 @@ describe('LibraryView', () => {
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     });
 
-    const el = mountView();
+    const el = await mountView();
     await flushPromises();
 
     // 1. Folder filter
@@ -241,5 +248,130 @@ describe('LibraryView', () => {
 
     expect(captured.exportBody?.saved_ids).toEqual(['sav_001']);
     expect(el.textContent).toContain('已导出所选 1 条情报简报');
+  });
+
+  it('navigates to /reports?create=1&eventIds=... from batch bar and disables when >12 selected', async () => {
+    const manyItems: SavedEventItem[] = Array.from({ length: 13 }, (_, idx) => ({
+      ...ITEMS_FIXTURE[0]!,
+      saved_id: `sav_${idx + 1}`,
+      event_id: `evt_${idx + 1}`,
+      event: {
+        ...ITEMS_FIXTURE[0]!.event,
+        event_id: `evt_${idx + 1}`,
+        title: `事件 ${idx + 1}`,
+      },
+    }));
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/channels')) return jsonResponse([]);
+      if (url.startsWith('/api/v1/library')) {
+        return jsonResponse({
+          items: manyItems,
+          total: manyItems.length,
+          folders: [{ name: '芯片追踪', count: manyItems.length }],
+          all_tags: [],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountView();
+    await flushPromises();
+
+    // Select 2 items -> enabled and navigates with comma-separated eventIds
+    for (const id of ['sav_1', 'sav_2']) {
+      const cb = el.querySelector<HTMLInputElement>(`[data-testid="select-item-${id}"]`)!;
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change'));
+    }
+    await nextTick();
+
+    const genBtn = el.querySelector<HTMLButtonElement>('[data-testid="library-generate-report-btn"]')!;
+    expect(genBtn.disabled).toBe(false);
+    expect(genBtn.textContent).toContain('生成专题研报');
+
+    // Select 11 more (total 13 > 12) -> disabled with limit hint
+    for (let idx = 3; idx <= 13; idx += 1) {
+      const cb = el.querySelector<HTMLInputElement>(`[data-testid="select-item-sav_${idx}"]`)!;
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change'));
+    }
+    await nextTick();
+    expect(genBtn.disabled).toBe(true);
+    expect(genBtn.title).toContain('12');
+    expect(el.querySelector('[data-testid="library-batch-bar"]')?.textContent).toContain(
+      '单份研报最多选择 12 起事件',
+    );
+
+    // Unselect back to 2 and click navigate
+    for (let idx = 3; idx <= 13; idx += 1) {
+      const cb = el.querySelector<HTMLInputElement>(`[data-testid="select-item-sav_${idx}"]`)!;
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change'));
+    }
+    await nextTick();
+    expect(genBtn.disabled).toBe(false);
+
+    genBtn.click();
+    await flushPromises();
+    expect(router?.currentRoute.value.path).toBe('/reports');
+    expect(router?.currentRoute.value.query).toEqual({
+      create: '1',
+      eventIds: 'evt_1,evt_2',
+    });
+  });
+
+  it('toggles Library AI Q&A panel and updates scopeId when switching folders', async () => {
+    const historyUrls: string[] = [];
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/channels')) return jsonResponse([]);
+      if (url.startsWith('/api/v1/library')) {
+        const parsed = new URL(url, 'http://localhost');
+        const folder = parsed.searchParams.get('folder');
+        const filtered = folder ? ITEMS_FIXTURE.filter((i) => i.folder === folder) : ITEMS_FIXTURE;
+        return jsonResponse({
+          items: filtered,
+          total: filtered.length,
+          folders: [
+            { name: '芯片追踪', count: 1 },
+            { name: '默认收藏', count: 1 },
+          ],
+          all_tags: [],
+        });
+      }
+      if (url.startsWith('/api/v1/qa/history')) {
+        historyUrls.push(url);
+        return jsonResponse({ items: [] });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountView();
+    await flushPromises();
+
+    // Closed by default
+    expect(el.querySelector('[data-testid="library-qa-panel"]')).toBeNull();
+
+    // Open Q&A panel -> scopeId='all'
+    el.querySelector<HTMLButtonElement>('[data-testid="library-qa-toggle-btn"]')?.click();
+    await flushPromises();
+
+    const panel = el.querySelector('[data-testid="library-qa-panel"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain('范围：全部收藏');
+    expect(historyUrls.some((u) => u.includes('scope_type=library') && u.includes('scope_id=all'))).toBe(true);
+
+    // Switch folder -> scopeId='芯片追踪'
+    el.querySelector<HTMLButtonElement>('[data-testid="folder-pill-芯片追踪"]')?.click();
+    await flushPromises();
+
+    expect(panel?.textContent).toContain('范围：文件夹「芯片追踪」');
+    const lastHistoryUrl = historyUrls[historyUrls.length - 1] ?? '';
+    const parsedHistory = new URL(lastHistoryUrl, 'http://localhost');
+    expect(parsedHistory.searchParams.get('scope_type')).toBe('library');
+    expect(parsedHistory.searchParams.get('scope_id')).toBe('芯片追踪');
   });
 });

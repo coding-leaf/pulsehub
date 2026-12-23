@@ -21,6 +21,7 @@ import { formatDateTime } from '@/utils/format';
 const PAGE_SIZE = 20;
 const POLL_INTERVAL_MS = 3000;
 const MAX_POLL_ATTEMPTS = 60;
+const MAX_PREFILL_EVENTS = 12;
 
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +39,7 @@ const detailError = ref<string | null>(null);
 const mobileShowReader = ref(false);
 
 const createDialogOpen = ref(false);
+const initialEventIds = ref<string[]>([]);
 const shareDialogOpen = ref(false);
 const retryingReportId = ref<string | null>(null);
 const retryError = ref<string | null>(null);
@@ -196,8 +198,41 @@ function handleSelectReport(reportId: string): void {
   void loadDetail(reportId);
 }
 
+function parseQueryEventIds(raw: unknown): string[] {
+  const values = Array.isArray(raw) ? raw : raw !== undefined ? [raw] : [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of values) {
+    if (typeof entry !== 'string') continue;
+    for (const part of entry.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      result.push(trimmed);
+      if (result.length >= MAX_PREFILL_EVENTS) return result;
+    }
+  }
+  return result;
+}
+
+function consumeCreateQuery(): void {
+  if (route.query.create !== '1') return;
+  initialEventIds.value = parseQueryEventIds(route.query.eventIds);
+  createDialogOpen.value = true;
+  const nextQuery = { ...route.query };
+  delete nextQuery.create;
+  delete nextQuery.eventIds;
+  void router.replace({ query: nextQuery });
+}
+
+function handleCloseCreateDialog(): void {
+  createDialogOpen.value = false;
+  initialEventIds.value = [];
+}
+
 function handleReportCreated(report: ReportDetailResponse): void {
   createDialogOpen.value = false;
+  initialEventIds.value = [];
   retryError.value = null;
   selectedReport.value = report;
   selectedReportId.value = report.report_id;
@@ -292,11 +327,21 @@ watch(
   },
 );
 
+watch(
+  () => route.query.create,
+  (nextCreate) => {
+    if (nextCreate === '1') {
+      consumeCreateQuery();
+    }
+  },
+);
+
 onMounted(() => {
   const queryId = typeof route.query.reportId === 'string' ? route.query.reportId.trim() : null;
   if (queryId) {
     mobileShowReader.value = true;
   }
+  consumeCreateQuery();
   void loadList(1, queryId);
 });
 
@@ -522,7 +567,8 @@ onUnmounted(() => {
 
     <ReportCreateDialog
       :open="createDialogOpen"
-      @close="createDialogOpen = false"
+      :initial-event-ids="initialEventIds"
+      @close="handleCloseCreateDialog"
       @created="handleReportCreated"
     />
 

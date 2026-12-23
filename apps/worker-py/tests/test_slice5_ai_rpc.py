@@ -806,3 +806,208 @@ def test_handle_ai_request_guards_malformed_json_and_invalid_reply_key() -> None
     assert res_bad_key["ok"] is False
     assert res_bad_key["error_code"] == "INVALID_REPLY_KEY"
     assert bad_key not in stores.redis.lists
+
+
+def test_qa_engine_library_scope_isolation_empty_and_fail_closed() -> None:
+    stores = make_fake_stores()
+    _seed_corpus(stores)
+
+    # 1) Strictly scoped to radar_event_ids; never leaks evt_passed_2 even when vector matches it.
+    class _CaptureLlm(_SpyLlm):
+        def __init__(self, response: Any) -> None:
+            super().__init__(response=response)
+            self.last_user_prompt = ""
+
+        def complete_json(
+            self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None
+        ):
+            self.last_user_prompt = user_prompt
+            return super().complete_json(
+                system_prompt, user_prompt, model=model, temperature=temperature, max_tokens=max_tokens
+            )
+
+    llm = _CaptureLlm(
+        response=json.dumps(
+            {
+                "insufficient_evidence": False,
+                "safety_status": "passed",
+                "answer": "重点行业数字化研发工具普及率已达到85% [A1-S2]。",
+                "key_points": [{"text": "数字化研发工具普及率达85%。", "cite_id": "A1-S2"}],
+            }
+        )
+    )
+    # Vector aligns perfectly with evt_passed_2 (art_p3: [0, 1, 0]), outside the library scope.
+    ai_tech_embedder = _StaticEmbedder([0.0, 1.0, 0.0])
+
+    res = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="政策收藏",
+            question="收藏事件里的核心进展是什么？",
+            radar_event_ids=["evt_passed_1"],
+        ),
+        llm=llm,
+        embedder=ai_tech_embedder,
+    )
+    assert res["ok"] is True
+    data = res["data"]
+    assert data["scope_type"] == "library"
+    assert data["scope_id"] == "政策收藏"
+    assert data["insufficient_evidence"] is False
+    assert llm.calls == 1
+    assert "开源多语言向量模型" not in llm.last_user_prompt
+    assert "art_p3" not in {c["article_id"] for c in data["citations"]}
+    assert data["citations"][0]["event_id"] == "evt_passed_1"
+
+    log_doc = stores.qa_logs.find_one({"qa_id": data["qa_id"]})
+    assert log_doc is not None
+    assert log_doc["scope_type"] == "library"
+    assert log_doc["scope_id"] == "政策收藏"
+
+    # 2) Empty radar_event_ids short-circuits with insufficient_evidence=True and ZERO LLM calls.
+    spy_llm = _SpyLlm(response="{}")
+    res_empty = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="有哪些最新动态？",
+            radar_event_ids=[],
+        ),
+        llm=spy_llm,
+        embedder=_StaticEmbedder([1.0, 0.0, 0.0]),
+    )
+    assert res_empty["ok"] is True
+    assert res_empty["data"]["scope_type"] == "library"
+    assert res_empty["data"]["scope_id"] == "all"
+    assert res_empty["data"]["insufficient_evidence"] is True
+    assert res_empty["data"]["answer"] == INSUFFICIENT_EVIDENCE_ANSWER
+    assert res_empty["data"]["citations"] == []
+    assert spy_llm.calls == 0
+
+    # 3) Fail-Closed rejects blocked/pending events even when explicitly passed in radar_event_ids.
+    res_blocked = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="这些收藏事件说了什么？",
+            radar_event_ids=["evt_blocked_1", "evt_pending_1"],
+        ),
+        llm=spy_llm,
+        embedder=_StaticEmbedder([1.0, 0.0, 0.0]),
+    )
+    assert res_blocked["ok"] is True
+    assert res_blocked["data"]["insufficient_evidence"] is True
+    assert res_blocked["data"]["citations"] == []
+    assert spy_llm.calls == 0
+
+    # 4) Double Fail-Closed: events doc blocked/pending overrides passed cluster/article.
+    stores.events.update_one(
+        {"cluster_id": "evt_passed_1"},
+        {"$set": {"safety_status": "blocked"}},
+    )
+    res_ev_blocked = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="政策收藏",
+            question="普及率是多少？",
+            radar_event_ids=["evt_passed_1"],
+        ),
+        llm=spy_llm,
+        embedder=_StaticEmbedder([1.0, 0.0, 0.0]),
+    )
+    assert res_ev_blocked["ok"] is True
+    assert res_ev_blocked["data"]["insufficient_evidence"] is True
+    assert res_ev_blocked["data"]["citations"] == []
+    assert spy_llm.calls == 0
+
+    # 5) Resolve event_id != cluster_id via stores.events (and still Fail-Closed if alias is blocked).
+    stores.events.update_one(
+        {"event_id": "evt_passed_1"},
+        {"$set": {"safety_status": "passed"}},
+    )
+    stores.events.insert_one(
+        {
+            "event_id": "evt_alias_passed",
+            "cluster_id": "evt_passed_2",
+            "channel_key": "ai_tech",
+            "title": "开源多语言向量模型更新",
+            "safety_status": "passed",
+            "published_at": datetime(2026, 11, 26, 1, 0, 0, tzinfo=timezone.utc),
+        }
+    )
+    stores.events.insert_one(
+        {
+            "event_id": "evt_alias_blocked",
+            "cluster_id": "evt_passed_1",
+            "channel_key": "policy_macro",
+            "title": "被拦截别名事件",
+            "safety_status": "blocked",
+            "published_at": datetime(2026, 11, 26, 1, 0, 0, tzinfo=timezone.utc),
+        }
+    )
+    alias_llm = _CaptureLlm(
+        response=json.dumps(
+            {
+                "insufficient_evidence": False,
+                "safety_status": "passed",
+                "answer": "新一代开源嵌入模型默认输出1024维向量 [A1-S1]。",
+                "key_points": [{"text": "默认输出1024维向量。", "cite_id": "A1-S1"}],
+            }
+        )
+    )
+    res_alias = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="AI关注",
+            question="向量模型输出多少维？",
+            radar_event_ids=["evt_alias_passed", "evt_alias_blocked"],
+        ),
+        llm=alias_llm,
+        embedder=_StaticEmbedder([0.0, 1.0, 0.0]),
+    )
+    assert res_alias["ok"] is True
+    assert res_alias["data"]["insufficient_evidence"] is False
+    assert "evt_passed_2" in {c["event_id"] for c in res_alias["data"]["citations"]}
+    assert "制造业数字化转型" not in alias_llm.last_user_prompt
+
+    # 6) End-to-end RPC envelope check for scope_type="library".
+    stores.events.update_one(
+        {"cluster_id": "evt_passed_1"},
+        {"$set": {"safety_status": "passed"}},
+    )
+    reply_key = "pulse:rpc:reply:air_lib_qa"
+    rpc_res = handle_ai_request(
+        stores,
+        StreamEnvelope.create(
+            "qa.ask",
+            {
+                "request_id": "air_lib_qa",
+                "reply_key": reply_key,
+                "user_id": "usr_1",
+                "scope_type": "library",
+                "scope_id": "all",
+                "question": "普及率是多少？",
+                "radar_event_ids": ["evt_passed_1", "evt_blocked_1"],
+            },
+            producer="api-java",
+        ),
+        llm=llm,
+        embedder=_StaticEmbedder([1.0, 0.0, 0.0]),
+    )
+    assert rpc_res["ok"] is True
+    assert rpc_res["data"]["scope_type"] == "library"
+    assert rpc_res["data"]["scope_id"] == "all"
+    assert rpc_res["data"]["citations"][0]["event_id"] == "evt_passed_1"
+    popped = stores.redis.blpop(reply_key, timeout=1)
+    assert popped is not None
+    assert json.loads(popped[1])["data"]["scope_type"] == "library"

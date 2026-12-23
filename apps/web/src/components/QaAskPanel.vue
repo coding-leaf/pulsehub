@@ -78,6 +78,10 @@ const scopeBadgeLabel = computed(() => {
       return '当前雷达';
     case 'channel':
       return '当前频道';
+    case 'library':
+      return props.scopeId && props.scopeId !== 'all'
+        ? `范围：文件夹「${props.scopeId}」`
+        : '范围：全部收藏';
     default:
       return '全站资讯';
   }

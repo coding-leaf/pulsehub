@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AccountBillingTab from '@/components/account/AccountBillingTab.vue';
+import AccountOpenApiTab from '@/components/account/AccountOpenApiTab.vue';
 import PasswordInput from '@/components/common/PasswordInput.vue';
 import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import PersonalRssCard from '@/components/notifications/PersonalRssCard.vue';
@@ -12,7 +13,7 @@ import { useNotificationChannelsStore } from '@/stores/notificationChannels';
 import type { QuotaItem, QuotaMetric } from '@/types/auth';
 import { isValidNewPassword, PASSWORD_POLICY_MESSAGE } from '@/utils/validation';
 
-type AccountTab = 'overview' | 'billing';
+type AccountTab = 'overview' | 'billing' | 'openapi';
 
 const route = useRoute();
 const router = useRouter();
@@ -21,22 +22,26 @@ const notificationChannelsStore = useNotificationChannelsStore();
 
 function resolveTabFromQuery(rawTab: unknown): AccountTab {
   const first = Array.isArray(rawTab) ? rawTab[0] : rawTab;
-  return first === 'billing' ? 'billing' : 'overview';
+  if (first === 'billing') return 'billing';
+  if (first === 'openapi') return 'openapi';
+  return 'overview';
 }
 
 const activeTab = ref<AccountTab>(resolveTabFromQuery(route.query.tab));
 const billingTabRef = ref<InstanceType<typeof AccountBillingTab> | null>(null);
+const openApiTabRef = ref<InstanceType<typeof AccountOpenApiTab> | null>(null);
 
 const accountTabs: PhTabItem[] = [
   { key: 'overview', label: '账户与配额' },
   { key: 'billing', label: '套餐与兑换' },
+  { key: 'openapi', label: 'OpenAPI 开放平台' },
 ];
 
 function switchTab(tab: AccountTab): void {
   activeTab.value = tab;
   const nextQuery = { ...route.query };
-  if (tab === 'billing') {
-    nextQuery.tab = 'billing';
+  if (tab === 'billing' || tab === 'openapi') {
+    nextQuery.tab = tab;
   } else {
     delete nextQuery.tab;
   }
@@ -178,12 +183,14 @@ async function handleRefreshAccount(): Promise<void> {
   const channelsPromise = notificationChannelsStore.refresh();
   const billingPromise =
     activeTab.value === 'billing' ? billingTabRef.value?.reload() : Promise.resolve();
+  const openApiPromise =
+    activeTab.value === 'openapi' ? openApiTabRef.value?.reload() : Promise.resolve();
   try {
     await authStore.refreshMe();
   } catch (err) {
     refreshError.value = formatApiErrorMessage(err, '刷新账户与配额信息失败，请稍后重试');
   } finally {
-    await Promise.allSettled([channelsPromise, billingPromise]);
+    await Promise.allSettled([channelsPromise, billingPromise, openApiPromise]);
     refreshing.value = false;
   }
 }
@@ -392,6 +399,16 @@ onMounted(() => {
       aria-labelledby="account-tab-billing"
     >
       <AccountBillingTab ref="billingTabRef" />
+    </div>
+
+    <!-- OpenAPI Tab Panel -->
+    <div
+      v-else-if="activeTab === 'openapi'"
+      id="account-panel-openapi"
+      role="tabpanel"
+      aria-labelledby="account-tab-openapi"
+    >
+      <AccountOpenApiTab ref="openApiTabRef" />
     </div>
 
     <!-- Main 2-Column Responsive Layout (Overview Tab) -->

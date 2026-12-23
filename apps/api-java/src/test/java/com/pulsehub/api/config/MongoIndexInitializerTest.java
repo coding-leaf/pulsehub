@@ -121,6 +121,46 @@ class MongoIndexInitializerTest {
                 .filter(def -> "ttl_updated_at".equals(def.getIndexOptions().getString("name")))
                 .findFirst()
                 .orElseThrow();
-        assertEquals(15552000L, ((Number) quotaTtl.getIndexOptions().get("expireAfterSeconds")).longValue());
+        Number expireAfter = ((Number) quotaTtl.getIndexOptions().get("expireAfterSeconds"));
+        assertEquals(15552000L, expireAfter.longValue());
+    }
+
+    @Test
+    void ensuresSlice16bApiKeysIndexes() {
+        MongoTemplate mongoTemplate = mock(MongoTemplate.class);
+        IndexOperations genericOps = mock(IndexOperations.class);
+        IndexOperations apiKeysOps = mock(IndexOperations.class);
+
+        when(mongoTemplate.indexOps(anyString())).thenReturn(genericOps);
+        when(mongoTemplate.indexOps("api_keys")).thenReturn(apiKeysOps);
+
+        MongoIndexInitializer initializer = new MongoIndexInitializer(mongoTemplate);
+        initializer.ensureIndexes();
+
+        ArgumentCaptor<IndexDefinition> captor = ArgumentCaptor.forClass(IndexDefinition.class);
+        verify(apiKeysOps, atLeastOnce()).ensureIndex(captor.capture());
+
+        List<IndexDefinition> definitions = captor.getAllValues();
+        Set<String> indexNames = definitions.stream()
+                .map(def -> def.getIndexOptions().getString("name"))
+                .collect(Collectors.toSet());
+
+        assertEquals(Set.of("uk_key_id", "uk_key_hash", "idx_user_status_created"), indexNames);
+
+        for (String uniqueName : Set.of("uk_key_id", "uk_key_hash")) {
+            IndexDefinition uniqueIdx = definitions.stream()
+                    .filter(def -> uniqueName.equals(def.getIndexOptions().getString("name")))
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(Boolean.TRUE.equals(uniqueIdx.getIndexOptions().getBoolean("unique")));
+        }
+
+        IndexDefinition compositeIdx = definitions.stream()
+                .filter(def -> "idx_user_status_created".equals(def.getIndexOptions().getString("name")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1, compositeIdx.getIndexKeys().getInteger("user_id"));
+        assertEquals(1, compositeIdx.getIndexKeys().getInteger("status"));
+        assertEquals(-1, compositeIdx.getIndexKeys().getInteger("created_at"));
     }
 }

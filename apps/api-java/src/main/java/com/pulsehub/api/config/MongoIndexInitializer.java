@@ -46,6 +46,7 @@ public class MongoIndexInitializer implements ApplicationRunner {
         ensureComplianceIndexes();
         ensureLibraryIndexes();
         ensureCommercialRedemptionIndexes();
+        ensureOpenApiIndexes();
     }
 
     private void ensureSlice1Indexes() {
@@ -253,5 +254,16 @@ public class MongoIndexInitializer implements ApplicationRunner {
         planOrders.ensureIndex(new Index()
                 .on("created_at", Sort.Direction.DESC)
                 .named("idx_created_at"));
+    }
+
+    private void ensureOpenApiIndexes() {
+        IndexOperations apiKeys = mongoTemplate.indexOps("api_keys");
+        apiKeys.ensureIndex(new Index().on("key_id", Sort.Direction.ASC).named("uk_key_id").unique());
+        apiKeys.ensureIndex(new Index().on("key_hash", Sort.Direction.ASC).named("uk_key_hash").unique());
+        apiKeys.ensureIndex(new Index()
+                .on("user_id", Sort.Direction.ASC)
+                .on("status", Sort.Direction.ASC)
+                .on("created_at", Sort.Direction.DESC)
+                .named("idx_user_status_created"));
     }
 }

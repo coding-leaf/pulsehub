@@ -1,6 +1,6 @@
-# MongoDB 7.0 Schema Contract (`v0.10`)
+# MongoDB 7.0 Schema Contract (`v0.11`)
 
-> **版本**：`v0.10`（Slice 1–16a 全量数据：求是网直连源、雷达追踪台与定时主题简报、库内 AI 追问、管理员动态 AI Token 计费/上限/急停、账号安全加固/邮箱 OTP/会话吊销、外部渠道失败投递自愈重试、人工应急下架与后台用户治理/管理员操作审计日志、B2B 席位兑换码与套餐升级流水契约冻结）  
+> **版本**：`v0.11`（Slice 1–16b 全量数据：求是网直连源、雷达追踪台与定时主题简报、库内 AI 追问、管理员动态 AI Token 计费/上限/急停、账号安全加固/邮箱 OTP/会话吊销、外部渠道失败投递自愈重试、人工应急下架与后台用户治理/管理员操作审计日志、B2B 席位兑换码与套餐升级流水、Scoped OpenAPI Key 开放平台契约冻结）  
 > **数据库**：`pulsehub`（MongoDB 7.0）  
 > **字段命名**：全部 BSON 字段名强制使用 **`snake_case`**，Java 端须通过 `@Field("...")` 显式映射。
 
@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 集合清单与核心规划（22 Collections）
+## 2. 集合清单与核心规划（23 Collections）
 
 ### 2.1 内容、配置与运维审计域（9 个集合）
 
@@ -39,7 +39,7 @@
 
 ---
 
-### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（13 个集合，含 `ai_budget_config`、`ops_alert_config`、个人情报库 `saved_events`、B2B 兑换码 `redemption_codes` 与套餐流水 `plan_orders`）
+### 2.2 SaaS 控制面、追踪台与 AI 追问/计费域（14 个集合，含 `ai_budget_config`、`ops_alert_config`、个人情报库 `saved_events`、B2B 兑换码 `redemption_codes`、套餐流水 `plan_orders` 与开放平台密钥 `api_keys`）
 
 | 集合名 | 用途 | 核心字段（`snake_case`） | 关键索引（唯一 / 查询） |
 | :--- | :--- | :--- | :--- |
@@ -56,6 +56,7 @@
 | **`radar_digests`** | 雷达 AI 阶段脉络综述历史（Slice 5，90 天自动 TTL 清理，最新一条镜像至 `radar_rules.latest_digest`） | `digest_id`, `radar_id`, `user_id`, `summary`, `key_changes` (`[{ fact, event_id, cite_id }]`), `citations` (`[{ cite_id, article_id, url, source_name, title, verbatim_quote }]`), `covered_event_count`, `source_event_ids`, `model`, `created_at`, `schema_version` | `uk_digest_id`: `{ digest_id: 1 }` (unique)<br>`idx_radar_created`: `{ radar_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 7776000`, 90 天) |
 | **`qa_logs`** | 库内有据 AI 追问审计日志（Slice 5，严格只基于 `safety_status=passed` 语料，30 天 TTL 清理） | `qa_id`, `user_id`, `scope_type` (`global`\|`channel`\|`event`\|`radar`), `scope_id`, `question`, `answer`, `key_points` (`[{ text, cite_id }]`), `citations`, `insufficient_evidence`, `safety_status` (`passed`\|`refused`), `model`, `latency_ms`, `created_at`, `schema_version` | `uk_qa_id`: `{ qa_id: 1 }` (unique)<br>`idx_user_created`: `{ user_id: 1, created_at: -1 }`<br>`ttl_created_at`: `{ created_at: 1 }` (`expireAfterSeconds: 2592000`, 30 天) |
 | **`saved_events`** | **个人情报库收藏与批注**（支持自定义分组、标签、置顶与专题简报导出；读查询实时关联 `events` 严格过滤 `safety_status == "passed"`） | `saved_id` (`sav_<12hex>`), `user_id`, `event_id`, `cluster_id`, `folder` (默认 `"默认收藏"`), `tags` (`string[]`), `note`, `pinned` (`boolean`), `created_at`, `updated_at` | `uk_saved_id`: `{ saved_id: 1 }` (unique)<br>`uk_user_event`: `{ user_id: 1, event_id: 1 }` (unique)<br>`idx_user_folder_updated`: `{ user_id: 1, folder: 1, updated_at: -1 }` |
+| **`api_keys`** | **Scoped OpenAPI 开放平台密钥**（仅存纯 JDK SHA-256 哈希与脱敏前缀，绝不落库明文；与 JWT 控制面完全隔离） | `key_id` (`apk_<12hex>`), `user_id`, `workspace_id`, `name`, `key_prefix` (`ph_live_<8hex>`), `key_masked` (`ph_live_<8hex>••••••••`), `key_hash` (纯 JDK SHA-256 hex), `scopes` (`["events:read"\|"channels:read"\|"radars:read"]`), `status` (`active`\|`revoked`), `expires_at` (可空 UTC `Date`), `last_used_at` (可空 UTC `Date`), `request_count` (`int64`), `revoked_at` (可空 UTC `Date`), `created_at` (UTC `Date`), `schema_version` (`"1.0"`) | `uk_key_id`: `{ key_id: 1 }` (unique)<br>`uk_key_hash`: `{ key_hash: 1 }` (unique)<br>`idx_user_status_created`: `{ user_id: 1, status: 1, created_at: -1 }` |
 
 > **Slice 7 `users` 字段演进与向后兼容规则**：
 > - `email_verified` (`boolean`)：新注册经 6 位邮箱 OTP 校验通过后写入 `true`；引导管理员（Bootstrap Admin）默认为 `true`；历史遗留文档缺失或为 `null` 时按 `true` 处理，不破坏存量账号登录。

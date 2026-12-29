@@ -34,6 +34,7 @@ import com.pulsehub.api.security.AuthenticatedUser;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -456,27 +457,20 @@ public class RadarDigestService {
                         .and("channel_type").is(CHANNEL_IN_APP))
                 .with(Sort.by(Sort.Order.desc("created_at")))
                 .limit(Math.max(maxEvents * 2, 30));
-        logQuery.fields().include("event_id");
+        logQuery.fields().include("event_id").include("match_score");
 
         List<Document> logDocs = mongoTemplate.find(logQuery, Document.class, "delivery_logs");
-        LinkedHashSet<String> orderedCandidateIds = new LinkedHashSet<>();
-        for (Document doc : logDocs) {
-            String eventId = doc.getString("event_id");
-            if (eventId != null && !eventId.isBlank()) {
-                orderedCandidateIds.add(eventId);
-            }
-        }
-        if (radar.originClusterId() != null && !radar.originClusterId().isBlank()) {
-            orderedCandidateIds.add(radar.originClusterId());
-        }
+        List<String> orderedCandidateIds = rankCandidateEventIdsByMatchScore(logDocs, radar.originClusterId());
         if (orderedCandidateIds.isEmpty()) {
             return List.of();
         }
 
+        DynamicRulesSnapshot rules = dynamicRules();
         Set<String> passedSet = eventRepository
                 .findByEventIdInAndSafetyStatus(orderedCandidateIds, SafetyStatus.PASSED.getValue())
                 .stream()
-                .filter(e -> SafetyStatus.isPassed(e.safetyStatus()))
+                .filter(e -> SafetyStatus.isPassed(e.safetyStatus())
+                        && !BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, e.title(), e.summaryLead()))
                 .map(EventDocument::eventId)
                 .collect(Collectors.toSet());
 
@@ -484,6 +478,67 @@ public class RadarDigestService {
                 .filter(passedSet::contains)
                 .limit(maxEvents)
                 .toList();
+    }
+
+    /**
+     * Deduplicates {@code delivery_logs} rows (ordered {@code created_at DESC}) by {@code event_id},
+     * retaining each event's highest numeric {@code match_score} (missing/null/non-numeric -> {@code 0.0})
+     * and earliest-seen recency index, then sorts by {@code match_score DESC, firstSeenOrder ASC}.
+     */
+    static List<String> rankCandidateEventIdsByMatchScore(List<Document> logDocs, String fallbackEventId) {
+        Map<String, RankedCandidate> byEventId = new LinkedHashMap<>();
+        int order = 0;
+        if (logDocs != null) {
+            for (Document doc : logDocs) {
+                if (doc == null) {
+                    continue;
+                }
+                String rawId = doc.getString("event_id");
+                if (rawId == null || rawId.isBlank()) {
+                    continue;
+                }
+                String eventId = rawId.trim();
+                double score = parseMatchScore(doc.get("match_score"));
+                RankedCandidate existing = byEventId.get(eventId);
+                if (existing == null) {
+                    byEventId.put(eventId, new RankedCandidate(eventId, score, order++));
+                } else if (score > existing.score()) {
+                    byEventId.put(eventId, new RankedCandidate(eventId, score, existing.firstSeenOrder()));
+                }
+            }
+        }
+        if (fallbackEventId != null && !fallbackEventId.isBlank()) {
+            String trimmedFallback = fallbackEventId.trim();
+            byEventId.putIfAbsent(trimmedFallback, new RankedCandidate(trimmedFallback, 0.0, order));
+        }
+        if (byEventId.isEmpty()) {
+            return List.of();
+        }
+        return byEventId.values().stream()
+                .sorted(Comparator
+                        .comparingDouble(RankedCandidate::score).reversed()
+                        .thenComparingInt(RankedCandidate::firstSeenOrder))
+                .map(RankedCandidate::eventId)
+                .toList();
+    }
+
+    private static double parseMatchScore(Object raw) {
+        if (raw instanceof Number n) {
+            double value = n.doubleValue();
+            return Double.isFinite(value) ? value : 0.0;
+        }
+        if (raw instanceof String s) {
+            try {
+                double value = Double.parseDouble(s.trim());
+                return Double.isFinite(value) ? value : 0.0;
+            } catch (NumberFormatException ignored) {
+                return 0.0;
+            }
+        }
+        return 0.0;
+    }
+
+    private record RankedCandidate(String eventId, double score, int firstSeenOrder) {
     }
 
     public static RadarDigestResponse toDigestResponse(

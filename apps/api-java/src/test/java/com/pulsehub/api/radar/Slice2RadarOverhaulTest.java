@@ -307,6 +307,55 @@ class Slice2RadarOverhaulTest {
     }
 
     @Test
+    void radarDigestPrioritizesHigherMatchScoreHandlesMissingScoreAndStaysFailClosed() {
+        RadarRuleRepository radarRepo = mock(RadarRuleRepository.class);
+        DeliveryLogRepository deliveryRepo = mock(DeliveryLogRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        MongoTemplate mongo = mock(MongoTemplate.class);
+        RadarDigestService digestService = new RadarDigestService(
+                radarRepo, deliveryRepo, eventRepo,
+                mock(NotificationChannelRepository.class), mock(UserRepository.class),
+                mongo, mock(QuotaService.class), mock(SlidingWindowRateLimiter.class),
+                mock(AiRpcClient.class), mock(ExternalNotificationDispatcher.class), PROPS
+        );
+
+        RadarRuleDocument radar = new RadarRuleDocument(
+                "id1", "rad_rank", "usr_1", "usr_1", "AI算力雷达",
+                List.of("算力"), List.of(), "AI算力", List.of(), null,
+                0.62, true, "evt_origin", null, Instant.now(), null,
+                Instant.now(), Instant.now(), "1.0"
+        );
+
+        // Newer low-score event appears first; duplicate evt_high has lower older score then higher score;
+        // evt_missing_score has no match_score (-> 0.0 + recency tie-breaker); evt_blocked/evt_hard must be dropped.
+        when(mongo.find(any(Query.class), eq(Document.class), eq("delivery_logs"))).thenReturn(List.of(
+                new Document("event_id", "evt_new_low").append("match_score", 0.55),
+                new Document("event_id", "evt_missing_1"),
+                new Document("event_id", "evt_high").append("match_score", 0.92),
+                new Document("event_id", "evt_high").append("match_score", 0.60),
+                new Document("event_id", "evt_blocked").append("match_score", 0.99),
+                new Document("event_id", "evt_hard").append("match_score", 0.98),
+                new Document("event_id", "evt_missing_2").append("match_score", "bad")
+        ));
+        Instant now = Instant.now();
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed"))).thenReturn(List.of(
+                event("evt_new_low", "ai_tech", "算力常规进展", "摘要", List.of(), "passed", 70.0, now),
+                event("evt_missing_1", "ai_tech", "算力补充动态1", "摘要", List.of(), "passed", 65.0, now),
+                event("evt_high", "ai_tech", "国产GPU万卡突破", "摘要", List.of(), "passed", 95.0, now),
+                event("evt_hard", "ai_tech", "包含台.独违规词", "摘要", List.of(), "passed", 99.0, now),
+                event("evt_missing_2", "ai_tech", "算力补充动态2", "摘要", List.of(), "passed", 60.0, now),
+                event("evt_origin", "ai_tech", "来源事件", "摘要", List.of(), "passed", 55.0, now)
+        ));
+
+        List<String> ranked = digestService.resolvePassedRadarEventIds("usr_1", radar, 10);
+        assertThat(ranked).containsExactly("evt_high", "evt_new_low", "evt_missing_1", "evt_missing_2", "evt_origin");
+
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(mongo).find(queryCaptor.capture(), eq(Document.class), eq("delivery_logs"));
+        assertThat(queryCaptor.getValue().getFieldsObject().get("match_score")).isEqualTo(1);
+    }
+
+    @Test
     void supportsNchPrefixExtractionShanghaiActivityBucketingAndBlockedCountExclusion() throws Exception {
         // 1. nch_ prefix extraction fix (via package-private method reflection)
         Method extract = NotificationInboxService.class.getDeclaredMethod(

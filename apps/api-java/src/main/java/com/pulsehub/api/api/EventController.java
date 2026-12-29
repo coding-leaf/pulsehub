@@ -1,11 +1,15 @@
 package com.pulsehub.api.api;
 
+import com.pulsehub.api.api.dto.CohesionDtos.CohesionCheckRequest;
+import com.pulsehub.api.api.dto.CohesionDtos.CohesionCheckResponse;
 import com.pulsehub.api.api.dto.EventDetailResponse;
 import com.pulsehub.api.api.dto.EventPageResponse;
 import com.pulsehub.api.api.dto.EventQuery;
 import com.pulsehub.api.api.dto.RelatedEventsResponse;
 import com.pulsehub.api.api.dto.SummaryRequestResponse;
 import com.pulsehub.api.common.ApiResponse;
+import com.pulsehub.api.common.ErrorCode;
+import com.pulsehub.api.common.PulseHubException;
 import com.pulsehub.api.quota.QuotaMetric;
 import com.pulsehub.api.quota.QuotaService;
 import com.pulsehub.api.ratelimit.RateLimitPolicies;
@@ -15,11 +19,13 @@ import com.pulsehub.api.security.AuthenticatedUser;
 import com.pulsehub.api.security.CurrentUser;
 import com.pulsehub.api.security.RequireAuth;
 import com.pulsehub.api.service.EffectivePlanService;
+import com.pulsehub.api.service.EventCohesionService;
 import com.pulsehub.api.service.EventQueryService;
 import com.pulsehub.api.service.EventSummaryCommandService;
 import com.pulsehub.api.service.MarkdownBriefRenderer;
 import com.pulsehub.api.service.RelatedEventService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
@@ -32,6 +38,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -54,6 +61,7 @@ public class EventController {
     private final SlidingWindowRateLimiter rateLimiter;
     private final RelatedEventService relatedEventService;
     private final EffectivePlanService effectivePlanService;
+    private final EventCohesionService eventCohesionService;
 
     @Autowired
     public EventController(
@@ -63,7 +71,8 @@ public class EventController {
             ObjectProvider<QuotaService> quotaServiceProvider,
             ObjectProvider<SlidingWindowRateLimiter> rateLimiterProvider,
             ObjectProvider<RelatedEventService> relatedEventServiceProvider,
-            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider
+            ObjectProvider<EffectivePlanService> effectivePlanServiceProvider,
+            ObjectProvider<EventCohesionService> eventCohesionServiceProvider
     ) {
         this.eventQueryService = eventQueryService;
         this.summaryCommandService = summaryCommandService;
@@ -72,6 +81,7 @@ public class EventController {
         this.rateLimiter = rateLimiterProvider != null ? rateLimiterProvider.getIfAvailable() : null;
         this.relatedEventService = relatedEventServiceProvider != null ? relatedEventServiceProvider.getIfAvailable() : null;
         this.effectivePlanService = effectivePlanServiceProvider != null ? effectivePlanServiceProvider.getIfAvailable() : null;
+        this.eventCohesionService = eventCohesionServiceProvider != null ? eventCohesionServiceProvider.getIfAvailable() : null;
     }
 
     @GetMapping
@@ -96,6 +106,17 @@ public class EventController {
                 searchMode, timeRange, region, source, summaryStatus
         );
         return ApiResponse.ok(eventQueryService.listEvents(query));
+    }
+
+    @PostMapping("/cohesion-check")
+    @RequireAuth
+    public ApiResponse<CohesionCheckResponse> checkCohesion(
+            @Valid @RequestBody CohesionCheckRequest request
+    ) {
+        if (eventCohesionService == null) {
+            throw new PulseHubException(ErrorCode.DEPENDENCY_UNAVAILABLE, "cohesion service unavailable");
+        }
+        return ApiResponse.ok(eventCohesionService.checkCohesion(request));
     }
 
     @GetMapping("/{eventId}")

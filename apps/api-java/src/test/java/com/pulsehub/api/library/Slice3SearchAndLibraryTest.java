@@ -174,14 +174,18 @@ class Slice3SearchAndLibraryTest {
                 .thenReturn(Optional.of(event("evt_t", "ai_tech", "DeepSeek 开源大模型", "推理性能提升", "passed", 90.0, now)));
 
         EventClusterDocument highVec = cluster("evt_v1", "ai_tech", "习近平主席谈人工智能", List.of("新华社"), List.of(0.95, 0.1), 85.0, "passed", "ready", now);
+        EventClusterDocument sameChLowCos = cluster("evt_sc_low", "ai_tech", "咖啡机销量同比变动", List.of("36氪"), List.of(0.01, 0.99995), 88.0, "passed", "ready", now);
+        EventClusterDocument sameChNoVec = cluster("evt_sc_novec", "ai_tech", "南美农业补贴预算", List.of("36氪"), List.of(), 87.0, "passed", "ready", now);
         EventClusterDocument lowVec = cluster("evt_v2", "business_industry", "新能源车销量", List.of("财联社"), List.of(0.0, 1.0), 80.0, "passed", "ready", now);
         EventClusterDocument badVec = cluster("evt_bad", "ai_tech", "台.独内容混入", List.of("X"), List.of(0.99, 0.0), 99.0, "passed", "ready", now);
         EventClusterDocument pendingVec = cluster("evt_pend", "ai_tech", "待审核", List.of("X"), List.of(0.99, 0.0), 99.0, "pending", "ready", now);
 
         when(mongo.find(any(Query.class), eq(EventClusterDocument.class)))
-                .thenReturn(List.of(highVec, lowVec, badVec, pendingVec));
+                .thenReturn(List.of(highVec, sameChLowCos, sameChNoVec, lowVec, badVec, pendingVec));
         when(eventRepo.findByClusterIdInAndSafetyStatus(anyCollection(), eq("passed"))).thenReturn(List.of(
                 event("evt_v1", "ai_tech", "习近平主席谈人工智能", "摘要", "passed", 85.0, now),
+                event("evt_sc_low", "ai_tech", "咖啡机销量同比变动", "家电消费趋势", "passed", 88.0, now),
+                event("evt_sc_novec", "ai_tech", "南美农业补贴预算", "大豆出口变化", "passed", 87.0, now),
                 event("evt_v2", "business_industry", "新能源车销量", "摘要", "passed", 80.0, now)
         ));
 
@@ -310,6 +314,61 @@ class Slice3SearchAndLibraryTest {
                 .map(def -> def.getIndexOptions().getString("name"))
                 .collect(Collectors.toSet());
         assertThat(names).containsExactlyInAnyOrder("uk_saved_id", "uk_user_event", "idx_user_folder_updated");
+    }
+
+    @Test
+    void exportMarkdownGroupsMixedFoldersAndKeepsFlatSingleOrTitledExports() {
+        SavedEventRepository savedRepo = mock(SavedEventRepository.class);
+        EventRepository eventRepo = mock(EventRepository.class);
+        EventClusterRepository clusterRepo = mock(EventClusterRepository.class);
+        QuotaService quota = mock(QuotaService.class);
+        LibraryService service = new LibraryService(savedRepo, eventRepo, clusterRepo, quota, null);
+        Instant now = Instant.now();
+
+        SavedEventDocument docAi1 = new SavedEventDocument("1", "sav_ai1", "usr_1", "evt_ai1", "evt_ai1", "AI专题", List.of("GPU"), "", true, now, now, "1.0");
+        SavedEventDocument docMacro = new SavedEventDocument("2", "sav_m1", "usr_1", "evt_m1", "evt_m1", "宏观观察", List.of("利率"), "", false, now, now, "1.0");
+        SavedEventDocument docAi2 = new SavedEventDocument("3", "sav_ai2", "usr_1", "evt_ai2", "evt_ai2", "AI专题", List.of(), "", false, now, now, "1.0");
+
+        EventDocument evAi1 = event("evt_ai1", "ai_tech", "国产GPU集群落地", "摘要1", "passed", 85.0, now);
+        EventDocument evMacro = event("evt_m1", "policy_macro", "美联储维持基准利率不变", "摘要2", "passed", 80.0, now);
+        EventDocument evAi2 = event("evt_ai2", "ai_tech", "开源推理模型发布", "摘要3", "passed", 82.0, now);
+
+        when(eventRepo.findByEventIdInAndSafetyStatus(anyCollection(), eq("passed")))
+                .thenReturn(List.of(evAi1, evMacro, evAi2));
+        when(clusterRepo.findByClusterIdIn(anyCollection())).thenReturn(List.of());
+
+        // 1. Mixed folders without folder filter or explicit title -> grouped anthology format
+        when(savedRepo.findByUserIdOrderByPinnedDescUpdatedAtDesc("usr_1"))
+                .thenReturn(List.of(docAi1, docMacro, docAi2));
+        String mixedMd = service.exportMarkdown(user, new LibraryExportRequest(List.of(), null, null));
+        assertThat(mixedMd)
+                .contains("# PulseHub 个人情报库汇编")
+                .doesNotContain("PulseHub 个人情报库专题简报")
+                .contains("## 分组：AI专题")
+                .contains("### 1. 国产GPU集群落地")
+                .contains("### 2. 开源推理模型发布")
+                .contains("## 分组：宏观观察")
+                .contains("### 1. 美联储维持基准利率不变");
+        assertThat(mixedMd.indexOf("## 分组：AI专题")).isLessThan(mixedMd.indexOf("## 分组：宏观观察"));
+
+        // 2. Explicit title with mixed folders -> keeps flat format
+        String titledMd = service.exportMarkdown(user, new LibraryExportRequest(List.of(), null, "跨主题阅读摘录"));
+        assertThat(titledMd)
+                .contains("# 跨主题阅读摘录")
+                .contains("## 1. 国产GPU集群落地")
+                .doesNotContain("## 分组：")
+                .doesNotContain("### 1.");
+
+        // 3. Single folder without explicit title -> keeps flat topic-brief format
+        when(savedRepo.findByUserIdOrderByPinnedDescUpdatedAtDesc("usr_1"))
+                .thenReturn(List.of(docAi1, docAi2));
+        String singleMd = service.exportMarkdown(user, new LibraryExportRequest(List.of(), null, null));
+        assertThat(singleMd)
+                .contains("# PulseHub 个人情报库专题简报")
+                .contains("## 1. 国产GPU集群落地")
+                .contains("## 2. 开源推理模型发布")
+                .doesNotContain("## 分组：")
+                .doesNotContain("### 1.");
     }
 
     private static EventClusterDocument cluster(

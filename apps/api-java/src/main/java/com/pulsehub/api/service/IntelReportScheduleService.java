@@ -504,19 +504,13 @@ public class IntelReportScheduleService {
                         .and("created_at").gte(windowStart))
                 .with(Sort.by(Sort.Order.desc("created_at")))
                 .limit(IntelReportService.MAX_REPORT_EVENTS * 3);
-        logQuery.fields().include("event_id");
+        logQuery.fields().include("event_id").include("match_score");
 
         List<Document> logDocs = mongoTemplate.find(logQuery, Document.class, "delivery_logs");
         if (logDocs == null || logDocs.isEmpty()) {
             return List.of();
         }
-        LinkedHashSet<String> candidateIds = new LinkedHashSet<>();
-        for (Document doc : logDocs) {
-            String eventId = doc.getString("event_id");
-            if (eventId != null && !eventId.isBlank()) {
-                candidateIds.add(eventId.trim());
-            }
-        }
+        List<String> candidateIds = RadarDigestService.rankCandidateEventIdsByMatchScore(logDocs, null);
         if (candidateIds.isEmpty()) {
             return List.of();
         }

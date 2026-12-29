@@ -335,80 +335,113 @@ public class LibraryService {
             quotaService.consume(user.userId(), effectivePlanTier, QuotaMetric.EXPORTS);
         }
 
+        Map<String, List<ExportEntry>> entriesByFolder = new LinkedHashMap<>();
+        for (ExportEntry entry : exportEntries) {
+            String resolvedFolder = nonBlankOrDefault(entry.saved().folder(), SavedEventDocument.DEFAULT_FOLDER);
+            entriesByFolder.computeIfAbsent(resolvedFolder, ignored -> new ArrayList<>()).add(entry);
+        }
+        boolean mixedFolderCollection = folderFilter == null
+                && blankToNull(req.title()) == null
+                && entriesByFolder.size() >= 2;
+
         String briefTitle = blankToNull(req.title()) != null
                 ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(req.title().trim())
-                : (folderFilter != null ? folderFilter + " · 专题情报简报" : "PulseHub 个人情报库专题简报");
+                : (folderFilter != null
+                        ? folderFilter + " · 专题情报简报"
+                        : (mixedFolderCollection ? "PulseHub 个人情报库汇编" : "PulseHub 个人情报库专题简报"));
 
         StringBuilder md = new StringBuilder();
         md.append("# ").append(briefTitle).append("\n\n");
         md.append("- **生成时间**：").append(SHANGHAI_FMT.format(Instant.now())).append("\n");
         md.append("- **收录事件**：").append(exportEntries.size()).append(" 条\n\n");
 
-        int index = 1;
-        for (ExportEntry entry : exportEntries) {
-            SavedEventDocument doc = entry.saved();
-            EventDocument event = entry.event();
-            EventClusterDocument cluster = entry.cluster();
-            String title = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
-                    event != null && event.title() != null ? event.title() : cluster.representativeTitle()
-            );
-            String channelKey = event != null ? event.channelKey() : cluster.channelKey();
-            String lead = event != null && event.summaryLead() != null
-                    ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(EditorialTextUtils.stripInlineCitations(event.summaryLead()))
-                    : "";
-
-            md.append("## ").append(index++).append(". ").append(title).append("\n\n");
-            md.append("- **频道**：").append(EditorialTextUtils.channelDisplayName(channelKey));
-            md.append(" · **分组**：").append(nonBlankOrDefault(doc.folder(), SavedEventDocument.DEFAULT_FOLDER));
-            if (doc.tags() != null && !doc.tags().isEmpty()) {
-                md.append(" · **标签**：").append(String.join("、", doc.tags()));
-            }
-            md.append("\n\n");
-            if (!lead.isBlank()) {
-                md.append(lead).append("\n\n");
-            }
-            if (event != null && event.keyMetrics() != null && !event.keyMetrics().isEmpty()) {
-                md.append("**关键指标**\n");
-                for (EventDocument.KeyMetric metric : event.keyMetrics()) {
-                    if (metric == null) {
-                        continue;
-                    }
-                    md.append("- ").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(metric.label())))
-                            .append("：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(metric.value())));
-                    if (metric.context() != null && !metric.context().isBlank()) {
-                        md.append("（").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(metric.context().trim())).append("）");
-                    }
-                    md.append("\n");
+        if (mixedFolderCollection) {
+            for (Map.Entry<String, List<ExportEntry>> group : entriesByFolder.entrySet()) {
+                md.append("## 分组：")
+                        .append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(group.getKey()))
+                        .append("\n\n");
+                int index = 1;
+                for (ExportEntry entry : group.getValue()) {
+                    appendExportEntry(md, entry, "### ", index++, rules);
                 }
-                md.append("\n");
             }
-            if (doc.note() != null && !doc.note().isBlank()) {
-                md.append("> **个人批注**：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.note().trim())).append("\n\n");
-            }
-            if (event != null && event.citations() != null && !event.citations().isEmpty()) {
-                md.append("**参考出处**\n");
-                int cIdx = 1;
-                for (EventDocument.Citation cite : event.citations()) {
-                    if (cite == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
-                            rules, cite.sourceName(), cite.title(), cite.verbatimQuote())) {
-                        continue;
-                    }
-                    String citeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(cite.title()));
-                    String srcName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(cite.sourceName()));
-                    if (cite.url() != null && !cite.url().isBlank()) {
-                        md.append(cIdx++).append(". [").append(srcName.isEmpty() ? citeTitle : srcName)
-                                .append("](").append(cite.url().trim()).append(") — ").append(citeTitle).append("\n");
-                    } else {
-                        md.append(cIdx++).append(". ").append(srcName).append(" — ").append(citeTitle).append("\n");
-                    }
-                }
-                md.append("\n");
+        } else {
+            int index = 1;
+            for (ExportEntry entry : exportEntries) {
+                appendExportEntry(md, entry, "## ", index++, rules);
             }
         }
 
         md.append("---\n");
         md.append("_由 PulseHub 脉络智汇生成 · 基于公开多源报道整理并附原文出处，仅供参考，不构成投资建议。_\n");
         return md.toString();
+    }
+
+    private static void appendExportEntry(
+            StringBuilder md,
+            ExportEntry entry,
+            String headingPrefix,
+            int index,
+            DynamicRulesSnapshot rules
+    ) {
+        SavedEventDocument doc = entry.saved();
+        EventDocument event = entry.event();
+        EventClusterDocument cluster = entry.cluster();
+        String title = BuiltInSensitiveWordGuard.sanitizeLeaderNames(
+                event != null && event.title() != null ? event.title() : cluster.representativeTitle()
+        );
+        String channelKey = event != null ? event.channelKey() : cluster.channelKey();
+        String lead = event != null && event.summaryLead() != null
+                ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(EditorialTextUtils.stripInlineCitations(event.summaryLead()))
+                : "";
+
+        md.append(headingPrefix).append(index).append(". ").append(title).append("\n\n");
+        md.append("- **频道**：").append(EditorialTextUtils.channelDisplayName(channelKey));
+        md.append(" · **分组**：").append(nonBlankOrDefault(doc.folder(), SavedEventDocument.DEFAULT_FOLDER));
+        if (doc.tags() != null && !doc.tags().isEmpty()) {
+            md.append(" · **标签**：").append(String.join("、", doc.tags()));
+        }
+        md.append("\n\n");
+        if (!lead.isBlank()) {
+            md.append(lead).append("\n\n");
+        }
+        if (event != null && event.keyMetrics() != null && !event.keyMetrics().isEmpty()) {
+            md.append("**关键指标**\n");
+            for (EventDocument.KeyMetric metric : event.keyMetrics()) {
+                if (metric == null) {
+                    continue;
+                }
+                md.append("- ").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(metric.label())))
+                        .append("：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(metric.value())));
+                if (metric.context() != null && !metric.context().isBlank()) {
+                    md.append("（").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(metric.context().trim())).append("）");
+                }
+                md.append("\n");
+            }
+            md.append("\n");
+        }
+        if (doc.note() != null && !doc.note().isBlank()) {
+            md.append("> **个人批注**：").append(BuiltInSensitiveWordGuard.sanitizeLeaderNames(doc.note().trim())).append("\n\n");
+        }
+        if (event != null && event.citations() != null && !event.citations().isEmpty()) {
+            md.append("**参考出处**\n");
+            int cIdx = 1;
+            for (EventDocument.Citation cite : event.citations()) {
+                if (cite == null || BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                        rules, cite.sourceName(), cite.title(), cite.verbatimQuote())) {
+                    continue;
+                }
+                String citeTitle = BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(cite.title()));
+                String srcName = BuiltInSensitiveWordGuard.sanitizeLeaderNames(safe(cite.sourceName()));
+                if (cite.url() != null && !cite.url().isBlank()) {
+                    md.append(cIdx++).append(". [").append(srcName.isEmpty() ? citeTitle : srcName)
+                            .append("](").append(cite.url().trim()).append(") — ").append(citeTitle).append("\n");
+                } else {
+                    md.append(cIdx++).append(". ").append(srcName).append(" — ").append(citeTitle).append("\n");
+                }
+            }
+            md.append("\n");
+        }
     }
 
     private Map<String, EventDocument> loadPassedEventsMap(Set<String> eventIds) {

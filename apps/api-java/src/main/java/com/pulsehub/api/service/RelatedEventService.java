@@ -11,15 +11,15 @@ import com.pulsehub.api.domain.EventDocument;
 import com.pulsehub.api.domain.SafetyStatus;
 import com.pulsehub.api.repository.EventClusterRepository;
 import com.pulsehub.api.repository.EventRepository;
+import com.pulsehub.api.service.EventCohesionScorer.CandidateFeatures;
+import com.pulsehub.api.service.EventCohesionScorer.CandidateInput;
+import com.pulsehub.api.service.EventCohesionScorer.PairScore;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
@@ -31,8 +31,8 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 /**
- * Computes related events using centroid vector cosine similarity when available,
- * falling back to shared channel and lexical keyword overlap. Strictly Fail-Closed.
+ * Computes related events by delegating pairwise vector/keyword scoring to
+ * {@link EventCohesionScorer}. Strictly Fail-Closed and rejects pure same-channel matches.
  */
 @Service
 public class RelatedEventService {
@@ -104,7 +104,14 @@ public class RelatedEventService {
         }
 
         List<Double> targetVector = targetCluster != null ? targetCluster.centroidVector() : null;
-        Set<String> targetTokens = extractTokens(targetTitle, targetSummary, targetEvent);
+        CandidateFeatures targetFeatures = EventCohesionScorer.featuresOf(new CandidateInput(
+                targetClusterId,
+                targetChannel,
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(targetTitle),
+                BuiltInSensitiveWordGuard.sanitizeLeaderNames(targetSummary),
+                targetVector,
+                targetEvent
+        ));
 
         Instant cutoff = Instant.now().minus(CANDIDATE_DAYS, ChronoUnit.DAYS);
         Query query = Query.query(Criteria.where("safety_status").is(SafetyStatus.PASSED.getValue())
@@ -136,35 +143,22 @@ public class RelatedEventService {
                     ? candEvent.title()
                     : candidate.representativeTitle();
             String summaryLead = candEvent != null ? candEvent.summaryLead() : null;
-            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(rules, title, summaryLead)) {
+            if (BuiltInSensitiveWordGuard.hasAnyHardBlockSignal(
+                    rules, title, summaryLead, candidate.representativeTitle())) {
                 continue;
             }
 
-            Double cosine = cosineSimilarity(targetVector, candidate.centroidVector());
-            boolean sameChannel = targetChannel != null && targetChannel.equals(candidate.channelKey());
-            Set<String> candTokens = extractTokens(title, summaryLead, candEvent);
-            int overlap = countOverlap(targetTokens, candTokens);
-            double lexicalRatio = (targetTokens.isEmpty() || candTokens.isEmpty())
-                    ? 0.0
-                    : (double) overlap / Math.max(1, Math.min(targetTokens.size(), candTokens.size()));
-
-            double similarity;
-            String reason;
-            if (cosine != null && cosine > 0.0) {
-                similarity = Math.min(1.0, cosine + (sameChannel ? 0.04 : 0.0));
-                if (similarity < 0.35 && overlap == 0 && !sameChannel) {
-                    continue;
-                }
-                reason = similarity >= 0.70 ? "高度相似事件脉络" : "同主题相关进展";
-            } else {
-                if (overlap == 0 && !sameChannel) {
-                    continue;
-                }
-                similarity = Math.min(0.92, (sameChannel ? 0.32 : 0.12) + lexicalRatio * 0.55);
-                if (similarity < 0.30) {
-                    continue;
-                }
-                reason = overlap > 0 ? "共同关注关键词" : "同频道关联动态";
+            CandidateFeatures candFeatures = EventCohesionScorer.featuresOf(new CandidateInput(
+                    candidate.clusterId(),
+                    candidate.channelKey(),
+                    BuiltInSensitiveWordGuard.sanitizeLeaderNames(title),
+                    summaryLead != null ? BuiltInSensitiveWordGuard.sanitizeLeaderNames(summaryLead) : null,
+                    candidate.centroidVector(),
+                    candEvent
+            ));
+            PairScore pair = EventCohesionScorer.scorePair(targetFeatures, candFeatures);
+            if (!pair.related()) {
+                continue;
             }
 
             int sourceCount = candEvent != null && candEvent.distinctSources() > 0
@@ -173,7 +167,6 @@ public class RelatedEventService {
             Instant updatedAt = candEvent != null && candEvent.updatedAt() != null
                     ? candEvent.updatedAt()
                     : (candidate.updatedAt() != null ? candidate.updatedAt() : candidate.lastActiveAt());
-            double roundedScore = Math.round(similarity * 1000.0) / 1000.0;
 
             scored.add(new RelatedEventItem(
                     candidate.clusterId(),
@@ -184,8 +177,8 @@ public class RelatedEventService {
                     candidate.heatScore(),
                     sourceCount,
                     updatedAt,
-                    roundedScore,
-                    reason
+                    pair.similarity(),
+                    pair.reason()
             ));
         }
 
@@ -197,58 +190,6 @@ public class RelatedEventService {
     }
 
     static Double cosineSimilarity(List<Double> a, List<Double> b) {
-        if (a == null || b == null || a.isEmpty() || a.size() != b.size()) {
-            return null;
-        }
-        double dot = 0.0;
-        double normA = 0.0;
-        double normB = 0.0;
-        for (int i = 0; i < a.size(); i++) {
-            double x = a.get(i);
-            double y = b.get(i);
-            dot += x * y;
-            normA += x * x;
-            normB += y * y;
-        }
-        if (normA <= 1e-12 || normB <= 1e-12) {
-            return null;
-        }
-        return dot / (Math.sqrt(normA) * Math.sqrt(normB));
-    }
-
-    private static Set<String> extractTokens(String title, String summary, EventDocument event) {
-        Set<String> tokens = new HashSet<>();
-        if (event != null) {
-            for (String kw : RadarKeywordExtractor.deriveKeywords(event)) {
-                if (kw != null && kw.length() >= 2) {
-                    tokens.add(kw.toLowerCase(Locale.ROOT));
-                }
-            }
-        } else {
-            EventDocument pseudo = new EventDocument(
-                    null, "tmp", "tmp", "", title, summary, null,
-                    List.of(), List.of(), List.of(), List.of(), List.of(),
-                    0, 0, "passed", false, 0.0, null, null, "1.0"
-            );
-            for (String kw : RadarKeywordExtractor.deriveKeywords(pseudo)) {
-                if (kw != null && kw.length() >= 2) {
-                    tokens.add(kw.toLowerCase(Locale.ROOT));
-                }
-            }
-        }
-        return tokens;
-    }
-
-    private static int countOverlap(Set<String> a, Set<String> b) {
-        if (a.isEmpty() || b.isEmpty()) {
-            return 0;
-        }
-        int count = 0;
-        for (String token : a) {
-            if (b.contains(token)) {
-                count++;
-            }
-        }
-        return count;
+        return EventCohesionScorer.cosineSimilarity(a, b);
     }
 }

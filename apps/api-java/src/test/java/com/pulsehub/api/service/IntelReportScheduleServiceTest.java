@@ -516,6 +516,49 @@ class IntelReportScheduleServiceTest {
         assertThat(payload2.has("custom_style_note")).isFalse();
     }
 
+    @Test
+    void scheduledReportRanksEventsByMatchScoreDescendingWithRecencyTieBreakAndFailClosed() throws Exception {
+        RadarRuleDocument dailyRadar = scheduledRadar("rad_rank", "daily", "09:00", "weekly_brief", null, false);
+        when(mongoTemplate.find(any(Query.class), eq(RadarRuleDocument.class))).thenReturn(List.of(dailyRadar));
+        when(mongoTemplate.findAndModify(any(Query.class), any(Update.class),
+                any(FindAndModifyOptions.class), eq(RadarRuleDocument.class)))
+                .thenReturn(dailyRadar);
+        when(mongoTemplate.find(any(Query.class), eq(Document.class), eq("delivery_logs")))
+                .thenReturn(List.of(
+                        new Document("event_id", "evt_low_new").append("match_score", 0.52),
+                        new Document("event_id", "evt_missing_a"),
+                        new Document("event_id", "evt_high_old").append("match_score", 0.94),
+                        new Document("event_id", "evt_blocked").append("match_score", 0.99),
+                        new Document("event_id", "evt_missing_b").append("match_score", null)
+                ));
+        when(eventRepository.findByEventIdInAndSafetyStatus(any(), eq(SafetyStatus.PASSED.getValue())))
+                .thenReturn(List.of(
+                        passedEvent("evt_low_new"),
+                        passedEvent("evt_missing_a"),
+                        passedEvent("evt_high_old"),
+                        passedEvent("evt_missing_b")
+                ));
+        when(eventClusterRepository.findByClusterIdIn(any()))
+                .thenReturn(List.of(
+                        passedCluster("evt_low_new"),
+                        passedCluster("evt_missing_a"),
+                        passedCluster("evt_high_old"),
+                        passedCluster("evt_missing_b")
+                ));
+
+        serviceAt(TUESDAY_0930_CST).pollAndEnqueueDueScheduledReports();
+
+        ArgumentCaptor<IntelReportDocument> captor = ArgumentCaptor.forClass(IntelReportDocument.class);
+        verify(reportRepository).save(captor.capture());
+        assertThat(captor.getValue().sourceEventIds())
+                .containsExactly("evt_high_old", "evt_low_new", "evt_missing_a", "evt_missing_b");
+
+        ArgumentCaptor<Query> logQueryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate).find(logQueryCaptor.capture(), eq(Document.class), eq("delivery_logs"));
+        assertThat(logQueryCaptor.getValue().getFieldsObject().get("event_id")).isEqualTo(1);
+        assertThat(logQueryCaptor.getValue().getFieldsObject().get("match_score")).isEqualTo(1);
+    }
+
     private static RadarRuleDocument scheduledRadar(
             String radarId,
             String frequency,

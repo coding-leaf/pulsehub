@@ -185,6 +185,39 @@ paths:
         "404":
           description: 目标事件不存在或未放行
 
+  /api/v1/events/cohesion-check:
+    post:
+      tags: [Events]
+      summary: 评估多条已放行事件之间的关联内聚度与专题聚组（零 LLM，Fail-Closed）
+      operationId: checkEventsCohesion
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CohesionCheckRequest"
+      responses:
+        "200":
+          description: 事件内聚度与专题聚组结果（仅统计 safety_status=passed 且未命中硬拦截词的事件；缺失或未放行 ID 计入 skipped_count 且不泄露标题）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CohesionCheckApiResponse"
+        "400":
+          description: event_ids 参数非法或无已放行可用事件（NO_PASSED_EVENTS）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+        "401":
+          description: 未登录或会话已吊销（code=40101）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
   /api/v1/library:
     get:
       tags: [Library]
@@ -244,6 +277,66 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LibraryStatusApiResponse"
+
+  /api/v1/library/groups:
+    get:
+      tags: [Library]
+      summary: 按关联度将当前用户已放行收藏聚组为专题与独立事件（零 LLM，Fail-Closed）
+      operationId: listLibraryGroups
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: folder
+          in: query
+          required: false
+          description: 可选分组名称筛选
+          schema: { type: string }
+      responses:
+        "200":
+          description: 个人情报库关联专题聚组结果（仅包含 safety_status=passed 且未命中硬拦截词的事件）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibraryGroupsApiResponse"
+        "401":
+          description: 未登录或会话已吊销（code=40101）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+
+  /api/v1/library/suggestions:
+    get:
+      tags: [Library]
+      summary: 为指定已放行事件推荐个人情报库分组与标签（零 LLM，Fail-Closed）
+      operationId: getLibrarySuggestions
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: event_id
+          in: query
+          required: true
+          description: 目标事件 ID
+          schema: { type: string }
+      responses:
+        "200":
+          description: 分组与标签推荐结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LibrarySuggestionsApiResponse"
+        "401":
+          description: 未登录或会话已吊销（code=40101）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
+        "404":
+          description: 目标事件不存在或未放行（EVENT_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericApiResponse"
 
   /api/v1/library/items:
     post:
@@ -5442,6 +5535,72 @@ components:
           properties:
             data: { $ref: "#/components/schemas/RelatedEventsPayload" }
 
+    CohesionCheckRequest:
+      type: object
+      required: [event_ids]
+      properties:
+        event_ids:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items: { type: string }
+
+    CohesionGroupSummary:
+      type: object
+      required:
+        - group_id
+        - suggested_label
+        - shared_keywords
+        - event_ids
+        - avg_similarity
+      properties:
+        group_id: { type: string }
+        suggested_label: { type: string }
+        shared_keywords:
+          type: array
+          items: { type: string }
+        event_ids:
+          type: array
+          items: { type: string }
+        avg_similarity: { type: number }
+
+    CohesionCheckResponse:
+      type: object
+      required:
+        - cohesion_level
+        - cohesion_score
+        - groups
+        - outlier_event_ids
+        - skipped_count
+      properties:
+        cohesion_level:
+          type: string
+          enum: [single, high, partial, low]
+        cohesion_score:
+          type: number
+          minimum: 0
+          maximum: 1
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/CohesionGroupSummary" }
+        outlier_event_ids:
+          type: array
+          items: { type: string }
+        skipped_count:
+          type: integer
+          minimum: 0
+          description: 缺失、pending、blocked 或命中硬拦截词被跳过的事件 ID 数量（不泄露标题或原因）
+        warning:
+          type: string
+          nullable: true
+
+    CohesionCheckApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/CohesionCheckResponse" }
+
     LibraryFolderStat:
       type: object
       required: [name, count]
@@ -5547,6 +5706,114 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/LibraryStatusPayload" }
+
+    LibraryGroupItem:
+      type: object
+      required:
+        - saved_id
+        - event_id
+        - cluster_id
+        - title
+        - channel_key
+        - folder
+        - tags
+        - suggested_tags
+        - source_count
+        - heat_score
+        - updated_at
+      properties:
+        saved_id: { type: string }
+        event_id: { type: string }
+        cluster_id: { type: string }
+        title: { type: string }
+        summary_lead: { type: string, nullable: true }
+        channel_key: { type: string }
+        folder: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        suggested_tags:
+          type: array
+          items: { type: string }
+        source_count:
+          type: integer
+          minimum: 0
+        heat_score: { type: number }
+        updated_at: { type: string, format: date-time }
+
+    LibraryTopicGroup:
+      type: object
+      required:
+        - group_id
+        - suggested_label
+        - shared_keywords
+        - avg_similarity
+        - items
+      properties:
+        group_id: { type: string }
+        suggested_label: { type: string }
+        shared_keywords:
+          type: array
+          items: { type: string }
+        avg_similarity: { type: number }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LibraryGroupItem" }
+
+    LibraryGroupSummary:
+      type: object
+      required:
+        - total_events
+        - grouped_events
+        - group_count
+        - outlier_count
+      properties:
+        total_events: { type: integer, minimum: 0 }
+        grouped_events: { type: integer, minimum: 0 }
+        group_count: { type: integer, minimum: 0 }
+        outlier_count: { type: integer, minimum: 0 }
+
+    LibraryGroupsResponse:
+      type: object
+      required:
+        - groups
+        - outliers
+        - summary
+      properties:
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/LibraryTopicGroup" }
+        outliers:
+          type: array
+          items: { $ref: "#/components/schemas/LibraryGroupItem" }
+        summary: { $ref: "#/components/schemas/LibraryGroupSummary" }
+
+    LibraryGroupsApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LibraryGroupsResponse" }
+
+    LibrarySuggestionsResponse:
+      type: object
+      required:
+        - event_id
+        - suggested_tags
+      properties:
+        event_id: { type: string }
+        suggested_folder: { type: string, nullable: true }
+        suggested_folder_reason: { type: string, nullable: true }
+        suggested_tags:
+          type: array
+          items: { type: string }
+
+    LibrarySuggestionsApiResponse:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponseEnvelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LibrarySuggestionsResponse" }
 
     LibrarySaveRequest:
       type: object

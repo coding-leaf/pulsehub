@@ -1,0 +1,14 @@
+{
+  "slug": "report-compare-cohesion",
+  "dirName": "2026-12-30-report-compare-cohesion",
+  "title": "report-compare-cohesion",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-29T16:47:58.324Z",
+  "instanceId": "tsk_5754659c88cad91d",
+  "baseCommit": "afba7b9ebcfbe9729d09e3133ebcbc6efeb3adb2",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-29T16:49:39.306Z",
+  "archivedAt": "2026-12-29T16:59:06.664Z"
+}

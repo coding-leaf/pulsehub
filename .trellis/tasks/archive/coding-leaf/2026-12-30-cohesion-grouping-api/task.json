@@ -1,0 +1,14 @@
+{
+  "slug": "cohesion-grouping-api",
+  "dirName": "2026-12-30-cohesion-grouping-api",
+  "title": "cohesion-grouping-api",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-29T16:27:10.201Z",
+  "instanceId": "tsk_e39c63999bb60738",
+  "baseCommit": "afba7b9ebcfbe9729d09e3133ebcbc6efeb3adb2",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-29T16:28:23.586Z",
+  "archivedAt": "2026-12-29T16:36:50.711Z"
+}

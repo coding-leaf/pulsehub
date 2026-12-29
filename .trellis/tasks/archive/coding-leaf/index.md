@@ -25,3 +25,7 @@
 | 2026-12-24 | global-prompt-governance | global-prompt-governance | [plan.md](2026-12-24-global-prompt-governance/plan.md) |
 | 2026-12-29 | source-hygiene-and-pipeline-fixes | source-hygiene-and-pipeline-fixes | [plan.md](2026-12-29-source-hygiene-and-pipeline-fixes/plan.md) |
 | 2026-12-29 | frontend-research-loop-ux | frontend-research-loop-ux | [plan.md](2026-12-29-frontend-research-loop-ux/plan.md) |
+| 2026-12-30 | cohesion-grouping-api | cohesion-grouping-api | [plan.md](2026-12-30-cohesion-grouping-api/plan.md) |
+| 2026-12-30 | library-smart-grouping | library-smart-grouping | [plan.md](2026-12-30-library-smart-grouping/plan.md) |
+| 2026-12-30 | report-compare-cohesion | report-compare-cohesion | [plan.md](2026-12-30-report-compare-cohesion/plan.md) |
+| 2026-12-30 | radar-digest-and-polish | radar-digest-and-polish | [plan.md](2026-12-30-radar-digest-and-polish/plan.md) |

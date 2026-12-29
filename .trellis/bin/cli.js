@@ -7,28 +7,31 @@ import { parseFlags } from "./core/flags.js";
 import { getGitRepoRoot, isGitRepo, resolveGitCommit } from "./core/git.js";
 import { initProject } from "./core/init.js";
 import { findRepoRoot, REPO_CLI_CMD, repoCliCommand } from "./core/paths.js";
-import { ackSpecs, checkSpecs, matchSpecs } from "./core/spec.js";
-import { archiveTask, createTask, listActiveTasks, resolveActiveTask, resolveSessionId, startTask, useTask, } from "./core/task.js";
+import { resolveBridgedAgentSessionId, resolveBridgedAgySessionId, resolveCliSession, } from "./core/session.js";
+import { ackSpecs, checkSpecs, findArchiveSpecTipAreas, matchSpecs } from "./core/spec.js";
+import { archiveTask, createTask, listActiveTasks, resolveActiveTask, startTask, useTask, } from "./core/task.js";
 import { clearLocalUser, resolveUser, setLocalUser } from "./core/user.js";
 import { recordCliReviewedTestDiff, runAgyHook } from "./hooks/agy.js";
+import { runCodexHook } from "./hooks/codex.js";
 export { parseFlags };
-const HELP_TEXT = `TrellisX (tlx) 0.2.0-beta.6 — Self-contained AI coding harness (clone & run via \`${REPO_CLI_CMD}\` or global \`tlx\`)
+const HELP_TEXT = `TrellisX (tlx) 0.2.0-beta.8 — Self-contained AI coding harness (clone & run via \`${REPO_CLI_CMD}\` or global \`tlx\`)
 
 Usage:
-  tlx init [--hooks] [--bin-only] [--minimal] [--force]
+  tlx init [--hooks] [--bin-only] [--minimal] [--force] [--codex-hooks]
       Default: cross-host self-contained kit (AGENTS.md + .trellis/.gitignore + .trellis/bin/ + .trellis/tasks/ + .agents/skills).
-      --hooks     Opt-in thin Antigravity hooks (.agents/hooks.json) in addition to the default kit.
-      --bin-only  Force-sync .trellis/bin/ runtime only without touching AGENTS.md, skills, or hooks.
-      --minimal   Only write AGENTS.md and .trellis/.gitignore.
-      --force     Overwrite managed files (never clobbers AGENTS.md).
+      --hooks        Opt-in thin Antigravity hooks (.agents/hooks.json) in addition to the default kit.
+      --codex-hooks  Opt-in thin Codex CLI hooks (.codex/hooks.json) in addition to the default kit.
+      --bin-only     Force-sync .trellis/bin/ runtime only without touching AGENTS.md, skills, or hooks.
+      --minimal      Only write AGENTS.md and .trellis/.gitignore.
+      --force        Overwrite managed files (never clobbers AGENTS.md).
 
   tlx user [<name> | --clear]
       Show, override (.trellis/.runtime/user), or clear the local developer user identity.
       Auto-resolves: --user / TLX_USER -> .trellis/.runtime/user -> git config -> OS user -> default.
 
-  tlx task <create|use|start|current|list|archive> [--user <name>] [--all] [--large]
+  tlx task <create|use|start|current|list|archive> [--user <name>] [--all]
       Per-user task & plan.md workflow (.trellis/tasks/<user>/<date>-<slug>/ + per-user archive index).
-      start --large  Bypass slice scope soft gate after explicit user approval for a large slice.
+      start  Plan size warnings are advisory. Split by independently verifiable outcomes.
 
   tlx spec [match|check|ack|--help]
       Optional path-bound Spec routing & content-hash staleness checks (run \`tlx spec --help\`)
@@ -36,8 +39,8 @@ Usage:
   tlx diff-tests [--base <ref>] [--strict] [--session <id>]
       Deterministic scan of modified/deleted existing test assertions (resolves merge-base vs working tree)
 
-  tlx hook <pre-invocation|pre-tool-use|stop>
-      Optional Antigravity hook runner (enabled via \`tlx init --hooks\`)
+  tlx hook <pre-invocation|pre-tool-use|stop|codex>
+      Optional Antigravity or Codex CLI hook runner (enabled via \`tlx init --hooks\` / \`tlx init --codex-hooks\`)
 `;
 const SPEC_HELP_TEXT = `TrellisX Spec — Optional path-bound gotchas, external contracts & architectural decisions (.trellis/spec/*.md)
 
@@ -51,13 +54,14 @@ Usage:
       Check stale Specs via watch: (fallback covers:) content hash / git fallback + unmapped areas.
       With --strict (CI), exits non-zero if any watched Spec is stale, unacked, or modified without re-ack.
   tlx spec ack <spec-path> [spec-path...]
-      Record normalized watch: (fallback covers:) hashes in .trellis/spec/.ack.json (works before commit)
+      Record normalized watch: (fallback covers:) hashes in .trellis/spec/.ack.json (works before commit;
+      bridged AI sessions cannot ack a stale Spec without editing its body — do not pad filler text on pure refactors, let the user ack in a standalone terminal)
 
 Frontmatter format (.trellis/spec/<domain>.md):
   ---
-  covers:                 # routing globs for \`tlx spec match\` (omit for global cross-cutting Spec)
+  covers:                 # wide routing globs for \`tlx spec match\` (include consumers/impls that must read this Spec; omit for global cross-cutting Spec)
     - src/api/**/*.{ts,tsx}
-  watch:                  # optional staleness globs (default: covers; use \`watch: []\` for route-only decisions/ADR without ack)
+  watch:                  # narrow staleness globs for contract/schema sources only (omit -> defaults to covers; keep pure consumers/impls out of watch; use \`watch: []\` for route-only decisions/ADR)
     - src/api/types.ts
   ignore:                 # optional exclusions
     - "**/*.test.ts"
@@ -130,7 +134,8 @@ function main() {
     if (cmd === "hook") {
         const mode = (rest[0] || "").trim().toLowerCase();
         const stdin = readAllStdin();
-        process.stdout.write(runAgyHook(mode, stdin) + "\n");
+        const out = mode === "codex" ? runCodexHook(stdin) : runAgyHook(mode, stdin);
+        process.stdout.write(out + "\n");
         return;
     }
     if (cmd === "init") {
@@ -138,11 +143,13 @@ function main() {
         const targetDir = process.cwd();
         const minimal = Boolean(flags.minimal);
         const hooks = Boolean(flags.hooks);
+        const codexHooks = Boolean(flags["codex-hooks"]);
         const binOnly = Boolean(flags["bin-only"]);
         const res = initProject(targetDir, {
             force: Boolean(flags.force || flags.f),
             minimal,
             hooks,
+            codexHooks,
             binOnly,
         });
         console.log(`Initialized TrellisX in ${path.resolve(targetDir)}`);
@@ -159,13 +166,17 @@ function main() {
         if (res.hooksPath && res.created.includes(res.hooksPath)) {
             console.log(`  Note: ${res.hooksPath} changed — run /hooks to re-trust and open a new Agent session so the updated hooks take effect.`);
         }
+        if (res.codexHooksPath && res.created.includes(res.codexHooksPath)) {
+            console.log(`  Note: ${res.codexHooksPath} changed — in a trusted project, review/trust changes with /hooks and open a new Codex session so the updated hooks take effect.`);
+        }
         return;
     }
     if (cmd === "diff-tests") {
         const { flags } = parseFlags(rest);
         const strict = Boolean(flags.strict);
         const { repoRoot, hasTrellis } = resolveDiffTestsRepoRoot();
-        const sessionId = typeof flags.session === "string" ? flags.session : resolveSessionId();
+        const resolvedSession = resolveCliSession(hasTrellis ? repoRoot : undefined, typeof flags.session === "string" ? flags.session : undefined);
+        const sessionId = resolvedSession.sessionId;
         let baseCommit = null;
         if (hasTrellis) {
             const resolved = resolveDefaultBaseCommit(repoRoot, flags.base, sessionId);
@@ -202,13 +213,8 @@ function main() {
         if (res.addedTestFiles.length > 0) {
             console.log(`  Added new test files: ${res.addedTestFiles.join(", ")}`);
         }
-        if (hasTrellis) {
-            const explicitSessionId = (typeof flags.session === "string" && flags.session.trim()) ||
-                (process.env.TLX_SESSION_ID && process.env.TLX_SESSION_ID.trim()) ||
-                "";
-            if (explicitSessionId) {
-                recordCliReviewedTestDiff(repoRoot, explicitSessionId, riskyTests);
-            }
+        if (hasTrellis && resolvedSession.hasExplicitOrMapped) {
+            recordCliReviewedTestDiff(repoRoot, sessionId, riskyTests);
         }
         if (strict && riskyTests.length > 0) {
             console.error(`Strict check failed: ${riskyTests.length} existing test file(s) modified/removed assertions or were deleted. Verify each change is an equivalent contract-evolution migration with full assertion coverage (use --strict for test-freeze gates).`);
@@ -245,7 +251,7 @@ function main() {
     if (cmd === "task") {
         const sub = rest[0];
         const { positional, flags } = parseFlags(rest.slice(1));
-        const sessionId = typeof flags.session === "string" ? flags.session : resolveSessionId();
+        const sessionId = resolveCliSession(repoRoot, typeof flags.session === "string" ? flags.session : undefined).sessionId;
         const explicitUser = typeof flags.user === "string" ? flags.user : undefined;
         if (sub === "create") {
             const slug = positional[0];
@@ -254,7 +260,7 @@ function main() {
             const title = typeof flags.title === "string" ? flags.title : undefined;
             const created = createTask(repoRoot, slug, title, sessionId, explicitUser);
             console.log(`Created task: ${created.relDir} (owner: ${created.record.owner}, status: ${created.record.status})`);
-            console.log(`Edit ${created.relDir}/plan.md, present it to the user, then run \`${cliHint} task start ${created.record.slug}\`.`);
+            console.log(`Edit ${created.relDir}/plan.md, present it to the user, then run \`${cliHint} task start ${created.record.slug}\`. Only ${created.relDir}/** may be edited now.`);
             return;
         }
         if (sub === "use") {
@@ -265,7 +271,7 @@ function main() {
             const ownerTag = bound.record.owner ? `@${bound.record.owner} ` : "";
             console.log(`Attached session (${sessionId}) to: ${ownerTag}${bound.relDir} [${bound.record.status}]`);
             if (bound.record.status === "planning") {
-                console.log(`Next: finish ${bound.relDir}/plan.md, present it to the user, then run \`${cliHint} task start ${bound.record.slug}\`.`);
+                console.log(`Next: finish ${bound.relDir}/plan.md, present it to the user, then run \`${cliHint} task start ${bound.record.slug}\`. Only ${bound.relDir}/** may be edited now.`);
             }
             else if (bound.record.status === "building") {
                 console.log(`Next: implement per ${bound.relDir}/plan.md (tlx-build) -> read-only tlx-verify (run \`${cliHint} diff-tests\` / \`${cliHint} spec check\`) -> commit & \`${cliHint} task archive ${bound.record.slug}\`.`);
@@ -275,9 +281,12 @@ function main() {
         if (sub === "start") {
             const started = startTask(repoRoot, positional[0], {
                 sessionId,
+                bridgedSessionId: resolveBridgedAgySessionId() ?? undefined,
                 owner: explicitUser,
                 large: Boolean(flags.large),
             });
+            if (started.scopeWarning)
+                console.warn(started.scopeWarning);
             console.log(`Started task: ${started.relDir} (status: ${started.record.status})`);
             console.log(`Next: implement per ${started.relDir}/plan.md (tlx-build) -> read-only tlx-verify (run \`${cliHint} diff-tests\` / \`${cliHint} spec check\`) -> commit & \`${cliHint} task archive ${started.record.slug}\`.`);
             return;
@@ -331,6 +340,14 @@ function main() {
             const archived = archiveTask(repoRoot, positional[0], sessionId, explicitUser);
             console.log(`Archived: ${archived.archivedRelDir}`);
             console.log(`Index updated: ${archived.indexRelPath}`);
+            for (const warning of archived.warnings) {
+                console.log(`Audit: ${warning}`);
+            }
+            const tipAreas = findArchiveSpecTipAreas(repoRoot, archived.record.baseCommit);
+            if (tipAreas.length > 0) {
+                const preview = tipAreas.slice(0, 4).join(", ") + (tipAreas.length > 4 ? ", ..." : "");
+                console.log(`Tip: Changed areas without a covering Spec: ${preview}. If this slice settled cross-module contracts or non-obvious gotchas, draft a thin .trellis/spec/<domain>.md via tlx-distill after user confirmation.`);
+            }
             return;
         }
         throw new Error(`Unknown task subcommand "${sub || ""}". Expected: create | use | start | current | list | archive`);
@@ -338,7 +355,7 @@ function main() {
     if (cmd === "spec") {
         const sub = rest[0];
         const { positional, flags } = parseFlags(rest.slice(1));
-        const sessionId = typeof flags.session === "string" ? flags.session : resolveSessionId();
+        const sessionId = resolveCliSession(repoRoot, typeof flags.session === "string" ? flags.session : undefined).sessionId;
         if (sub === "match") {
             let baseCommit = null;
             if (positional.length === 0 || typeof flags.base === "string") {
@@ -390,7 +407,7 @@ function main() {
                             console.log(`    note: ${entry.note}`);
                         console.log(`    changed: ${entry.changedFiles.join(", ")}`);
                     }
-                    console.log(`Action: update affected Spec(s) minimally only when external contracts or non-obvious gotchas changed (do not mirror source code); for pure refactors/comments/tests, run \`${cliHint} spec ack <spec-path> [spec-path...]\`.`);
+                    console.log("Action: update affected Spec(s) minimally only when external contracts or non-obvious gotchas changed (do not mirror source code); for pure refactors/comments/tests, confirm with the user and let the developer acknowledge in a standalone terminal.");
                 }
                 if (res.unacked.length > 0) {
                     console.log(`Spec Check: ${res.unacked.length}/${res.checkedCount} watched spec(s) missing or outdated in .trellis/spec/.ack.json:`);
@@ -417,7 +434,10 @@ function main() {
         if (sub === "ack") {
             if (positional.length === 0)
                 throw new Error(`Usage: ${cliHint} spec ack <spec-path> [spec-path...]`);
-            const ackedList = ackSpecs(repoRoot, positional);
+            const bridgedAgentSession = resolveBridgedAgentSessionId();
+            const ackedList = ackSpecs(repoRoot, positional, {
+                requireSpecChanged: Boolean(bridgedAgentSession),
+            });
             for (const acked of ackedList) {
                 console.log(`Acked ${acked.specRelPath} (specHash=${acked.specHash.slice(0, 8)}, files=${acked.fileCount}) -> .trellis/spec/.ack.json`);
             }

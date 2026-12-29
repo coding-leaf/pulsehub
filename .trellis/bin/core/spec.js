@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getChangedFilesSince, getFileLastCommit, getWorkingTreeChangedFiles, isGitRepo, listTrackedAndUntrackedFiles, } from "./git.js";
+import { getChangedFilesSince, getFileLastCommit, getWorkingTreeChangedFiles, isGitRepo, listTrackedAndUntrackedFiles, resolveGitCommit, } from "./git.js";
 import { isTargetIgnored, matchesAnyGlob, patternIntersectsTarget } from "./glob.js";
 import { DIR_TRELLIS, readJson, relPosix, repoCliCommand, toPosix, writeJsonAtomic } from "./paths.js";
 const ACK_REL_PATH = `${DIR_TRELLIS}/spec/.ack.json`;
@@ -10,6 +10,7 @@ const IGNORED_UNMAPPED_PREFIXES = [
     ".agent/",
     ".agents/",
     ".codebuddy/",
+    ".codex/",
     ".claude/",
     ".cursor/",
     ".git/",
@@ -346,6 +347,41 @@ function deriveModuleArea(relFile) {
     }
     return `${dir}/`;
 }
+function collectUncoveredAreas(changedFiles, scopedSpecs) {
+    const unmappedSet = new Set();
+    for (const f of changedFiles) {
+        const area = deriveModuleArea(f);
+        if (!area)
+            continue;
+        const covered = scopedSpecs.some((s) => matchesAnyGlob(f, s.covers) && !(s.ignore.length > 0 && matchesAnyGlob(f, s.ignore)));
+        if (!covered) {
+            unmappedSet.add(area);
+        }
+    }
+    return Array.from(unmappedSet).sort();
+}
+export function findArchiveSpecTipAreas(repoRoot, baseCommit) {
+    try {
+        if (!isGitRepo(repoRoot))
+            return [];
+        const resolvedBase = baseCommit ? resolveGitCommit(repoRoot, baseCommit) : null;
+        const changed = resolvedBase
+            ? getChangedFilesSince(repoRoot, resolvedBase)
+            : getWorkingTreeChangedFiles(repoRoot);
+        if (changed.length === 0)
+            return [];
+        const specs = discoverSpecs(repoRoot);
+        const scopedSpecs = specs.filter((s) => s.covers.length > 0);
+        const uncovered = collectUncoveredAreas(changed, scopedSpecs);
+        if (scopedSpecs.length === 0) {
+            return uncovered.length >= 2 ? uncovered : [];
+        }
+        return uncovered;
+    }
+    catch {
+        return [];
+    }
+}
 function diffFileHashMaps(prev, curr) {
     const changed = new Set();
     for (const [f, h] of Object.entries(curr)) {
@@ -442,31 +478,23 @@ export function checkSpecs(repoRoot, options = {}) {
             });
         }
     }
-    const unmappedSet = new Set();
+    let unmappedAreas = [];
     if (gitAvailable) {
         const recentChanged = options.baseCommit
             ? getChangedFilesSince(repoRoot, options.baseCommit)
             : getWorkingTreeChangedFiles(repoRoot);
-        for (const f of recentChanged) {
-            const area = deriveModuleArea(f);
-            if (!area)
-                continue;
-            const covered = scopedSpecs.some((s) => matchesAnyGlob(f, s.covers) && !(s.ignore.length > 0 && matchesAnyGlob(f, s.ignore)));
-            if (!covered) {
-                unmappedSet.add(area);
-            }
-        }
+        unmappedAreas = collectUncoveredAreas(recentChanged, scopedSpecs);
     }
     return {
         stale,
         unacked,
-        unmappedAreas: Array.from(unmappedSet).sort(),
+        unmappedAreas,
         checkedCount: watchedSpecs.length,
         routeOnlySpecs,
         globalSpecs,
     };
 }
-export function ackSpecs(repoRoot, specArgs) {
+export function ackSpecs(repoRoot, specArgs, options = {}) {
     if (specArgs.length === 0) {
         throw new Error(`Usage: ${repoCliCommand(repoRoot)} spec ack <spec-path> [spec-path...]`);
     }
@@ -496,15 +524,36 @@ export function ackSpecs(repoRoot, specArgs) {
     const allRepoFiles = listCandidateRepoFiles(repoRoot, gitAvailable);
     const watchedRelSet = new Set(specs.filter((s) => getEffectiveWatch(s).length > 0).map((s) => s.relPath));
     const ackMap = readAckMap(repoRoot);
+    const pendingSnapshots = [];
+    const unchangedStaleSpecs = [];
+    for (const found of resolvedSpecs) {
+        const specHash = hashFileNormalized(found.absPath);
+        const files = snapshotWatchedFiles(repoRoot, found, allRepoFiles);
+        if (options.requireSpecChanged) {
+            const existingAck = ackMap[found.relPath];
+            if (existingAck && existingAck.specHash === specHash) {
+                const changedFiles = diffFileHashMaps(existingAck.files, files);
+                if (changedFiles.length > 0) {
+                    unchangedStaleSpecs.push({ spec: found.relPath, changedFiles });
+                }
+            }
+        }
+        pendingSnapshots.push({ found, specHash, files });
+    }
+    if (unchangedStaleSpecs.length > 0) {
+        const details = unchangedStaleSpecs
+            .map((item) => `${item.spec} (changed: ${item.changedFiles.join(", ")})`)
+            .join("; ");
+        throw new Error(`Blocked silent ack in bridged agent session: ${details} is stale while the Spec text itself is unchanged since the last ack. ` +
+            `Report how these code changes affect external contracts or gotchas to the user; if this is a pure refactor with no contract impact, let the user acknowledge it from a standalone terminal.`);
+    }
     for (const key of Object.keys(ackMap)) {
         if (!watchedRelSet.has(key)) {
             delete ackMap[key];
         }
     }
     const results = [];
-    for (const found of resolvedSpecs) {
-        const specHash = hashFileNormalized(found.absPath);
-        const files = snapshotWatchedFiles(repoRoot, found, allRepoFiles);
+    for (const { found, specHash, files } of pendingSnapshots) {
         ackMap[found.relPath] = { specHash, files };
         results.push({ specRelPath: found.relPath, specHash, fileCount: Object.keys(files).length });
     }

@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --input-type=commonjs -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');let d=process.cwd();for(;;){const b=p.join(d,'.trellis','bin','cli.js');try{if(fs.statSync(b).isFile()){const r=cp.spawnSync(process.execPath,[b,'hook','codex'],{stdio:'inherit'});if(r.error||r.status===null)console.log('{}');process.exit(typeof r.status==='number'?r.status:0);}}catch{}const u=p.dirname(d);if(u===d)break;d=u;}console.log('{}');\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --input-type=commonjs -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');let d=process.cwd();for(;;){const b=p.join(d,'.trellis','bin','cli.js');try{if(fs.statSync(b).isFile()){const r=cp.spawnSync(process.execPath,[b,'hook','codex'],{stdio:'inherit'});if(r.error||r.status===null)console.log('{}');process.exit(typeof r.status==='number'?r.status:0);}}catch{}const u=p.dirname(d);if(u===d)break;d=u;}console.log('{}');\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --input-type=commonjs -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');let d=process.cwd();for(;;){const b=p.join(d,'.trellis','bin','cli.js');try{if(fs.statSync(b).isFile()){const r=cp.spawnSync(process.execPath,[b,'hook','codex'],{stdio:'inherit'});if(r.error||r.status===null)console.log('{}');process.exit(typeof r.status==='number'?r.status:0);}}catch{}const u=p.dirname(d);if(u===d)break;d=u;}console.log('{}');\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

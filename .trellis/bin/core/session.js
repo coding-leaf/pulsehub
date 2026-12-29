@@ -1,10 +1,54 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isCodexHooksConfigured } from "./codex-hooks.js";
 import { DIR_RUNTIME, DIR_TRELLIS, readJson, sanitizeSessionId, toPosix, writeJsonAtomic } from "./paths.js";
 const MAX_FINGERPRINTS = 20;
-export function resolveSessionId(explicit) {
-    return sanitizeSessionId(explicit || process.env.TLX_SESSION_ID || "default");
+function trimNonEmpty(raw) {
+    return typeof raw === "string" ? raw.trim() : "";
+}
+export function resolveCliSession(repoRoot, explicit) {
+    const explicitRaw = trimNonEmpty(explicit);
+    if (explicitRaw) {
+        return { sessionId: sanitizeSessionId(explicitRaw), hasExplicitOrMapped: true };
+    }
+    const tlxEnvRaw = trimNonEmpty(process.env.TLX_SESSION_ID);
+    if (tlxEnvRaw) {
+        return { sessionId: sanitizeSessionId(tlxEnvRaw), hasExplicitOrMapped: true };
+    }
+    const codexEnvRaw = trimNonEmpty(process.env.CODEX_THREAD_ID);
+    if (codexEnvRaw && repoRoot && isCodexHooksConfigured(repoRoot)) {
+        return { sessionId: sanitizeSessionId(codexEnvRaw), hasExplicitOrMapped: true };
+    }
+    return { sessionId: "default", hasExplicitOrMapped: false };
+}
+export function resolveSessionId(explicit, repoRoot) {
+    return resolveCliSession(repoRoot, explicit).sessionId;
+}
+/**
+ * Antigravity-only bridged session identifier for `task start` (`turnPlanSnapshot` gate).
+ * Must NOT read `CODEX_THREAD_ID`, because Codex hooks do not record `turnPlanSnapshot`.
+ */
+export function resolveBridgedAgySessionId() {
+    const tlxEnvRaw = trimNonEmpty(process.env.TLX_SESSION_ID);
+    if (!tlxEnvRaw)
+        return null;
+    const sid = sanitizeSessionId(tlxEnvRaw);
+    return sid === "default" ? null : sid;
+}
+/**
+ * Cross-host bridged AI agent session identifier (Antigravity `TLX_SESSION_ID` or Codex `CODEX_THREAD_ID`).
+ * Intentionally does NOT gate on `isCodexHooksConfigured` and ignores explicit `--session` flags.
+ */
+export function resolveBridgedAgentSessionId() {
+    for (const envVal of [process.env.TLX_SESSION_ID, process.env.CODEX_THREAD_ID]) {
+        const raw = trimNonEmpty(envVal);
+        if (!raw)
+            continue;
+        const sid = sanitizeSessionId(raw);
+        if (sid !== "default")
+            return sid;
+    }
+    return null;
 }
 export function sessionFilePath(repoRoot, sessionId) {
     return path.join(repoRoot, DIR_TRELLIS, DIR_RUNTIME, "sessions", `${sanitizeSessionId(sessionId)}.json`);
@@ -13,6 +57,25 @@ function normalizeFingerprints(raw) {
     if (!Array.isArray(raw))
         return [];
     return raw.filter((v) => typeof v === "string" && v.length > 0).slice(-MAX_FINGERPRINTS);
+}
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+function normalizeTurnPlanSnapshot(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        return null;
+    const obj = raw;
+    if (typeof obj.taskInstanceId === "string" &&
+        obj.taskInstanceId.trim().length > 0 &&
+        typeof obj.taskRelDir === "string" &&
+        obj.taskRelDir.trim().length > 0 &&
+        typeof obj.planSha256 === "string" &&
+        SHA256_HEX_RE.test(obj.planSha256)) {
+        return {
+            taskInstanceId: obj.taskInstanceId.trim(),
+            taskRelDir: toPosix(obj.taskRelDir.trim()),
+            planSha256: obj.planSha256,
+        };
+    }
+    return null;
 }
 function normalizeSessionState(sid, raw) {
     const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
@@ -25,6 +88,10 @@ function normalizeSessionState(sid, raw) {
         touched: Boolean(obj?.touched),
         stopFingerprints: normalizeFingerprints(obj?.stopFingerprints),
         reviewedTestFingerprints: normalizeFingerprints(obj?.reviewedTestFingerprints),
+        lastUserInputHash: typeof obj?.lastUserInputHash === "string" && SHA256_HEX_RE.test(obj.lastUserInputHash)
+            ? obj.lastUserInputHash
+            : null,
+        turnPlanSnapshot: normalizeTurnPlanSnapshot(obj?.turnPlanSnapshot),
         updatedAt: typeof obj?.updatedAt === "string" ? obj.updatedAt : new Date().toISOString(),
     };
 }
@@ -38,9 +105,8 @@ export function writeSessionState(repoRoot, state) {
     state.updatedAt = new Date().toISOString();
     writeJsonAtomic(sessionFilePath(repoRoot, state.sessionId), state);
 }
-export function computeInputFingerprint(input) {
-    const trimmed = typeof input === "string" ? input.trim() : "";
-    return trimmed ? crypto.createHash("sha256").update(trimmed, "utf8").digest("hex").slice(0, 16) : null;
+export function buildStatusSig(slug, status) {
+    return `${slug}:${status}`;
 }
 export function clearSessionStatusSig(sess) {
     if (sess.lastInjectedStatusSig === null)
@@ -84,11 +150,12 @@ export function hasReviewedTestDiffFingerprint(repoRoot, sessionId, fingerprint)
 export function recordReviewedTestDiffFingerprint(repoRoot, sessionId, fingerprint) {
     recordFingerprint(repoRoot, sessionId, "reviewedTestFingerprints", fingerprint);
 }
-export function bindSessionToTask(repoRoot, sessionId, taskRelDir, slug) {
-    const sess = readSessionState(repoRoot, resolveSessionId(sessionId));
+export function bindSessionToTask(repoRoot, sessionId, taskRelDir, slug, status) {
+    const sess = readSessionState(repoRoot, resolveSessionId(sessionId, repoRoot));
     sess.taskDir = toPosix(taskRelDir);
     sess.slug = slug;
-    sess.lastInjectedStatusSig = null;
+    sess.unboundHintShown = true;
+    sess.lastInjectedStatusSig = status === "planning" || status === "building" ? buildStatusSig(slug, status) : null;
     writeSessionState(repoRoot, sess);
     return sess;
 }
@@ -109,6 +176,7 @@ export function resetSessionsForArchivedTask(repoRoot, archivedTaskRelDir) {
         sess.slug = null;
         sess.lastInjectedStatusSig = null;
         sess.touched = false;
+        sess.turnPlanSnapshot = null;
         writeSessionState(repoRoot, sess);
     }
 }

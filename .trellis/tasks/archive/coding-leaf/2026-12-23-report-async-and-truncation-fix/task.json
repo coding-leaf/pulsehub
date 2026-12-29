@@ -1,0 +1,11 @@
+{
+  "slug": "report-async-and-truncation-fix",
+  "dirName": "2026-12-23-report-async-and-truncation-fix",
+  "title": "report-async-and-truncation-fix",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-23T15:05:12.407Z",
+  "baseCommit": "dddfe0cd9886afdf55f585e95cf413bd13fe79ae",
+  "startedAt": "2026-12-23T15:40:38.076Z",
+  "archivedAt": "2026-12-23T15:54:11.562Z"
+}

@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { isTestFilePath } from "./diff-tests.js";
-import { getHeadCommit, isGitRepo } from "./git.js";
+import { filterRiskyModifiedTests, isTestFilePath, scanTestDiff } from "./diff-tests.js";
+import { getHeadCommit, isGitRepo, resolveGitCommit } from "./git.js";
+import { parseApprovedGovernancePaths } from "./governance.js";
 import { DIR_TRELLIS, readJson, repoCliCommand, toPosix, writeJsonAtomic } from "./paths.js";
+import { checkSpecs } from "./spec.js";
+import { assertPlanTurnReadyForStart, generateTaskInstanceId, hasUntouchedPlanPlaceholder, PLAN_PLACEHOLDER_MARKER, } from "./plan-turn.js";
 import { bindSessionToTask, readSessionState, resetSessionsForArchivedTask, resolveSessionId, sessionFilePath, writeSessionState, } from "./session.js";
 import { renderPlanTemplate } from "../templates/content.js";
 import { resolveUser } from "./user.js";
@@ -13,7 +16,7 @@ export class AmbiguousTaskError extends Error {
         this.name = "AmbiguousTaskError";
     }
 }
-export const PLAN_PLACEHOLDER_MARKER = "<!-- tlx:template-placeholder -->";
+export { PLAN_PLACEHOLDER_MARKER };
 export const MAX_SLICE_FILES = 12;
 export const MAX_SLICE_TREE_ENTRIES = 12;
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
@@ -150,11 +153,12 @@ export function createTask(repoRoot, rawSlug, title, sessionId, owner) {
         owner: effectiveOwner,
         status: "planning",
         createdAt: new Date().toISOString(),
+        instanceId: generateTaskInstanceId(),
         baseCommit,
     };
     writeJsonAtomic(path.join(absDir, "task.json"), record);
     fs.writeFileSync(path.join(absDir, "plan.md"), renderPlanTemplate(finalTitle), "utf8");
-    bindSessionToTask(repoRoot, sessionId, relDir, slug);
+    bindSessionToTask(repoRoot, sessionId, relDir, slug, record.status);
     return { relDir, absDir, record };
 }
 /**
@@ -166,37 +170,14 @@ export function useTask(repoRoot, slugOrDir, sessionId, owner) {
     if (!found) {
         throw new Error(`Active task "${slugOrDir}" not found under .trellis/tasks/. Run \`${repoCliCommand(repoRoot)} task list --all\` to inspect.`);
     }
-    bindSessionToTask(repoRoot, sessionId, found.relDir, found.record.slug);
+    bindSessionToTask(repoRoot, sessionId, found.relDir, found.record.slug, found.record.status);
     return found;
 }
 export function isPlanPlaceholderUntouched(taskAbsDir) {
     const planPath = path.join(taskAbsDir, "plan.md");
     if (!fs.existsSync(planPath))
         return true;
-    const lines = fs.readFileSync(planPath, "utf8").split(/\r?\n/);
-    let fenceChar = null;
-    let fenceLen = 0;
-    for (const line of lines) {
-        const trimmed = line.trim();
-        const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
-        if (fenceMatch) {
-            const marker = fenceMatch[1];
-            if (!fenceChar) {
-                fenceChar = marker[0];
-                fenceLen = marker.length;
-                continue;
-            }
-            if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
-                fenceChar = null;
-                fenceLen = 0;
-                continue;
-            }
-        }
-        if (!fenceChar && trimmed === PLAN_PLACEHOLDER_MARKER) {
-            return true;
-        }
-    }
-    return false;
+    return hasUntouchedPlanPlaceholder(fs.readFileSync(planPath, "utf8"));
 }
 const SKIP_SECTION_HEADING_RE = /不动区|风险|决策与(?:理由|取舍)|已确认决策|^决策(?:$|[\s:：—–\-（(]|记录|说明|背景|取舍)|关联\s*Spec|后续切片|留待后续|暂不做|out\s+of\s+scope|deferred|non-goals|^decisions?\b/i;
 const SKIP_DEFERRED_LINE_RE = /^\s*(?:[-*+]|\d+\.)\s*(?:\*\*)?(?:留待后续|后续切片|暂不做|本片不做|决策与(?:理由|取舍)|已确认决策|(?:deferred|out\s+of\s+scope|confirmed\s+decisions?|decisions?\s*(?:&|and)\s*rationale)\b)/i;
@@ -333,10 +314,10 @@ export function analyzePlanScope(planText) {
     filePaths.sort();
     const reasons = [];
     if (filePaths.length > MAX_SLICE_FILES) {
-        reasons.push(`references ${filePaths.length} distinct core file paths (excluding tests; soft limit: ${MAX_SLICE_FILES})`);
+        reasons.push(`references ${filePaths.length} distinct core file paths (excluding tests; warning threshold: ${MAX_SLICE_FILES})`);
     }
     if (treeEntryCount > MAX_SLICE_TREE_ENTRIES) {
-        reasons.push(`contains ${treeEntryCount} directory-tree entries (soft limit: ${MAX_SLICE_TREE_ENTRIES})`);
+        reasons.push(`contains ${treeEntryCount} directory-tree entries (warning threshold: ${MAX_SLICE_TREE_ENTRIES})`);
     }
     return {
         filePaths,
@@ -356,24 +337,30 @@ export function startTask(repoRoot, slugOrDir, options = {}) {
     if (isPlanPlaceholderUntouched(found.absDir)) {
         throw new Error(`Cannot start "${found.record.slug}": ${found.relDir}/plan.md still contains the untouched template placeholder (${PLAN_PLACEHOLDER_MARKER}). Fill in plan.md, present it to the user, and remove the placeholder first.`);
     }
-    if (!options.large) {
-        const planPath = path.join(found.absDir, "plan.md");
-        const planText = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf8") : "";
+    const planPath = path.join(found.absDir, "plan.md");
+    const planText = fs.existsSync(planPath) ? fs.readFileSync(planPath, "utf8") : "";
+    const wasPlanning = found.record.status === "planning";
+    if (wasPlanning && options.bridgedSessionId) {
+        assertPlanTurnReadyForStart(repoRoot, options.bridgedSessionId, found);
+    }
+    let scopeWarning;
+    if (wasPlanning) {
         const scope = analyzePlanScope(planText);
         if (scope.exceedsLimit) {
-            const cli = repoCliCommand(repoRoot);
-            throw new Error(`Slice scope gate blocked "${found.record.slug}": ${found.relDir}/plan.md ${scope.reasons.join(" and ")}. ` +
-                `Split into smaller independently verifiable slices (keep this plan to Slice 1), ` +
-                `or rerun \`${cli} task start ${found.record.slug} --large\` if the user explicitly approved a large slice.`);
+            scopeWarning =
+                `Slice scope warning: ${found.relDir}/plan.md ${scope.reasons.join(" and ")}. ` +
+                    "Check that the slice has one independently verifiable outcome. File count alone does not require splitting.";
         }
+        found.record.approvedGovernancePaths = parseApprovedGovernancePaths(planText);
+        found.record.largeSliceApproved = Boolean(options.large);
     }
     found.record.status = "building";
     if (!found.record.startedAt) {
         found.record.startedAt = new Date().toISOString();
     }
     writeJsonAtomic(path.join(found.absDir, "task.json"), found.record);
-    bindSessionToTask(repoRoot, options.sessionId, found.relDir, found.record.slug);
-    return found;
+    bindSessionToTask(repoRoot, options.sessionId, found.relDir, found.record.slug, found.record.status);
+    return scopeWarning ? { ...found, scopeWarning } : found;
 }
 function unwrapBalancedOuter(s, open, close) {
     if (!s.startsWith(open) || !s.endsWith(close) || s.length <= 2)
@@ -454,6 +441,58 @@ function resolveArchiveDest(archiveRoot, baseDirName) {
     }
     return { destName: candidate, destAbs: path.join(archiveRoot, candidate) };
 }
+function collectArchiveAuditWarnings(repoRoot, record) {
+    const warnings = [];
+    const cli = repoCliCommand(repoRoot);
+    // 1. Spec staleness / unacked audit (works in both git and non-git repos; Fail-Open)
+    try {
+        const specRes = checkSpecs(repoRoot);
+        if (specRes.stale.length > 0) {
+            const staleList = specRes.stale.map((entry) => entry.spec).join(", ");
+            warnings.push(`🟡 Stale Spec(s) detected: ${staleList}. Verify whether external contracts or gotchas changed (run \`${cli} spec check\` for details).`);
+        }
+        if (specRes.unacked.length > 0) {
+            const unackedList = specRes.unacked.map((entry) => `${entry.spec} (${entry.reason})`).join(", ");
+            const ackTargets = specRes.unacked.map((entry) => entry.spec).join(" ");
+            warnings.push(`🟡 Unacked Spec(s) detected: ${unackedList}. Run \`${cli} spec ack ${ackTargets}\` before pushing so strict CI checks pass.`);
+        }
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        warnings.push(`🟡 Spec audit skipped due to unexpected error: ${msg}`);
+    }
+    // 2. Test assertion modification/deletion audit (Fail-Open; neutral factual notice)
+    try {
+        if (!isGitRepo(repoRoot)) {
+            warnings.push("🟡 Not a git repository; skipped git-based test diff audit.");
+        }
+        else {
+            const rawBase = record.baseCommit ?? null;
+            const resolvedBase = rawBase ? resolveGitCommit(repoRoot, rawBase) : null;
+            if (!rawBase || !resolvedBase) {
+                const reason = rawBase
+                    ? `baseCommit ${rawBase.slice(0, 8)} is not resolvable (rebased/amended)`
+                    : "task has no recorded baseCommit";
+                warnings.push(`🟡 Skipped git-based test diff audit: ${reason}.`);
+            }
+            else {
+                const diffRes = scanTestDiff(repoRoot, resolvedBase);
+                const riskyTests = filterRiskyModifiedTests(diffRes);
+                if (riskyTests.length > 0) {
+                    const fileList = riskyTests
+                        .map((item) => (item.deletedEntireFile ? `${item.file} [DELETED]` : item.file))
+                        .join(", ");
+                    warnings.push(`🟡 Existing test assertions were modified or deleted (${fileList}). Confirm each change is an equivalent contract-evolution migration (run \`${cli} diff-tests --base ${resolvedBase.slice(0, 8)}\` to inspect).`);
+                }
+            }
+        }
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        warnings.push(`🟡 Test diff audit skipped due to unexpected error: ${msg}`);
+    }
+    return warnings;
+}
 export function archiveTask(repoRoot, slugOrDir, sessionId, owner) {
     const found = resolveActiveTask(repoRoot, slugOrDir, sessionId, owner);
     if (!found) {
@@ -461,6 +500,7 @@ export function archiveTask(repoRoot, slugOrDir, sessionId, owner) {
             ? `Task "${slugOrDir}" not found under .trellis/tasks/.`
             : "No active task in this session. Pass a slug to archive.");
     }
+    const warnings = found.record.status === "building" ? collectArchiveAuditWarnings(repoRoot, found.record) : [];
     const archiveOwner = found.record.owner || resolveUser(repoRoot, owner).user;
     const archiveRoot = path.join(tasksRootDir(repoRoot), "archive", archiveOwner);
     fs.mkdirSync(archiveRoot, { recursive: true });
@@ -497,5 +537,6 @@ export function archiveTask(repoRoot, slugOrDir, sessionId, owner) {
         archivedRelDir: toPosix(path.relative(repoRoot, destAbs)),
         indexRelPath: toPosix(path.relative(repoRoot, indexAbs)),
         record: found.record,
+        warnings,
     };
 }

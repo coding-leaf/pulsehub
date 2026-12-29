@@ -15,3 +15,11 @@
 | 2026-12-23 | slice16b-scoped-openapi-platform | slice16b-scoped-openapi-platform | [plan.md](2026-12-23-slice16b-scoped-openapi-platform/plan.md) |
 | 2026-12-23 | slice17-intel-reports-share | slice17-intel-reports-share | [plan.md](2026-12-23-slice17-intel-reports-share/plan.md) |
 | 2026-12-23 | slice18-unit-economics-source-metrics | slice18-unit-economics-source-metrics | [plan.md](2026-12-23-slice18-unit-economics-source-metrics/plan.md) |
+| 2026-12-23 | report-async-and-truncation-fix | report-async-and-truncation-fix | [plan.md](2026-12-23-report-async-and-truncation-fix/plan.md) |
+| 2026-12-24 | push-noise-reduction-and-radar-filters | push-noise-reduction-and-radar-filters | [plan.md](2026-12-23-push-noise-reduction-and-radar-filters/plan.md) |
+| 2026-12-24 | library-report-bridge-and-qa | library-report-bridge-and-qa | [plan.md](2026-12-24-library-report-bridge-and-qa/plan.md) |
+| 2026-12-24 | report-custom-templates-and-schedules | report-custom-templates-and-schedules | [plan.md](2026-12-24-report-custom-templates-and-schedules/plan.md) |
+| 2026-12-24 | prompt-overhaul-and-markdown-polish | prompt-overhaul-and-markdown-polish | [plan.md](2026-12-24-prompt-overhaul-and-markdown-polish/plan.md) |
+| 2026-12-24 | report-reading-and-export-polish | report-reading-and-export-polish | [plan.md](2026-12-24-report-reading-and-export-polish/plan.md) |
+| 2026-12-24 | report-personalization | report-personalization | [plan.md](2026-12-24-report-personalization/plan.md) |
+| 2026-12-24 | global-prompt-governance | global-prompt-governance | [plan.md](2026-12-24-global-prompt-governance/plan.md) |

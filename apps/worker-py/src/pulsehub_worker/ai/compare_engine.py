@@ -46,7 +46,9 @@ _COMPARE_SYSTEM_PROMPT = (
     f"{SHARED_UNTRUSTED_BOUNDARY_RULE}\n"
     "- 合规与边界：涉及证券、资本市场或金融议题时仅客观陈述公开披露事实与产业影响；"
     '若素材或对比重点触发投顾建议、个股推荐、买卖评级、目标价预测或合规红线，将 safety_status 设为 "refused"。\n'
-    "- 表达与引用：先呈现整体共性与核心差异，正文字段保持纯净陈述，引用编号仅填写在 `key_differences[].cite_ids` 中"
+    "- 低相关性退路：若所选事件分属不同领域或议题、缺乏实质性共性，`common_threads` 必须输出 `[]`（严禁强行编造共同脉络或因果关联），"
+    "并在 `executive_summary` 中如实说明各事件为分属不同领域的独立议题；仅在确有可靠证据支撑时再提炼共性。\n"
+    "- 表达与引用：先呈现整体关系（有共性则概括共性，无共性则说明独立）与核心差异，正文字段保持纯净陈述，引用编号仅填写在 `key_differences[].cite_ids` 中"
     "（每个编号须严格来自输入素材，如 `A1-S1`）。\n"
     "- 仅输出合法 JSON 对象：\n"
     "{\n"
@@ -54,8 +56,8 @@ _COMPARE_SYSTEM_PROMPT = (
     '  "contains_investment_advice": false,\n'
     '  "contains_stock_recommendation": false,\n'
     '  "title": "简明客观的多事件对比标题",\n'
-    '  "executive_summary": "100-220字总体对比综述，讲清共同脉络与核心差异",\n'
-    '  "common_threads": ["共性要点1", "共性要点2"],\n'
+    '  "executive_summary": "100-220字总体对比综述，讲清真实关联与核心差异；无实质共性时如实说明分属不同领域的独立议题",\n'
+    '  "common_threads": [],\n'
     '  "key_differences": [{"dimension": "对比维度", "summary": "差异事实描述", "cite_ids": ["A1-S1"]}],\n'
     '  "event_matrix": [{"event_id": "...", "title": "...", "channel_key": "...", "heat_score": 80.0, "core_takeaway": "1句核心进展"}]\n'
     "}"

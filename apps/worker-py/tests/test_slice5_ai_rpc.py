@@ -20,6 +20,7 @@ from pulsehub_worker.ai.qa_engine import (
     INSUFFICIENT_EVIDENCE_ANSWER,
     SAFETY_REFUSED_ANSWER,
     QaRequest,
+    _load_radar_scope_articles,
     answer_question,
 )
 from pulsehub_worker.bus.streams import (
@@ -845,7 +846,7 @@ def test_qa_engine_library_scope_isolation_empty_and_fail_closed() -> None:
             user_id="usr_1",
             scope_type="library",
             scope_id="政策收藏",
-            question="收藏事件里的核心进展是什么？",
+            question="数字化转型的核心进展是什么？",
             radar_event_ids=["evt_passed_1"],
         ),
         llm=llm,
@@ -1011,3 +1012,215 @@ def test_qa_engine_library_scope_isolation_empty_and_fail_closed() -> None:
     popped = stores.redis.blpop(reply_key, timeout=1)
     assert popped is not None
     assert json.loads(popped[1])["data"]["scope_type"] == "library"
+
+
+def test_qa_engine_library_scope_never_backfills_unrelated_articles() -> None:
+    from pulsehub_worker.config import WorkerSettings
+
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    now = datetime(2026, 11, 26, 2, 0, 0, tzinfo=timezone.utc)
+
+    # Seed 4 passed events in the user's library: 1 semiconductor hit + 3 unrelated topics.
+    items = [
+        ("evt_semi", "art_semi", "光刻机国产替代取得新进展", "极紫外光刻光源研发推进。", "光刻机核心光学组件完成ASML对标验证。", [1.0, 0.0, 0.0], 3001),
+        ("evt_agri", "art_agri", "早稻春播面积稳步扩大", "南方早稻播种进度加快。", "农业农村部部署早稻田间水肥管理工作。", [0.0, 1.0, 0.0], 3002),
+        ("evt_tour", "art_tour", "暑期出境游签证预约升温", "欧洲航线航班量恢复。", "多家在线旅游平台推出免签目的地线路。", [0.0, 0.0, 1.0], 3003),
+        ("evt_spor", "art_spor", "城市马拉松报名人数创新高", "赛事将于下月鸣枪。", "本届城市马拉松设置全程与半程组别。", [-1.0, 0.0, 0.0], 3004),
+    ]
+    for idx, (eid, aid, title, summary, content, vec, point_id) in enumerate(items):
+        ts = now - timedelta(minutes=idx)
+        stores.event_clusters.insert_one(
+            {
+                "cluster_id": eid,
+                "channel_key": "ai_tech",
+                "representative_title": title,
+                "article_ids": [aid],
+                "safety_status": "passed",
+                "summary_status": "ready",
+                "last_active_at": ts,
+                "updated_at": ts,
+            }
+        )
+        stores.events.insert_one(
+            {
+                "event_id": eid,
+                "cluster_id": eid,
+                "channel_key": "ai_tech",
+                "title": title,
+                "safety_status": "passed",
+                "published_at": ts,
+            }
+        )
+        stores.raw_articles.insert_one(
+            {
+                "article_id": aid,
+                "source_id": "src_test",
+                "source_name": "测试媒体",
+                "url": f"https://example.com/{aid}.html",
+                "canonical_url": f"https://example.com/{aid}.html",
+                "title": title,
+                "summary": summary,
+                "content_clean": content,
+                "content_len": len(content),
+                "channel_key": "ai_tech",
+                "cluster_id": eid,
+                "safety_status": "passed",
+                "published_at": ts,
+                "qdrant_point_id": point_id,
+            }
+        )
+        stores.qdrant.upsert(
+            stores.qdrant_collection,
+            [
+                {
+                    "id": point_id,
+                    "vector": vec,
+                    "payload": {
+                        "article_id": aid,
+                        "cluster_id": eid,
+                        "channel_key": "ai_tech",
+                        "safety_status": "passed",
+                    },
+                }
+            ],
+        )
+
+    all_ids = [item[0] for item in items]
+    settings = WorkerSettings()
+
+    # 1) Qdrant returns 1 semantic hit (art_semi): must NOT backfill the 3 unrelated articles.
+    req_hit = QaRequest(
+        user_id="usr_1",
+        scope_type="library",
+        scope_id="all",
+        question="光刻机有哪些突破？",
+        radar_event_ids=all_ids,
+    )
+    loaded = _load_radar_scope_articles(stores, settings, req_hit, _StaticEmbedder([1.0, 0.0, 0.0]))
+    assert [a["article_id"] for a in loaded] == ["art_semi"]
+
+    class _CaptureLlm(_SpyLlm):
+        def __init__(self, response: Any) -> None:
+            super().__init__(response=response)
+            self.last_user_prompt = ""
+
+        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+            self.last_user_prompt = user_prompt
+            return super().complete_json(
+                system_prompt, user_prompt, model=model, temperature=temperature, max_tokens=max_tokens
+            )
+
+    llm = _CaptureLlm(
+        response=json.dumps(
+            {
+                "insufficient_evidence": False,
+                "safety_status": "passed",
+                "answer": "极紫外光刻光源研发推进 [A1-S1]。",
+                "key_points": [{"text": "光刻机核心组件完成验证。", "cite_id": "A1-S1"}],
+            }
+        )
+    )
+    res_hit = answer_question(stores, req_hit, llm=llm, embedder=_StaticEmbedder([1.0, 0.0, 0.0]))
+    assert res_hit["ok"] is True
+    assert llm.calls == 1
+    assert "光刻机" in llm.last_user_prompt
+    for unrelated_title in ("早稻春播", "暑期出境游", "城市马拉松"):
+        assert unrelated_title not in llm.last_user_prompt
+
+    # 2) Qdrant hits exist in scope but NONE match by_id -> falls through to lexical filter.
+    orig_search = stores.qdrant_store.search_passed_articles
+    stores.qdrant_store.search_passed_articles = lambda *a, **kw: [
+        {"payload": {"article_id": "art_ghost_not_in_mongo"}, "score": 0.99}
+    ]
+    try:
+        req_ghost = QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="asml 光刻进展",
+            radar_event_ids=all_ids,
+        )
+        loaded_ghost = _load_radar_scope_articles(
+            stores, settings, req_ghost, _StaticEmbedder([1.0, 0.0, 0.0])
+        )
+        assert [a["article_id"] for a in loaded_ghost] == ["art_semi"]
+    finally:
+        stores.qdrant_store.search_passed_articles = orig_search
+
+    # 3) Qdrant unavailable -> lexical match returns ONLY matching article(s) (case-insensitive).
+    orig_qdrant = stores.qdrant
+    stores.qdrant = None
+    try:
+        req_lex = QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="asml 光刻进展",
+            radar_event_ids=all_ids,
+        )
+        loaded_lex = _load_radar_scope_articles(stores, settings, req_lex, None)
+        assert [a["article_id"] for a in loaded_lex] == ["art_semi"]
+
+        # 4) Qdrant unavailable + zero lexical overlap -> [] and insufficient_evidence=True without LLM call.
+        req_none = QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="火星殖民地核聚变反应堆功率？",
+            radar_event_ids=all_ids,
+        )
+        assert _load_radar_scope_articles(stores, settings, req_none, None) == []
+
+        spy_llm = _SpyLlm(response="{}")
+        res_none = answer_question(stores, req_none, llm=spy_llm, embedder=None)
+        assert res_none["ok"] is True
+        assert res_none["data"]["insufficient_evidence"] is True
+        assert res_none["data"]["answer"] == INSUFFICIENT_EVIDENCE_ANSWER
+        assert res_none["data"]["citations"] == []
+        assert spy_llm.calls == 0
+
+        # 5) Empty/stop-char-only question -> [] without LLM call.
+        req_stop = QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="是什么呢？",
+            radar_event_ids=all_ids,
+        )
+        assert _load_radar_scope_articles(stores, settings, req_stop, None) == []
+    finally:
+        stores.qdrant = orig_qdrant
+
+    # 6) Qdrant/embedder raises + zero lexical overlap -> [] and insufficient_evidence=True without LLM call.
+    spy_llm_err = _SpyLlm(response="{}")
+    res_err_none = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="深海潜航器钛合金焊接工艺？",
+            radar_event_ids=all_ids,
+        ),
+        llm=spy_llm_err,
+        embedder=_StaticEmbedder(exc=RuntimeError("embedder down")),
+    )
+    assert res_err_none["ok"] is True
+    assert res_err_none["data"]["insufficient_evidence"] is True
+    assert res_err_none["data"]["citations"] == []
+    assert spy_llm_err.calls == 0
+
+    # 7) Radar scope keeps existing backfill behavior (regression guard for Slice 2 scope boundary).
+    req_radar = QaRequest(
+        user_id="usr_1",
+        scope_type="radar",
+        scope_id="rad_1",
+        question="光刻机有哪些突破？",
+        radar_event_ids=all_ids,
+    )
+    loaded_radar = _load_radar_scope_articles(
+        stores, settings, req_radar, _StaticEmbedder([1.0, 0.0, 0.0])
+    )
+    assert loaded_radar[0]["article_id"] == "art_semi"
+    assert len(loaded_radar) == 4

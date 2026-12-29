@@ -194,6 +194,33 @@ def _load_event_scope_articles(stores: Any, cluster_id: str) -> list[dict[str, A
     return articles[:MAX_QA_ARTICLES]
 
 
+def _article_search_haystack(art: dict[str, Any]) -> str:
+    return " ".join(
+        [
+            str(art.get("title") or ""),
+            str(art.get("summary") or ""),
+            str(art.get("content_clean") or ""),
+        ]
+    ).lower()
+
+
+def _filter_articles_lexically(
+    articles: list[dict[str, Any]],
+    question: str,
+) -> list[dict[str, Any]]:
+    terms = _extract_search_terms(question)
+    if not terms:
+        return []
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for art in articles:
+        haystack = _article_search_haystack(art)
+        hits = sum(1 for t in terms if t in haystack)
+        if hits > 0:
+            scored.append((hits, art))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in scored[:MAX_QA_ARTICLES]]
+
+
 def _load_radar_scope_articles(
     stores: Any,
     settings: WorkerSettings,
@@ -247,6 +274,7 @@ def _load_radar_scope_articles(
     if not passed_articles:
         return []
 
+    is_library = request.scope_type == "library"
     eff_embedder = embedder or build_embedder(settings)
     if eff_embedder is not None and getattr(stores, "qdrant", None) is not None:
         try:
@@ -271,15 +299,26 @@ def _load_radar_scope_articles(
                     if aid in by_id and aid not in seen:
                         seen.add(aid)
                         ranked.append(by_id[aid])
-                for art in passed_articles:
-                    aid = str(art.get("article_id") or "")
-                    if aid and aid not in seen:
-                        seen.add(aid)
-                        ranked.append(art)
-                return ranked[:MAX_QA_ARTICLES]
+                if is_library:
+                    if ranked:
+                        return ranked[:MAX_QA_ARTICLES]
+                else:
+                    for art in passed_articles:
+                        aid = str(art.get("article_id") or "")
+                        if aid and aid not in seen:
+                            seen.add(aid)
+                            ranked.append(art)
+                    return ranked[:MAX_QA_ARTICLES]
         except Exception as exc:
-            logger.warning("%s QA semantic ranking fallback to recency: %s", request.scope_type, exc)
+            logger.warning(
+                "%s QA semantic ranking fallback to %s: %s",
+                request.scope_type,
+                "lexical" if is_library else "recency",
+                exc,
+            )
 
+    if is_library:
+        return _filter_articles_lexically(passed_articles, request.question)
     return passed_articles[:MAX_QA_ARTICLES]
 
 
@@ -318,13 +357,7 @@ def _keyword_fallback_search(
         cid = art.get("cluster_id")
         if not cid or str(cid) not in passed_clusters:
             continue
-        haystack = " ".join(
-            [
-                str(art.get("title") or ""),
-                str(art.get("summary") or ""),
-                str(art.get("content_clean") or ""),
-            ]
-        ).lower()
+        haystack = _article_search_haystack(art)
         hits = sum(1 for t in terms if t in haystack)
         if hits > 0:
             scored.append(

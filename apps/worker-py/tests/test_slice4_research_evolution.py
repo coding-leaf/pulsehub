@@ -386,3 +386,93 @@ def test_events_compare_engine_rpc_and_fail_closed_refusal() -> None:
     assert data["key_differences"][0]["cite_ids"] == ["A1-S1"]
     assert len(data["citations"]) == 1
     assert len(data["event_matrix"]) == 2
+
+
+def test_events_compare_low_cohesion_prompt_and_empty_common_threads() -> None:
+    from pulsehub_worker.ai.compare_engine import _COMPARE_SYSTEM_PROMPT
+
+    assert "共性要点1" not in _COMPARE_SYSTEM_PROMPT
+    assert "`common_threads` 必须输出 `[]`" in _COMPARE_SYSTEM_PROMPT
+    assert '"common_threads": []' in _COMPARE_SYSTEM_PROMPT
+    assert "严禁强行编造共同脉络或因果关联" in _COMPARE_SYSTEM_PROMPT
+    assert "独立议题" in _COMPARE_SYSTEM_PROMPT
+    for banned in ("真相脉冲", "辟谣", "打假", "反转", "口径分歧", "盲区预警"):
+        assert banned not in _COMPARE_SYSTEM_PROMPT
+
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    now = datetime(2026, 11, 25, 10, 0, 0, tzinfo=timezone.utc)
+    for eid, ch, title, text in (
+        ("evt_ind_1", "ai_tech", "开源推理框架更新", "新版本支持更多量化格式。"),
+        ("evt_ind_2", "policy_macro", "早稻春播进度公布", "多地加快推进早稻田间管理。"),
+    ):
+        stores.event_clusters.insert_one(
+            {
+                "cluster_id": eid,
+                "channel_key": ch,
+                "representative_title": title,
+                "safety_status": "passed",
+            }
+        )
+        stores.events.insert_one(
+            {
+                "event_id": eid,
+                "cluster_id": eid,
+                "channel_key": ch,
+                "title": title,
+                "summary_lead": text,
+                "heat_score": 60.0,
+                "safety_status": "passed",
+                "published_at": now,
+                "updated_at": now,
+            }
+        )
+        stores.raw_articles.insert_one(
+            {
+                "article_id": f"art_{eid}",
+                "source_id": "src_ind",
+                "source_name": "测试媒体",
+                "url": f"https://example.com/{eid}.html",
+                "title": title,
+                "summary": text,
+                "content_clean": text,
+                "content_len": len(text),
+                "cluster_id": eid,
+                "safety_status": "passed",
+                "published_at": now,
+            }
+        )
+
+    llm = _SpyLlm(
+        json.dumps(
+            {
+                "safety_status": "passed",
+                "title": "跨领域独立事件并列对比",
+                "executive_summary": "两起事件分属人工智能与农业生产两个独立议题，未发现实质性共性关联。",
+                "common_threads": [],
+                "key_differences": [
+                    {
+                        "dimension": "涉及领域",
+                        "summary": "前者聚焦开源推理框架，后者聚焦早稻春播进度。",
+                        "cite_ids": ["A1-S1", "A2-S1"],
+                    }
+                ],
+                "event_matrix": [
+                    {"event_id": "evt_ind_1", "core_takeaway": "支持更多量化格式。"},
+                    {"event_id": "evt_ind_2", "core_takeaway": "推进早稻田间管理。"},
+                ],
+            }
+        )
+    )
+    res = compare_events(
+        stores,
+        EventsCompareRequest(user_id="u1", event_ids=["evt_ind_1", "evt_ind_2"]),
+        llm=llm,
+    )
+    assert res["ok"] is True
+    data = res["data"]
+    assert data["status"] == "ok"
+    assert data["safety_status"] == "passed"
+    assert data["common_threads"] == []
+    assert len(data["citations"]) == 2
+    assert len(data["event_matrix"]) == 2

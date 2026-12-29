@@ -525,3 +525,11 @@ def test_anti_robot_prompts_and_cleaned_channel_and_fallback_copy() -> None:
     assert "严禁投顾与个股推荐" not in biz["description"]
     assert biz["compliance_policy"]["forbid_investment_advice"] is True
     assert biz["compliance_policy"]["forbid_stock_recommendation"] is True
+
+
+def test_digest_prompt_forbids_forced_causal_story_across_subtopics() -> None:
+    assert "独立子议题" in _DIGEST_SYSTEM_PROMPT
+    assert "禁止强行串联成单一因果故事" in _DIGEST_SYSTEM_PROMPT
+    assert "`summary` 与 `key_changes` 应按子议题分点如实呈现各自核心进展" in _DIGEST_SYSTEM_PROMPT
+    for banned in ("真相脉冲", "辟谣", "打假", "反转", "口径分歧", "盲区预警"):
+        assert banned not in _DIGEST_SYSTEM_PROMPT

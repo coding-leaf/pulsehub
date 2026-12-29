@@ -1693,6 +1693,27 @@ def test_prompts_have_no_pink_elephant_lists_and_use_orthogonal_sections() -> No
     assert "下周可验证跟踪指标" in weekly_prompt
 
 
+def test_report_prompts_forbid_fabricated_links_for_unrelated_events() -> None:
+    from pulsehub_worker.ai.report_engine import (
+        LENGTH_TIER_GUIDES,
+        _COMMON_SYSTEM_RULES,
+        _build_system_prompt,
+    )
+
+    assert "低相关性退路" in _COMMON_SYSTEM_RULES
+    assert "严禁虚构跨事件因果链或强凑统一主线" in _COMMON_SYSTEM_RULES
+    assert "独立议题" in _COMMON_SYSTEM_RULES
+    assert "禁止虚构因果链" in _COMMON_SYSTEM_RULES
+    assert "严禁虚构跨事件因果链或强凑统一主线" in LENGTH_TIER_GUIDES["deep"]
+    assert "独立议题" in LENGTH_TIER_GUIDES["deep"]
+
+    deep_prompt = _build_system_prompt("weekly_brief", length_tier="deep")
+    assert "严禁虚构跨事件因果链或强凑统一主线" in deep_prompt
+    assert "按独立议题分节或分段并列展开" in deep_prompt
+    for banned in ("真相脉冲", "辟谣", "打假", "反转", "口径分歧", "盲区预警", "综上所述", "值得注意的是"):
+        assert banned not in deep_prompt
+
+
 def test_writing_styles_all_four_distinct_and_legacy_word_free() -> None:
     from pulsehub_worker.ai.report_engine import (
         VALID_WRITING_STYLES,

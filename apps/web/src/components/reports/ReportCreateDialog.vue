@@ -30,9 +30,11 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     initialEventIds?: string[];
+    initialRadarId?: string | null;
   }>(),
   {
     initialEventIds: () => [],
+    initialRadarId: null,
   },
 );
 
@@ -131,11 +133,18 @@ async function loadSources(): Promise<void> {
       selectedRadarId.value = radarList[0]!.radar_id;
     }
     const preselected = normalizeInitialEventIds(props.initialEventIds);
+    const preferredRadarId = props.initialRadarId?.trim() || '';
+    const matchedRadar = preferredRadarId
+      ? radarList.find((item) => item.radar_id === preferredRadarId)
+      : undefined;
     if (preselected.length > 0) {
       const savedIdSet = new Set(libraryRes.items.map((item) => item.event_id));
       const matched = preselected.filter((id) => savedIdSet.has(id)).slice(0, MAX_SELECTED_EVENTS);
       selectedEventIds.value = new Set(matched);
       sourceMode.value = 'events';
+    } else if (matchedRadar) {
+      selectedRadarId.value = matchedRadar.radar_id;
+      sourceMode.value = 'radar';
     } else if (libraryRes.items.length === 0 && radarList.length > 0) {
       sourceMode.value = 'radar';
     }

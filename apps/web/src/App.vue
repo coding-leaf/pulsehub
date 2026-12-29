@@ -28,19 +28,21 @@ interface NavItem {
 
 const primaryNav: NavItem[] = [
   { to: '/', label: '广场', matchPrefixes: ['/events', '/topics'], icon: 'compass' },
-  { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
   { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
   { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
   { to: '/reports', label: '研报', matchPrefixes: ['/reports'], icon: 'document' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 
-const desktopRailNav: NavItem[] = [
+const desktopLoopNav: NavItem[] = [
   { to: '/', label: '广场', matchPrefixes: ['/events', '/topics'], icon: 'compass' },
-  { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
   { to: '/radars', label: '雷达', matchPrefixes: ['/radars'], icon: 'radar' },
   { to: '/library', label: '情报库', matchPrefixes: ['/library'], icon: 'bookmark' },
   { to: '/reports', label: '研报', matchPrefixes: ['/reports'], icon: 'document' },
+];
+
+const desktopUtilityNav: NavItem[] = [
+  { to: '/sources', label: '信源', matchPrefixes: ['/sources'], icon: 'globe' },
   { to: '/notifications', label: '消息', icon: 'bell' },
 ];
 
@@ -166,12 +168,12 @@ onUnmounted(() => {
 
         <nav aria-label="Primary" class="flex w-full flex-col items-center gap-1.5 px-1.5">
           <RouterLink
-            v-for="item in desktopRailNav"
+            v-for="item in desktopLoopNav"
             :key="item.to"
             :to="item.to"
             :aria-current="isNavActive(item) ? 'page' : undefined"
             :class="[
-              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition-colors',
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-xs whitespace-nowrap transition-colors',
               isNavActive(item)
                 ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                 : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
@@ -231,8 +233,35 @@ onUnmounted(() => {
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                 <path d="M14 2v6h6M8 13h8M8 17h6" />
               </svg>
+            </span>
+            <span>{{ item.label }}</span>
+          </RouterLink>
+
+          <div
+            class="my-1 w-8 border-t border-[var(--ph-border)]"
+            aria-hidden="true"
+          />
+
+          <RouterLink
+            v-for="item in desktopUtilityNav"
+            :key="item.to"
+            :to="item.to"
+            :aria-current="isNavActive(item) ? 'page' : undefined"
+            :class="[
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-xs whitespace-nowrap transition-colors',
+              isNavActive(item)
+                ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+            ]"
+          >
+            <span
+              v-if="isNavActive(item)"
+              class="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-[var(--ph-accent)]"
+              aria-hidden="true"
+            />
+            <span class="relative inline-flex items-center justify-center">
               <svg
-                v-else-if="item.icon === 'globe'"
+                v-if="item.icon === 'globe'"
                 class="h-[18px] w-[18px]"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -270,7 +299,7 @@ onUnmounted(() => {
             to="/admin"
             :aria-current="route.path === '/admin' ? 'page' : undefined"
             :class="[
-              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-[11px] transition-colors',
+              'relative flex w-full flex-col items-center gap-1 rounded-xl py-2 text-xs whitespace-nowrap transition-colors',
               route.path === '/admin'
                 ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
                 : 'font-medium text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
@@ -492,6 +521,32 @@ onUnmounted(() => {
         </RouterLink>
 
         <div class="flex items-center gap-2">
+          <RouterLink
+            v-if="!authStore.isAuthenticated"
+            to="/sources"
+            :aria-current="route.path.startsWith('/sources') ? 'page' : undefined"
+            aria-label="信源目录"
+            title="信源目录"
+            :class="[
+              'inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors',
+              route.path.startsWith('/sources')
+                ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)] hover:text-[var(--ph-text)]',
+            ]"
+          >
+            <svg
+              class="h-[18px] w-[18px]"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+            </svg>
+          </RouterLink>
+
           <button
             type="button"
             :aria-pressed="themeStore.isDark"
@@ -576,6 +631,19 @@ onUnmounted(() => {
                   账户与配额
                 </RouterLink>
                 <RouterLink
+                  to="/sources"
+                  role="menuitem"
+                  :class="[
+                    'rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    route.path.startsWith('/sources')
+                      ? 'bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                      : 'text-[var(--ph-text-secondary)] hover:bg-[var(--ph-surface-subtle)] hover:text-[var(--ph-text)]',
+                  ]"
+                  @click="closeAccountMenu"
+                >
+                  信源目录
+                </RouterLink>
+                <RouterLink
                   to="/reports"
                   role="menuitem"
                   :class="[
@@ -622,7 +690,7 @@ onUnmounted(() => {
       aria-label="Primary"
       class="ph-no-print fixed inset-x-0 bottom-0 z-30 border-t border-[var(--ph-border)] bg-[var(--ph-surface)] pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
-      <div class="grid grid-cols-6">
+      <div class="grid grid-cols-5">
         <RouterLink
           v-for="item in primaryNav"
           :key="`mobile-${item.to}`"

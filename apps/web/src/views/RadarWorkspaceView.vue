@@ -18,8 +18,9 @@ import {
 } from '@/services/radars';
 import { useAuthStore } from '@/stores/auth';
 import { useChannelsStore } from '@/stores/channels';
+import { useLibraryStore } from '@/stores/library';
 import { useRadarsStore } from '@/stores/radars';
-import type { RadarItem, RadarWorkspacePayload } from '@/types/radars';
+import type { RadarFeedItem, RadarItem, RadarWorkspacePayload } from '@/types/radars';
 import { formatDateTime } from '@/utils/format';
 import { resolveRadarSyncMeta } from '@/utils/radarStrategy';
 
@@ -27,6 +28,7 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const channelsStore = useChannelsStore();
+const libraryStore = useLibraryStore();
 const radarsStore = useRadarsStore();
 
 const radarId = computed(() => String(route.params.id ?? '').trim());
@@ -35,17 +37,31 @@ const workspace = ref<RadarWorkspacePayload | null>(null);
 const loading = ref(true);
 const notFound = ref(false);
 const loadError = ref<string | null>(null);
-const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null);
+const feedback = ref<{
+  type: 'success' | 'error';
+  text: string;
+  linkTo?: string;
+  linkLabel?: string;
+} | null>(null);
 
 const markingViewed = ref(false);
+const bookmarkingEventId = ref<string | null>(null);
 const digestLoading = ref(false);
 const deliveringDigest = ref(false);
 const savingSchedule = ref(false);
 const digestError = ref<string | null>(null);
 const drawerOpen = ref(false);
 
-function showFeedback(type: 'success' | 'error', text: string): void {
-  feedback.value = { type, text };
+function showFeedback(
+  type: 'success' | 'error',
+  text: string,
+  link?: { to: string; label: string },
+): void {
+  feedback.value = { type, text, linkTo: link?.to, linkLabel: link?.label };
+}
+
+function isEventSaved(eventId: string): boolean {
+  return libraryStore.isSaved(eventId);
 }
 
 async function loadWorkspace(): Promise<void> {
@@ -69,6 +85,7 @@ async function loadWorkspace(): Promise<void> {
     ]);
     if (radarId.value !== targetId) return;
     workspace.value = ws;
+    void libraryStore.syncStatus(ws.items.map((item) => item.event_id));
   } catch (err) {
     if (radarId.value !== targetId) return;
     workspace.value = null;
@@ -81,6 +98,26 @@ async function loadWorkspace(): Promise<void> {
     if (radarId.value === targetId) {
       loading.value = false;
     }
+  }
+}
+
+async function handleToggleSaveEvent(item: RadarFeedItem): Promise<void> {
+  if (bookmarkingEventId.value) return;
+  bookmarkingEventId.value = item.event_id;
+  try {
+    const res = await libraryStore.toggleSave(item.event_id);
+    if (res.saved) {
+      showFeedback('success', `已将「${item.title}」收入情报库`, {
+        to: '/library',
+        label: '查看情报库 →',
+      });
+    } else {
+      showFeedback('success', `已从情报库移出「${item.title}」`);
+    }
+  } catch (err) {
+    showFeedback('error', formatApiErrorMessage(err, '更新情报库状态失败，请稍后重试'));
+  } finally {
+    bookmarkingEventId.value = null;
   }
 }
 
@@ -310,6 +347,14 @@ watch(
               {{ digestLoading ? '简报整理中…' : '更新主题简报' }}
             </button>
 
+            <RouterLink
+              :to="{ path: '/reports', query: { create: '1', radarId: workspace.radar.radar_id } }"
+              data-testid="radar-generate-report-link"
+              class="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-text)] transition-colors hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]"
+            >
+              生成专题研报
+            </RouterLink>
+
             <button
               type="button"
               class="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ph-border-strong)] bg-[var(--ph-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ph-text)] transition-colors hover:bg-[var(--ph-surface-subtle)]"
@@ -394,7 +439,16 @@ watch(
         :type="feedback.type"
         :text="feedback.text"
         @dismiss="feedback = null"
-      />
+      >
+        <template v-if="feedback.linkTo && feedback.linkLabel" #actions>
+          <RouterLink
+            :to="feedback.linkTo"
+            class="shrink-0 font-semibold underline underline-offset-2"
+          >
+            {{ feedback.linkLabel }}
+          </RouterLink>
+        </template>
+      </FeedbackBanner>
 
       <RadarDigestCard
         :radar="workspace.radar"
@@ -416,7 +470,12 @@ watch(
             :activity="workspace.activity_7d"
             :total-matched-count="workspace.total_matched_count"
           />
-          <RadarFeedList :items="workspace.items" />
+          <RadarFeedList
+            :items="workspace.items"
+            :is-saved="isEventSaved"
+            :saving-event-id="bookmarkingEventId"
+            @toggle-save="handleToggleSaveEvent"
+          />
         </div>
 
         <aside class="min-w-0 lg:sticky lg:top-6 lg:col-span-5">

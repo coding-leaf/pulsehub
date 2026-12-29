@@ -41,6 +41,7 @@ const props = withDefaults(
     radar?: RadarItem | null;
     initialTemplate?: RadarTemplate | null;
     initialTopic?: string | null;
+    initialChannelKeys?: string[];
     allowDelete?: boolean;
     titleCreate?: string;
     titleEdit?: string;
@@ -50,6 +51,7 @@ const props = withDefaults(
     radar: null,
     initialTemplate: null,
     initialTopic: null,
+    initialChannelKeys: () => [],
     allowDelete: false,
     titleCreate: '新建主题雷达',
     titleEdit: '编辑雷达规则',
@@ -281,7 +283,7 @@ function syncFromProps(): void {
     form.keywords = topic ? [topic.slice(0, 32)] : [];
     form.entities = [];
     form.exclude_keywords = [];
-    form.channel_keys = [];
+    form.channel_keys = props.initialChannelKeys?.length ? [...props.initialChannelKeys] : [];
     form.include_sources = [];
     form.exclude_sources = [];
     form.notification_channel_ids = [];
@@ -397,7 +399,13 @@ async function runPreview(): Promise<void> {
 
 watch(
   () =>
-    [props.open, props.radar?.radar_id, props.initialTemplate?.template_id, props.initialTopic] as const,
+    [
+      props.open,
+      props.radar?.radar_id,
+      props.initialTemplate?.template_id,
+      props.initialTopic,
+      props.initialChannelKeys?.join(',') ?? '',
+    ] as const,
   ([isOpen]) => {
     if (isOpen) {
       syncFromProps();

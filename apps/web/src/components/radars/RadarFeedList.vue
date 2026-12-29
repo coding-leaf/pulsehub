@@ -5,8 +5,14 @@ import type { RadarFeedItem } from '@/types/radars';
 import { stripInlineCiteTags } from '@/utils/citations';
 import { formatDateTime } from '@/utils/format';
 
-defineProps<{
+const props = defineProps<{
   items: readonly RadarFeedItem[];
+  isSaved?: (eventId: string) => boolean;
+  savingEventId?: string | null;
+}>();
+
+const emit = defineEmits<{
+  toggleSave: [item: RadarFeedItem];
 }>();
 
 const channelsStore = useChannelsStore();
@@ -125,12 +131,37 @@ const channelsStore = useChannelsStore();
           </span>
         </div>
 
-        <RouterLink
-          :to="`/events/${encodeURIComponent(item.event_id)}`"
-          class="shrink-0 text-xs font-medium text-[var(--ph-accent)] hover:underline"
-        >
-          查看详情 →
-        </RouterLink>
+        <div class="flex shrink-0 items-center gap-2.5">
+          <button
+            v-if="props.isSaved"
+            type="button"
+            :data-testid="`radar-feed-save-${item.event_id}`"
+            :disabled="props.savingEventId === item.event_id"
+            :aria-pressed="props.isSaved(item.event_id)"
+            :class="[
+              'ph-focus-safe inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-55',
+              props.isSaved(item.event_id)
+                ? 'border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] font-semibold text-[var(--ph-accent)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-surface)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)]',
+            ]"
+            @click="emit('toggleSave', item)"
+          >
+            {{
+              props.savingEventId === item.event_id
+                ? '保存中…'
+                : props.isSaved(item.event_id)
+                  ? '已入库'
+                  : '收入情报库'
+            }}
+          </button>
+
+          <RouterLink
+            :to="`/events/${encodeURIComponent(item.event_id)}`"
+            class="shrink-0 text-xs font-medium text-[var(--ph-accent)] hover:underline"
+          >
+            查看详情 →
+          </RouterLink>
+        </div>
       </div>
     </article>
   </section>

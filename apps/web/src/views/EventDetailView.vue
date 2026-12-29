@@ -59,6 +59,7 @@ const isRequestingSummary = ref<boolean>(false);
 const isExporting = ref<boolean>(false);
 const isTracking = ref<boolean>(false);
 const isBookmarking = ref<boolean>(false);
+const isPreparingReport = ref<boolean>(false);
 const showLibraryModal = ref<boolean>(false);
 const relatedEvents = ref<RelatedEventItem[]>([]);
 const relatedLoading = ref<boolean>(false);
@@ -309,6 +310,35 @@ function openQuickNoteModal(): void {
 function handleLibrarySaved(item: SavedEventItem): void {
   libraryStore.markSaved(item);
   showLibraryModal.value = false;
+}
+
+async function handleCreateReport(): Promise<void> {
+  if (!detail.value || isPreparingReport.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+
+  isPreparingReport.value = true;
+  actionError.value = null;
+  try {
+    const targetEventId = detail.value.event_id;
+    if (!isSaved.value) {
+      const res = await libraryStore.toggleSave(targetEventId);
+      if (!res.saved) {
+        actionError.value = '事件尚未收入情报库，无法生成研报，请重试';
+        return;
+      }
+    }
+    await router.push({
+      path: '/reports',
+      query: { create: '1', eventIds: targetEventId },
+    });
+  } catch (err) {
+    actionError.value = formatApiErrorMessage(err, '将事件收入情报库失败，无法打开研报生成');
+  } finally {
+    isPreparingReport.value = false;
+  }
 }
 
 async function handleExportMarkdown(): Promise<void> {
@@ -566,6 +596,16 @@ onUnmounted(() => {
                 @click="openQuickNoteModal()"
               >
                 <span>{{ isSaved ? '备注' : '收藏并备注' }}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="event-create-report-btn"
+                :disabled="isPreparingReport || isBookmarking"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-55"
+                @click="handleCreateReport()"
+              >
+                <span>{{ isPreparingReport ? '准备研报…' : '生成研报' }}</span>
               </button>
 
               <button

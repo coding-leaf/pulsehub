@@ -823,4 +823,131 @@ describe('ReportsView async lifecycle', () => {
     expect(el.querySelector('[data-testid="report-writing-style-badge"]')).toBeNull();
     expect(el.querySelector('[data-testid="report-length-tier-badge"]')).toBeNull();
   });
+
+  it('opens ReportCreateDialog in radar mode preselected from /reports?create=1&radarId=rad_123 and cleans URL query', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [], page: 1, size: 20, total: 0 });
+      }
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope([{ key: 'ai_tech', label: 'AI 科技' }]);
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '已收藏事件', channel_key: 'ai_tech', source_count: 5 },
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') {
+        return jsonEnvelope([
+          {
+            radar_id: 'rad_first',
+            name: '第一个雷达',
+            keywords: ['芯片'],
+            semantic_query: '',
+          },
+          {
+            radar_id: 'rad_123',
+            name: '目标专题雷达',
+            keywords: ['大模型', '推理'],
+            semantic_query: '关注推理成本优化',
+          },
+        ]);
+      }
+      if (url === '/api/v1/reports/templates') {
+        return jsonEnvelope({ items: [] });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await mountReports('/reports?create=1&radarId=rad_123');
+    await flushMicrotasks();
+
+    expect(router?.currentRoute.value.query.create).toBeUndefined();
+    expect(router?.currentRoute.value.query.radarId).toBeUndefined();
+
+    const radarTab = document.body.querySelector<HTMLButtonElement>('#report-source-tab-radar');
+    expect(radarTab?.getAttribute('aria-selected')).toBe('true');
+
+    const selectedRadio = document.body.querySelector<HTMLInputElement>(
+      'input[name="report-radar-id"][value="rad_123"]',
+    );
+    const otherRadio = document.body.querySelector<HTMLInputElement>(
+      'input[name="report-radar-id"][value="rad_first"]',
+    );
+    expect(selectedRadio?.checked).toBe(true);
+    expect(otherRadio?.checked).toBe(false);
+
+    // Close and manually reopen -> resets to events mode without stale radar preselection
+    const closeBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '取消',
+    );
+    closeBtn?.click();
+    await flushMicrotasks();
+
+    container.querySelector<HTMLButtonElement>('[data-testid="open-create-report-btn"]')?.click();
+    await flushMicrotasks();
+
+    expect(document.body.querySelector('#report-source-tab-events')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(
+      document.body.querySelector<HTMLInputElement>('input[name="report-radar-id"][value="rad_123"]'),
+    ).toBeNull();
+  });
+
+  it('gives eventIds precedence over radarId when both are provided in query', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/reports?')) {
+        return jsonEnvelope({ items: [], page: 1, size: 20, total: 0 });
+      }
+      if (url === '/api/v1/channels') {
+        return jsonEnvelope([{ key: 'ai_tech', label: 'AI 科技' }]);
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonEnvelope({
+          items: [
+            {
+              saved_id: 'sav_1',
+              event_id: 'evt_1',
+              event: { title: '事件一', channel_key: 'ai_tech', source_count: 5 },
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 50,
+        });
+      }
+      if (url === '/api/v1/radars') {
+        return jsonEnvelope([
+          { radar_id: 'rad_123', name: '目标专题雷达', keywords: ['AI'], semantic_query: '' },
+        ]);
+      }
+      if (url === '/api/v1/reports/templates') {
+        return jsonEnvelope({ items: [] });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    await mountReports('/reports?create=1&eventIds=evt_1&radarId=rad_123');
+    await flushMicrotasks();
+
+    expect(document.body.querySelector('#report-source-tab-events')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(
+      document.body.querySelector<HTMLInputElement>('[data-testid="report-source-event-evt_1"]')
+        ?.checked,
+    ).toBe(true);
+  });
 });

@@ -42,6 +42,7 @@ const mobileShowReader = ref(false);
 const createDialogOpen = ref(false);
 const templateManagerOpen = ref(false);
 const initialEventIds = ref<string[]>([]);
+const initialRadarId = ref<string | null>(null);
 const shareDialogOpen = ref(false);
 const retryingReportId = ref<string | null>(null);
 const retryError = ref<string | null>(null);
@@ -217,24 +218,35 @@ function parseQueryEventIds(raw: unknown): string[] {
   return result;
 }
 
+function parseQueryRadarId(raw: unknown): string | null {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof candidate !== 'string') return null;
+  const trimmed = candidate.trim();
+  return trimmed || null;
+}
+
 function consumeCreateQuery(): void {
   if (route.query.create !== '1') return;
   initialEventIds.value = parseQueryEventIds(route.query.eventIds);
+  initialRadarId.value = parseQueryRadarId(route.query.radarId);
   createDialogOpen.value = true;
   const nextQuery = { ...route.query };
   delete nextQuery.create;
   delete nextQuery.eventIds;
+  delete nextQuery.radarId;
   void router.replace({ query: nextQuery });
 }
 
 function handleCloseCreateDialog(): void {
   createDialogOpen.value = false;
   initialEventIds.value = [];
+  initialRadarId.value = null;
 }
 
 function handleReportCreated(report: ReportDetailResponse): void {
   createDialogOpen.value = false;
   initialEventIds.value = [];
+  initialRadarId.value = null;
   retryError.value = null;
   selectedReport.value = report;
   selectedReportId.value = report.report_id;
@@ -587,6 +599,7 @@ onUnmounted(() => {
     <ReportCreateDialog
       :open="createDialogOpen"
       :initial-event-ids="initialEventIds"
+      :initial-radar-id="initialRadarId"
       @close="handleCloseCreateDialog"
       @created="handleReportCreated"
     />

@@ -395,6 +395,58 @@ describe('RadarRuleDrawer', () => {
     expect(captured.posted?.semantic_query).toBe('持续追踪「人工智能」相关的最新进展与多源报道');
   });
 
+  it('prefills initialChannelKeys alongside initialTopic in create mode', async () => {
+    const captured: { posted?: Record<string, unknown> } = {};
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/v1/radars/templates')) return jsonResponse({ items: TEMPLATES_FIXTURE });
+      if (url.includes('/api/v1/notification-channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/sources/directory')) return jsonResponse(SOURCES_FIXTURE);
+      if (url === '/api/v1/radars' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        captured.posted = body;
+        return jsonResponse({
+          radar_id: 'rdr_topic_ch',
+          name: body.name,
+          semantic_query: body.semantic_query,
+          keywords: body.keywords,
+          entities: body.entities,
+          channel_keys: body.channel_keys,
+          notification_channel_ids: body.notification_channel_ids,
+          min_match_score: body.min_match_score,
+          enabled: true,
+          sync_status: 'synced',
+          digest_schedule_enabled: false,
+          digest_schedule_time: '08:00',
+          created_at: '2026-12-23T00:00:00Z',
+          updated_at: '2026-12-23T00:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    const { savedEvents } = mountDrawer({
+      initialTopic: '具身智能',
+      initialChannelKeys: ['ai_tech'],
+    });
+    await flushPromises();
+
+    expect(document.body.querySelector<HTMLInputElement>('#test-radar-name')?.value).toBe('具身智能');
+    expect(document.body.textContent).toContain('# 具身智能');
+
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    expect(captured.posted?.name).toBe('具身智能');
+    expect(captured.posted?.keywords).toEqual(['具身智能']);
+    expect(captured.posted?.channel_keys).toEqual(['ai_tech']);
+    expect(savedEvents).toHaveLength(1);
+    expect(savedEvents[0]?.radar.radar_id).toBe('rdr_topic_ch');
+  });
+
   it('sends exclude_keywords, include_sources, and exclude_sources in both preview and save payloads', async () => {
     const captured: { preview?: Record<string, unknown>; posted?: Record<string, unknown> } = {};
     fetchMock.mockImplementation(async (input, init) => {

@@ -23,3 +23,5 @@
 | 2026-12-24 | report-reading-and-export-polish | report-reading-and-export-polish | [plan.md](2026-12-24-report-reading-and-export-polish/plan.md) |
 | 2026-12-24 | report-personalization | report-personalization | [plan.md](2026-12-24-report-personalization/plan.md) |
 | 2026-12-24 | global-prompt-governance | global-prompt-governance | [plan.md](2026-12-24-global-prompt-governance/plan.md) |
+| 2026-12-29 | source-hygiene-and-pipeline-fixes | source-hygiene-and-pipeline-fixes | [plan.md](2026-12-29-source-hygiene-and-pipeline-fixes/plan.md) |
+| 2026-12-29 | frontend-research-loop-ux | frontend-research-loop-ux | [plan.md](2026-12-29-frontend-research-loop-ux/plan.md) |

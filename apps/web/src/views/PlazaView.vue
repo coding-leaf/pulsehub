@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QaAskPanel from '@/components/QaAskPanel.vue';
 import FeedbackBanner from '@/components/common/FeedbackBanner.vue';
@@ -8,6 +8,8 @@ import PhStateCard from '@/components/common/PhStateCard.vue';
 import PhTabs, { type PhTabItem } from '@/components/common/PhTabs.vue';
 import EventFeedCard from '@/components/plaza/EventFeedCard.vue';
 import PlazaTrendsSidebar from '@/components/plaza/PlazaTrendsSidebar.vue';
+import ResearchLoopBar from '@/components/plaza/ResearchLoopBar.vue';
+import RadarRuleDrawer from '@/components/radars/RadarRuleDrawer.vue';
 import type { SparklinePoint } from '@/components/trends/TrendSparklineChart.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import { fetchEvents } from '@/services/events';
@@ -25,6 +27,7 @@ import type {
   HotKeywordItem,
   TrendOverview,
 } from '@/types/events';
+import type { RadarItem } from '@/types/radars';
 
 const PAGE_SIZE = 12;
 
@@ -71,6 +74,9 @@ const bookmarkingEventId = ref<string | null>(null);
 const trackFeedback = ref<{ type: 'success' | 'error'; text: string; radarId?: string } | null>(
   null,
 );
+const searchRadarDrawerOpen = ref<boolean>(false);
+const searchRadarTopic = ref<string>('');
+const searchRadarChannelKeys = ref<string[]>([]);
 
 const TIME_RANGE_OPTIONS: ReadonlyArray<{ value: EventTimeRange; label: string }> = [
   { value: 'all', label: '全部时间' },
@@ -126,6 +132,14 @@ const hotKeywords = computed<HotKeywordItem[]>(() =>
 
 const selectedChannelLabel = computed<string>(() =>
   selectedChannel.value ? channelsStore.resolveLabel(selectedChannel.value) : '全站',
+);
+
+const totalRadarCount = computed<number>(() =>
+  Math.max(radarsStore.radars.length, authStore.radarCount),
+);
+
+const totalRadarUnreadCount = computed<number>(() =>
+  radarsStore.radars.reduce((sum, radar) => sum + Math.max(0, radar.unread_count ?? 0), 0),
 );
 
 const trendSparklinePoints = computed<SparklinePoint[]>(() =>
@@ -329,6 +343,38 @@ function goToPage(nextPage: number): void {
 
 function resolveTrackedRadarId(item: EventListItem): string | null {
   return radarsStore.resolveTrackedRadarId(item.event_id, item.cluster_id);
+}
+
+async function focusSearchInput(): Promise<void> {
+  heroMode.value = 'search';
+  await nextTick();
+  searchInputEl.value?.focus();
+  searchInputEl.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+}
+
+function openSearchRadarDrawer(): void {
+  const query = activeQuery.value.trim();
+  if (!query || searchMeta.value?.query_blocked) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+  searchRadarTopic.value = query;
+  searchRadarChannelKeys.value = selectedChannel.value ? [selectedChannel.value] : [];
+  searchRadarDrawerOpen.value = true;
+}
+
+function handleSearchRadarSaved(payload: { radar: RadarItem; isNew: boolean }): void {
+  searchRadarDrawerOpen.value = false;
+  radarsStore.upsertRadar(payload.radar);
+  void authStore.refreshMe().catch(() => {});
+  trackFeedback.value = {
+    type: 'success',
+    text: payload.isNew
+      ? `已为「${payload.radar.name}」创建持续追踪雷达`
+      : `已更新雷达「${payload.radar.name}」`,
+    radarId: payload.radar.radar_id,
+  };
 }
 
 async function handleTrackEvent(item: EventListItem): Promise<void> {
@@ -655,6 +701,14 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <ResearchLoopBar
+      :authenticated="authStore.isAuthenticated"
+      :radar-count="totalRadarCount"
+      :radar-unread-count="totalRadarUnreadCount"
+      active-step="discover"
+      @discover="focusSearchInput"
+    />
+
     <!-- Compact Wrapped Hot Keywords Strip for Split-Pane / Mobile (< xl) -->
     <div
       v-if="hotKeywords.length > 0"
@@ -761,6 +815,16 @@ onUnmounted(() => {
             >
               {{ searchMeta.mode === 'hybrid_vector' ? '语义+词面' : '关键词匹配' }}
             </span>
+            <button
+              v-if="activeQuery && !searchMeta?.query_blocked"
+              type="button"
+              data-testid="track-query-btn"
+              :title="`持续追踪「${activeQuery}」`"
+              class="inline-flex min-h-[28px] max-w-full items-center gap-1 rounded-md border border-[var(--ph-accent)]/40 bg-[var(--ph-surface)] px-2.5 py-1 text-xs font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] hover:bg-[var(--ph-accent-soft)]"
+              @click="openSearchRadarDrawer"
+            >
+              <span class="truncate">+ 追踪「{{ activeQuery }}」</span>
+            </button>
             <button
               type="button"
               role="switch"
@@ -925,5 +989,14 @@ onUnmounted(() => {
         @clear-search="clearSearch"
       />
     </div>
+
+    <RadarRuleDrawer
+      :open="searchRadarDrawerOpen"
+      :initial-topic="searchRadarTopic"
+      :initial-channel-keys="searchRadarChannelKeys"
+      id-prefix="plaza-radar-drawer"
+      @close="searchRadarDrawerOpen = false"
+      @saved="handleSearchRadarSaved"
+    />
   </div>
 </template>

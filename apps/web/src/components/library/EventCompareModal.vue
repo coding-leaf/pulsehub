@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import CitationSourceList from '@/components/event/CitationSourceList.vue';
 import CiteChip from '@/components/event/CiteChip.vue';
 import PhDialog from '@/components/common/PhDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
+import { checkEventsCohesion } from '@/services/library';
 import { compareEvents } from '@/services/qa';
 import { useChannelsStore } from '@/stores/channels';
+import type { CohesionCheckPayload } from '@/types/library';
 import type { EventComparePayload } from '@/types/qa';
 import { buildCitationIndex, lookupCitation } from '@/utils/citations';
 
@@ -26,17 +28,54 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const result = ref<EventComparePayload | null>(null);
 const activeCiteId = ref<string | null>(null);
+const cohesion = ref<CohesionCheckPayload | null>(null);
+let cohesionRequestSeq = 0;
+
+const cohesionWarningText = computed(() => {
+  if (!cohesion.value) return null;
+  if (cohesion.value.cohesion_level !== 'low' && cohesion.value.cohesion_level !== 'partial') {
+    return null;
+  }
+  return (
+    cohesion.value.warning?.trim() ||
+    (cohesion.value.cohesion_level === 'low'
+      ? '所选事件关联度较低，对比将按独立议题客观呈现，不会强行归纳共性脉络。'
+      : '所选事件中存在部分弱相关内容，对比结果可能无法归纳统一共性脉络。')
+  );
+});
+
+async function loadCohesionCheck(eventIds: readonly string[]): Promise<void> {
+  if (eventIds.length < 2 || eventIds.length > 5) {
+    cohesion.value = null;
+    return;
+  }
+  const seq = ++cohesionRequestSeq;
+  try {
+    const res = await checkEventsCohesion(eventIds);
+    if (seq !== cohesionRequestSeq) return;
+    cohesion.value = res;
+  } catch {
+    if (seq !== cohesionRequestSeq) return;
+    cohesion.value = null;
+  }
+}
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  [() => props.open, () => props.eventIds.join(',')],
+  ([isOpen]) => {
     if (isOpen) {
       focusInput.value = '';
       error.value = null;
       result.value = null;
       activeCiteId.value = null;
+      cohesion.value = null;
+      void loadCohesionCheck([...props.eventIds]);
+    } else {
+      cohesionRequestSeq += 1;
+      cohesion.value = null;
     }
   },
+  { immediate: true },
 );
 
 function closeModal(): void {
@@ -123,6 +162,15 @@ async function runComparison(): Promise<void> {
         </span>
       </div>
 
+      <p
+        v-if="cohesionWarningText"
+        data-testid="compare-cohesion-warning"
+        role="status"
+        class="mt-3 rounded-xl border border-[var(--ph-warning)]/35 bg-[var(--ph-warning-soft)] px-3.5 py-2 text-xs leading-relaxed text-[var(--ph-warning)]"
+      >
+        {{ cohesionWarningText }}
+      </p>
+
       <form class="mt-4 flex flex-wrap items-center gap-2" @submit.prevent="runComparison">
         <label for="event-compare-focus" class="sr-only">对比关注维度</label>
         <input
@@ -182,6 +230,13 @@ async function runComparison(): Promise<void> {
             </li>
           </ul>
         </section>
+        <p
+          v-else
+          data-testid="compare-no-common-threads"
+          class="rounded-xl border border-[var(--ph-border)] bg-[var(--ph-bg)] px-3.5 py-2.5 text-xs text-[var(--ph-text-muted)]"
+        >
+          所选事件分属不同议题，未提炼出强共性脉络
+        </p>
 
         <section v-if="result.key_differences.length > 0" class="space-y-2">
           <h4 class="text-xs font-semibold text-[var(--ph-text-muted)] uppercase">关键差异维度</h4>

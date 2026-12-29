@@ -39,6 +39,21 @@ export const useLibraryStore = defineStore('library', () => {
     };
   }
 
+  function markSavedEventIds(eventIds: readonly string[]): void {
+    const next = new Set(savedEventIds.value);
+    let changed = false;
+    for (const rawId of eventIds) {
+      const id = rawId.trim();
+      if (id && !next.has(id)) {
+        next.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      savedEventIds.value = next;
+    }
+  }
+
   function unmarkEvent(eventId: string): void {
     if (savedEventIds.value.has(eventId)) {
       const next = new Set(savedEventIds.value);
@@ -130,6 +145,7 @@ export const useLibraryStore = defineStore('library', () => {
     itemsByEventId,
     isSaved,
     markSaved,
+    markSavedEventIds,
     unmarkEvent,
     syncStatus,
     save,

@@ -105,7 +105,18 @@ async function handleToggleSaveEvent(item: RadarFeedItem): Promise<void> {
   if (bookmarkingEventId.value) return;
   bookmarkingEventId.value = item.event_id;
   try {
-    const res = await libraryStore.toggleSave(item.event_id);
+    const isAlreadySaved = libraryStore.isSaved(item.event_id);
+    const folder = workspace.value?.radar.name?.trim().slice(0, 32) || undefined;
+    const tags = item.matched_terms
+      .map((term) => term.trim())
+      .filter((term) => term.length > 0 && term.length <= 24)
+      .slice(0, 5);
+    const res = isAlreadySaved
+      ? await libraryStore.toggleSave(item.event_id)
+      : await libraryStore.toggleSave(item.event_id, {
+          ...(folder ? { folder } : {}),
+          ...(tags.length > 0 ? { tags } : {}),
+        });
     if (res.saved) {
       showFeedback('success', `已将「${item.title}」收入情报库`, {
         to: '/library',
@@ -484,11 +495,15 @@ watch(
             :scope-id="radarId"
             title="AI 问答"
             placeholder="针对该雷达持续追踪的事件进展提问…"
-            :starter-questions="[
-              '这个专题最近有哪些新变化？',
-              '目前披露了哪些关键数据或时间节点？',
-              '不同媒体对这一专题的关注重点有何差异？',
-            ]"
+            :starter-questions="
+              workspace.items.length === 0
+                ? []
+                : [
+                    '这个专题最近有哪些新变化？',
+                    '目前披露了哪些关键数据或时间节点？',
+                    '不同媒体对这一专题的关注重点有何差异？',
+                  ]
+            "
             compact
           />
         </aside>

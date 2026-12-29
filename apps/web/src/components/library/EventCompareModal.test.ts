@@ -116,14 +116,29 @@ describe('EventCompareModal', () => {
 
   it('calls /api/v1/qa/compare and renders summary, differences, and matrix', async () => {
     const captured: { body?: Record<string, unknown> } = {};
-    fetchMock.mockImplementationOnce(async (_url, init) => {
-      captured.body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return jsonResponse(COMPARE_FIXTURE);
+    fetchMock.mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/api/v1/events/cohesion-check')) {
+        return jsonResponse({
+          cohesion_level: 'high',
+          cohesion_score: 0.85,
+          groups: [],
+          outlier_event_ids: [],
+          skipped_count: 0,
+          warning: null,
+        });
+      }
+      if (urlStr.includes('/api/v1/qa/compare')) {
+        captured.body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return jsonResponse(COMPARE_FIXTURE);
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
     });
 
     const el = await mountModal();
-    await nextTick();
+    await flushPromises();
     expect(el.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="compare-cohesion-warning"]')).toBeNull();
 
     const focusInput = document.body.querySelector<HTMLInputElement>('#event-compare-focus')!;
     focusInput.value = '补贴机制差异';
@@ -148,11 +163,91 @@ describe('EventCompareModal', () => {
     ).toContain('甲地发布算力券实施细则');
   });
 
-  it('renders error banner when comparison API fails', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(null, 503, 50301, '对比服务繁忙'));
+  it('shows low-cohesion warning before submit and renders honest note when common_threads is empty', async () => {
+    fetchMock.mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/api/v1/events/cohesion-check')) {
+        return jsonResponse({
+          cohesion_level: 'low',
+          cohesion_score: 0.12,
+          groups: [],
+          outlier_event_ids: ['evt_1', 'evt_2'],
+          skipped_count: 0,
+          warning: '所选事件分属不同议题，关联度较低',
+        });
+      }
+      if (urlStr.includes('/api/v1/qa/compare')) {
+        return jsonResponse({
+          ...COMPARE_FIXTURE,
+          common_threads: [],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    });
 
     await mountModal();
-    await nextTick();
+    await flushPromises();
+
+    const warning = document.body.querySelector('[data-testid="compare-cohesion-warning"]');
+    expect(warning?.textContent).toContain('所选事件分属不同议题，关联度较低');
+    expect(
+      document.body.querySelector<HTMLButtonElement>('[data-testid="run-event-compare-btn"]')?.disabled,
+    ).toBe(false);
+
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    expect(
+      document.body.querySelector('[data-testid="compare-no-common-threads"]')?.textContent,
+    ).toContain('所选事件分属不同议题，未提炼出强共性脉络');
+  });
+
+  it('fails open when cohesion-check rejects and still allows comparison', async () => {
+    fetchMock.mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/api/v1/events/cohesion-check')) {
+        return jsonResponse(null, 500, 50000, 'cohesion service unavailable');
+      }
+      if (urlStr.includes('/api/v1/qa/compare')) {
+        return jsonResponse(COMPARE_FIXTURE);
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    });
+
+    await mountModal();
+    await flushPromises();
+
+    expect(document.body.querySelector('[data-testid="compare-cohesion-warning"]')).toBeNull();
+    expect(
+      document.body.querySelector<HTMLButtonElement>('[data-testid="run-event-compare-btn"]')?.disabled,
+    ).toBe(false);
+
+    document.body
+      .querySelector<HTMLFormElement>('form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+    expect(document.body.querySelector('[data-testid="event-compare-result"]')).not.toBeNull();
+  });
+
+  it('renders error banner when comparison API fails', async () => {
+    fetchMock.mockImplementation(async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/api/v1/events/cohesion-check')) {
+        return jsonResponse({
+          cohesion_level: 'high',
+          cohesion_score: 0.9,
+          groups: [],
+          outlier_event_ids: [],
+          skipped_count: 0,
+        });
+      }
+      return jsonResponse(null, 503, 50301, '对比服务繁忙');
+    });
+
+    await mountModal();
+    await flushPromises();
     document.body
       .querySelector<HTMLFormElement>('form')
       ?.dispatchEvent(new Event('submit', { cancelable: true }));

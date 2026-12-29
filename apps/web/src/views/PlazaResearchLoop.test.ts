@@ -314,4 +314,52 @@ describe('PlazaView Research Loop & Search-to-Radar Flow', () => {
 
     expect(el.querySelector('[data-testid="track-query-btn"]')).toBeNull();
   });
+
+  it('updates QaAskPanel starter questions dynamically when switching channels', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/channels')) return jsonResponse(CHANNELS_FIXTURE);
+      if (url.includes('/api/v1/events?')) return jsonResponse(EVENTS_FIXTURE);
+      if (url.includes('/api/v1/trends/overview')) {
+        return jsonResponse({
+          channel_key: 'all',
+          days: 7,
+          series: [],
+          hot_keywords: [],
+          active_sources_count: 10,
+          total_passed_events: 1,
+          updated_at: '2026-12-29T09:00:00Z',
+        });
+      }
+      if (url.includes('/api/v1/library/status')) return jsonResponse({ saved_event_ids: [] });
+      if (url.includes('/api/v1/radars')) return jsonResponse(EXISTING_RADARS);
+      if (url.includes('/api/v1/qa/history')) return jsonResponse({ items: [] });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const { el } = await mountPlaza({ authenticated: true });
+    await flushPromises();
+
+    // Switch hero tab to AI 问答
+    const qaTabBtn = Array.from(el.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'AI 问答',
+    );
+    expect(qaTabBtn).toBeDefined();
+    qaTabBtn!.click();
+    await flushPromises();
+
+    // Global neutral starter questions
+    expect(el.textContent).toContain('近期全站热度较高的重点事件有哪些？');
+
+    // Click '政策宏观' channel tab
+    const policyBtn = Array.from(el.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '政策宏观',
+    );
+    expect(policyBtn).toBeDefined();
+    policyBtn!.click();
+    await flushPromises();
+
+    expect(el.textContent).toContain('近期「政策宏观」有哪些值得关注的实质性新进展？');
+    expect(el.textContent).not.toContain('近期全站热度较高的重点事件有哪些？');
+  });
 });

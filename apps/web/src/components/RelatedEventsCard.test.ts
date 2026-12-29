@@ -94,5 +94,45 @@ describe('RelatedEventsCard', () => {
     expect(container.querySelector('[data-testid="related-events-empty"]')?.textContent).toContain(
       '暂无高相关度延伸事件',
     );
+    expect(container.querySelector('[data-testid="create-report-with-related-btn"]')).toBeNull();
+  });
+
+  it('shows report action button when enabled with items and emits create-report-with-related', async () => {
+    let emitted = 0;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    app = createApp(RelatedEventsCard, {
+      items: RELATED_FIXTURE,
+      loading: false,
+      showReportAction: true,
+      onCreateReportWithRelated: () => {
+        emitted += 1;
+      },
+    });
+    app.use(createPinia());
+    app.component('RouterLink', RouterLinkStub);
+    app.mount(container);
+    await nextTick();
+
+    const btn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="create-report-with-related-btn"]',
+    );
+    expect(btn?.textContent?.trim()).toBe('连同相关事件写研报');
+    btn?.click();
+    expect(emitted).toBe(1);
+
+    // Hidden when error is present
+    app.unmount();
+    app = createApp(RelatedEventsCard, {
+      items: RELATED_FIXTURE,
+      loading: false,
+      error: '加载失败',
+      showReportAction: true,
+    });
+    app.use(createPinia());
+    app.component('RouterLink', RouterLinkStub);
+    app.mount(container);
+    await nextTick();
+    expect(container.querySelector('[data-testid="create-report-with-related-btn"]')).toBeNull();
   });
 });

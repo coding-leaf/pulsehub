@@ -170,6 +170,7 @@ describe('Research loop bridges (Radar -> Library/Reports & Event -> Reports)', 
     const savedIds = new Set<string>(['evt_2']);
     let statusCalledWith = '';
     let saveCalls = 0;
+    let savedPayload: Record<string, unknown> | null = null;
 
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
@@ -191,13 +192,14 @@ describe('Research loop bridges (Radar -> Library/Reports & Event -> Reports)', 
       }
       if (url === '/api/v1/library/items' && method === 'POST') {
         saveCalls += 1;
-        const body = JSON.parse(String(init?.body)) as { event_id: string };
-        savedIds.add(body.event_id);
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        savedPayload = body;
+        savedIds.add(String(body.event_id));
         return jsonEnvelope({
           saved_id: 'sav_new',
-          event_id: body.event_id,
-          folder: '默认',
-          tags: [],
+          event_id: String(body.event_id),
+          folder: String(body.folder ?? '默认'),
+          tags: Array.isArray(body.tags) ? body.tags : [],
           note: '',
           pinned: false,
           created_at: '2026-12-29T10:00:00Z',
@@ -247,6 +249,11 @@ describe('Research loop bridges (Radar -> Library/Reports & Event -> Reports)', 
     await flushMicrotasks();
 
     expect(saveCalls).toBe(1);
+    expect(savedPayload).toEqual({
+      event_id: 'evt_1',
+      folder: 'AI 算力追踪',
+      tags: ['算力'],
+    });
     expect(saveBtn1.textContent?.trim()).toBe('已入库');
     expect(container.textContent).toContain('查看情报库 →');
 
@@ -457,5 +464,132 @@ describe('Research loop bridges (Radar -> Library/Reports & Event -> Reports)', 
     expect(saveCalls).toBe(0);
     expect(router.currentRoute.value.path).toBe('/reports');
     expect(router.currentRoute.value.query).toEqual({ create: '1', eventIds: 'evt_saved' });
+  });
+
+  it('EventDetailView create-report-with-related saves primary + up to 4 related events and tolerates partial related save failure', async () => {
+    const savedOrder: string[] = [];
+    const relatedItems = Array.from({ length: 5 }, (_, idx) => ({
+      event_id: `evt_rel_${idx + 1}`,
+      cluster_id: `clu_rel_${idx + 1}`,
+      title: `相关事件 ${idx + 1}`,
+      summary_lead: '相关动态',
+      channel_key: 'industry',
+      heat_score: 70,
+      source_count: 3,
+      updated_at: '2026-12-29T09:00:00Z',
+      similarity_score: 0.8 - idx * 0.05,
+      relation_reason: '同属产业链动态',
+    }));
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url === '/api/v1/channels') return jsonEnvelope([{ channel_key: 'industry', display_name: '产业', sort_order: 1, enabled: true }]);
+      if (url === '/api/v1/events/evt_main') return jsonEnvelope(makeEventDetail('evt_main'));
+      if (url.startsWith('/api/v1/events/evt_main/trend')) return jsonEnvelope({ points: [] });
+      if (url.startsWith('/api/v1/events/evt_main/related')) return jsonEnvelope({ items: relatedItems });
+      if (url === '/api/v1/radars') return jsonEnvelope([]);
+      if (url.startsWith('/api/v1/library/status?')) {
+        return jsonEnvelope({ saved_event_ids: [] });
+      }
+      if (url === '/api/v1/library/items' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { event_id: string };
+        savedOrder.push(body.event_id);
+        // Simulate failure on evt_rel_2 -> must NOT abort other saved events
+        if (body.event_id === 'evt_rel_2') {
+          return jsonEnvelope(null, 500, 50000, 'temporary error');
+        }
+        return jsonEnvelope({
+          saved_id: `sav_${body.event_id}`,
+          event_id: body.event_id,
+          folder: '默认收藏',
+          tags: [],
+          note: '',
+          pinned: false,
+          created_at: '2026-12-29T10:00:00Z',
+          updated_at: '2026-12-29T10:00:00Z',
+          event: { title: body.event_id, channel_key: 'industry', source_count: 3 },
+        });
+      }
+      if (url.startsWith('/api/v1/qa/logs')) return jsonEnvelope({ items: [] });
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    seedAuthenticatedUser(pinia);
+
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/events/:id', component: EventDetailView },
+        { path: '/reports', component: defineComponent({ template: '<div />' }) },
+        { path: '/login', component: defineComponent({ template: '<div />' }) },
+        { path: '/', component: defineComponent({ template: '<div />' }) },
+      ],
+    });
+    await router.push('/events/evt_main');
+    await router.isReady();
+
+    app = createApp(defineComponent({ template: '<RouterView />' }));
+    app.use(pinia);
+    app.use(router);
+    app.mount(container);
+    await flushMicrotasks();
+
+    container.querySelector<HTMLButtonElement>('[data-testid="create-report-with-related-btn"]')!.click();
+    await flushMicrotasks();
+
+    // Primary + max 4 related (evt_rel_5 excluded)
+    expect(savedOrder).toEqual(['evt_main', 'evt_rel_1', 'evt_rel_2', 'evt_rel_3', 'evt_rel_4']);
+    expect(router.currentRoute.value.path).toBe('/reports');
+    expect(router.currentRoute.value.query).toEqual({
+      create: '1',
+      eventIds: 'evt_main,evt_rel_1,evt_rel_3,evt_rel_4',
+    });
+  });
+
+  it('RadarWorkspaceView hides QA starter questions when radar has 0 matched items', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/channels') return jsonEnvelope([]);
+      if (url.startsWith('/api/v1/radars/rad_zero/workspace')) {
+        return jsonEnvelope({
+          ...makeWorkspacePayload([]),
+          radar: {
+            ...makeWorkspacePayload([]).radar,
+            radar_id: 'rad_zero',
+          },
+          total_matched_count: 0,
+          unread_count: 0,
+        });
+      }
+      if (url.startsWith('/api/v1/qa/logs')) return jsonEnvelope({ items: [] });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    seedAuthenticatedUser(pinia);
+
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/radars/:id', component: RadarWorkspaceView },
+        { path: '/radars', component: defineComponent({ template: '<div />' }) },
+        { path: '/reports', component: defineComponent({ template: '<div />' }) },
+        { path: '/notifications', component: defineComponent({ template: '<div />' }) },
+      ],
+    });
+    await router.push('/radars/rad_zero');
+    await router.isReady();
+
+    app = createApp(defineComponent({ template: '<RouterView />' }));
+    app.use(pinia);
+    app.use(router);
+    app.mount(container);
+    await flushMicrotasks();
+
+    expect(container.textContent).not.toContain('这个专题最近有哪些新变化？');
   });
 });

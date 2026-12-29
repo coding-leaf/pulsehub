@@ -341,6 +341,67 @@ async function handleCreateReport(): Promise<void> {
   }
 }
 
+async function handleCreateReportWithRelated(): Promise<void> {
+  if (!detail.value || isPreparingReport.value) return;
+  if (!authStore.isAuthenticated) {
+    void router.push({ path: '/login', query: { redirect: route.fullPath } });
+    return;
+  }
+
+  const primaryEventId = detail.value.event_id;
+  const candidateIds: string[] = [primaryEventId];
+  for (const rel of relatedEvents.value.slice(0, 4)) {
+    if (!candidateIds.includes(rel.event_id)) {
+      candidateIds.push(rel.event_id);
+    }
+    if (candidateIds.length >= 5) break;
+  }
+
+  isPreparingReport.value = true;
+  actionError.value = null;
+  try {
+    if (!libraryStore.isSaved(primaryEventId)) {
+      await libraryStore.save({ event_id: primaryEventId });
+    }
+  } catch (err) {
+    actionError.value = formatApiErrorMessage(err, '将事件收入情报库失败，无法打开研报生成');
+    isPreparingReport.value = false;
+    return;
+  }
+
+  try {
+    const savedIds: string[] = [primaryEventId];
+    const relatedIds = candidateIds.slice(1);
+    const unsavedRelatedIds = relatedIds.filter((id) => !libraryStore.isSaved(id));
+    const alreadySavedRelatedIds = relatedIds.filter((id) => libraryStore.isSaved(id));
+    savedIds.push(...alreadySavedRelatedIds);
+
+    if (unsavedRelatedIds.length > 0) {
+      const results = await Promise.allSettled(
+        unsavedRelatedIds.map((id) => libraryStore.save({ event_id: id })),
+      );
+      let failedCount = 0;
+      for (let i = 0; i < results.length; i += 1) {
+        if (results[i]?.status === 'fulfilled') {
+          savedIds.push(unsavedRelatedIds[i]!);
+        } else {
+          failedCount += 1;
+        }
+      }
+      if (failedCount > 0) {
+        actionError.value = `有 ${failedCount} 条相关事件暂未收入情报库，已携带其余 ${savedIds.length} 条进入研报创建`;
+      }
+    }
+
+    await router.push({
+      path: '/reports',
+      query: { create: '1', eventIds: savedIds.join(',') },
+    });
+  } finally {
+    isPreparingReport.value = false;
+  }
+}
+
 async function handleExportMarkdown(): Promise<void> {
   if (!detail.value || isExporting.value) return;
   isExporting.value = true;
@@ -841,7 +902,12 @@ onUnmounted(() => {
           </section>
 
           <div class="mt-6 border-t border-[var(--ph-border)] pt-6">
-            <RelatedEventsCard :items="relatedEvents" :loading="relatedLoading" />
+            <RelatedEventsCard
+              :items="relatedEvents"
+              :loading="relatedLoading"
+              show-report-action
+              @create-report-with-related="handleCreateReportWithRelated"
+            />
           </div>
         </div>
       </aside>

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import PhDialog from '@/components/common/PhDialog.vue';
 import { formatApiErrorMessage } from '@/services/api';
-import { saveLibraryItem, updateLibraryItem } from '@/services/library';
-import type { SavedEventItem } from '@/types/library';
+import { fetchLibrarySuggestions, saveLibraryItem, updateLibraryItem } from '@/services/library';
+import type { LibrarySuggestionsPayload, SavedEventItem } from '@/types/library';
 
 const props = withDefaults(
   defineProps<{
@@ -29,6 +29,8 @@ const emit = defineEmits<{
 const submitting = ref(false);
 const error = ref<string | null>(null);
 const tagInput = ref('');
+const suggestions = ref<LibrarySuggestionsPayload | null>(null);
+let suggestionsRequestSeq = 0;
 
 const form = reactive({
   folder: '默认收藏',
@@ -36,6 +38,50 @@ const form = reactive({
   note: '',
   pinned: false,
 });
+
+const suggestedFolder = computed(() => {
+  const candidate = suggestions.value?.suggested_folder?.trim();
+  if (!candidate) return null;
+  if (candidate === form.folder.trim()) return null;
+  return candidate;
+});
+
+const availableSuggestedTags = computed(() => {
+  const existing = new Set(form.tags);
+  return (suggestions.value?.suggested_tags ?? []).filter(
+    (tag) => tag.trim().length > 0 && tag.trim().length <= 24 && !existing.has(tag.trim()),
+  );
+});
+
+async function loadSuggestions(eventId: string): Promise<void> {
+  const trimmed = eventId.trim();
+  if (!trimmed) {
+    suggestions.value = null;
+    return;
+  }
+  const seq = ++suggestionsRequestSeq;
+  try {
+    const res = await fetchLibrarySuggestions(trimmed);
+    if (seq !== suggestionsRequestSeq) return;
+    suggestions.value = res;
+  } catch {
+    if (seq !== suggestionsRequestSeq) return;
+    suggestions.value = null;
+  }
+}
+
+function applySuggestedFolder(): void {
+  if (!suggestedFolder.value) return;
+  form.folder = suggestedFolder.value;
+}
+
+function applySuggestedTag(tag: string): void {
+  const clean = tag.trim();
+  if (!clean || clean.length > 24) return;
+  if (!form.tags.includes(clean) && form.tags.length < 10) {
+    form.tags.push(clean);
+  }
+}
 
 function syncFromProps(): void {
   if (props.item) {
@@ -55,9 +101,13 @@ function syncFromProps(): void {
 
 watch(
   () => [props.open, props.item?.saved_id, props.eventId] as const,
-  ([isOpen]) => {
+  ([isOpen, , eventId]) => {
     if (isOpen) {
       syncFromProps();
+      void loadSuggestions(eventId);
+    } else {
+      suggestionsRequestSeq += 1;
+      suggestions.value = null;
     }
   },
   { immediate: true },
@@ -183,6 +233,18 @@ async function handleSubmit(): Promise<void> {
             <option value="默认收藏" />
             <option v-for="folderName in folders" :key="folderName" :value="folderName" />
           </datalist>
+          <button
+            v-if="suggestedFolder"
+            type="button"
+            data-testid="apply-suggested-folder-btn"
+            :title="suggestions?.suggested_folder_reason ?? undefined"
+            class="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--ph-accent)]/35 bg-[var(--ph-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-accent)] hover:border-[var(--ph-accent)]"
+            @click="applySuggestedFolder"
+          >
+            <span>推荐分组：{{ suggestedFolder }}</span>
+            <span aria-hidden="true">·</span>
+            <span class="font-semibold">应用</span>
+          </button>
         </div>
 
         <div>
@@ -227,6 +289,24 @@ async function handleSubmit(): Promise<void> {
                 ×
               </button>
             </span>
+          </div>
+          <div
+            v-if="availableSuggestedTags.length > 0"
+            data-testid="suggested-tags-row"
+            class="mt-2 flex flex-wrap items-center gap-1.5"
+          >
+            <span class="text-[11px] text-[var(--ph-text-muted)]">推荐标签</span>
+            <button
+              v-for="stag in availableSuggestedTags"
+              :key="stag"
+              type="button"
+              :data-testid="`suggested-tag-${stag}`"
+              :disabled="form.tags.length >= 10"
+              class="rounded-md border border-dashed border-[var(--ph-border-strong)] px-2 py-0.5 text-[11px] text-[var(--ph-text-secondary)] hover:border-[var(--ph-accent)] hover:text-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+              @click="applySuggestedTag(stag)"
+            >
+              + {{ stag }}
+            </button>
           </div>
         </div>
 

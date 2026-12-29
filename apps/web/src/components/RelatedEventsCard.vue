@@ -7,27 +7,49 @@ withDefaults(
   defineProps<{
     items: readonly RelatedEventItem[];
     loading?: boolean;
+    error?: string | null;
+    showReportAction?: boolean;
   }>(),
   {
     loading: false,
+    error: null,
+    showReportAction: false,
   },
 );
+
+const emit = defineEmits<{
+  'create-report-with-related': [];
+}>();
 
 const channelsStore = useChannelsStore();
 </script>
 
 <template>
   <section aria-labelledby="related-events-heading" class="space-y-3">
-    <div class="flex items-center justify-between gap-2">
-      <h2
-        id="related-events-heading"
-        class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <h2
+          id="related-events-heading"
+          class="text-xs font-semibold tracking-wider text-[var(--ph-text-muted)] uppercase"
+        >
+          相关事件
+        </h2>
+        <span
+          v-if="!loading && !error && items.length > 0"
+          class="ph-tabular text-[11px] text-[var(--ph-text-muted)]"
+        >
+          {{ items.length }} 起
+        </span>
+      </div>
+      <button
+        v-if="showReportAction && items.length > 0 && !loading && !error"
+        type="button"
+        data-testid="create-report-with-related-btn"
+        class="rounded-lg border border-[var(--ph-accent)]/40 bg-[var(--ph-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ph-accent)] transition-colors hover:border-[var(--ph-accent)] hover:bg-[var(--ph-accent-soft)]"
+        @click="emit('create-report-with-related')"
       >
-        相关事件
-      </h2>
-      <span v-if="!loading && items.length > 0" class="ph-tabular text-[11px] text-[var(--ph-text-muted)]">
-        {{ items.length }} 起
-      </span>
+        连同相关事件写研报
+      </button>
     </div>
 
     <div v-if="loading" class="space-y-2.5" aria-busy="true">

@@ -6,6 +6,7 @@ import PaginationBar from '@/components/common/PaginationBar.vue';
 import PhStateCard from '@/components/common/PhStateCard.vue';
 import EventCompareModal from '@/components/library/EventCompareModal.vue';
 import LibraryEditModal from '@/components/library/LibraryEditModal.vue';
+import LibraryGroupsPanel from '@/components/library/LibraryGroupsPanel.vue';
 import QaAskPanel from '@/components/QaAskPanel.vue';
 import { formatApiErrorMessage } from '@/services/api';
 import {
@@ -51,7 +52,10 @@ const confirmingDeleteId = ref<string | null>(null);
 const editModalOpen = ref(false);
 const editingItem = ref<SavedEventItem | null>(null);
 const compareModalOpen = ref(false);
+const compareTarget = ref<{ eventIds: string[]; titles: string[] } | null>(null);
 const qaOpen = ref(false);
+const viewMode = ref<'list' | 'groups'>('list');
+const groupsPanelRef = ref<InstanceType<typeof LibraryGroupsPanel> | null>(null);
 
 const selectedEventIds = computed(() =>
   items.value.filter((item) => selectedIds.value.has(item.saved_id)).map((item) => item.event_id),
@@ -63,6 +67,14 @@ const selectedEventTitles = computed(() =>
     .map((item) => item.event.title),
 );
 
+const activeCompareEventIds = computed(
+  () => compareTarget.value?.eventIds ?? selectedEventIds.value,
+);
+
+const activeCompareEventTitles = computed(
+  () => compareTarget.value?.titles ?? selectedEventTitles.value,
+);
+
 const canCompare = computed(
   () => selectedEventIds.value.length >= 2 && selectedEventIds.value.length <= 5,
 );
@@ -72,6 +84,33 @@ const canGenerateReport = computed(
 );
 
 const qaScopeId = computed(() => selectedFolder.value || 'all');
+
+const qaPlaceholder = computed(() =>
+  qaScopeId.value === 'all'
+    ? '针对收藏夹里的事件提问，例如：主要涉及哪些主题？'
+    : '针对当前分组事件提问，例如：这些事件有哪些共性进展？',
+);
+
+const qaStarterQuestions = computed(() =>
+  qaScopeId.value === 'all'
+    ? [
+        '帮我梳理收藏夹里有哪些主要主题？',
+        '目前披露了哪些关键数据或时间节点？',
+        '有哪些值得持续跟踪的后续进展？',
+      ]
+    : [
+        '这些收藏事件有哪些共性进展？',
+        '目前披露了哪些关键数据或时间节点？',
+        '有哪些值得持续跟踪的后续进展？',
+      ],
+);
+
+const exportButtonLabel = computed(() => {
+  if (exporting.value) return '导出中…';
+  if (selectedCount.value > 0) return `导出专题简报 (${selectedCount.value})`;
+  if (selectedFolder.value !== '') return '导出专题简报 (.md)';
+  return '导出情报汇编 (.md)';
+});
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
@@ -229,22 +268,71 @@ async function confirmRemoveItem(item: SavedEventItem): Promise<void> {
   }
 }
 
+function openBatchCompare(): void {
+  if (!canCompare.value) return;
+  compareTarget.value = null;
+  compareModalOpen.value = true;
+}
+
+function handleGroupCompare(eventIds: string[], titles: string[]): void {
+  compareTarget.value = { eventIds, titles };
+  compareModalOpen.value = true;
+}
+
+function closeCompareModal(): void {
+  compareModalOpen.value = false;
+  compareTarget.value = null;
+}
+
+async function handleExportGroup(savedIds: string[], suggestedLabel: string): Promise<void> {
+  if (exporting.value || savedIds.length === 0) return;
+  exporting.value = true;
+  feedback.value = null;
+  try {
+    await exportLibraryMarkdown({ saved_ids: savedIds, title: suggestedLabel }, suggestedLabel);
+    feedback.value = {
+      type: 'success',
+      text: `已导出「${suggestedLabel}」（${savedIds.length} 条）`,
+    };
+  } catch (err) {
+    feedback.value = {
+      type: 'error',
+      text: formatApiErrorMessage(err, '导出本组简报失败，请稍后重试', {
+        quotaExceeded: '今日导出次数已达上限，请明天再试',
+      }),
+    };
+  } finally {
+    exporting.value = false;
+  }
+}
+
+function handleRelatedSaved(): void {
+  void loadLibrary(page.value);
+  void groupsPanelRef.value?.reload();
+}
+
 async function handleExportBrief(): Promise<void> {
   if (exporting.value || items.value.length === 0) return;
   exporting.value = true;
   feedback.value = null;
   try {
     const ids = Array.from(selectedIds.value);
-    const title = selectedFolder.value ? `${selectedFolder.value}专题简报` : '专题情报简报';
-    await exportLibraryMarkdown(
+    const isFullAnthology = ids.length === 0 && !selectedFolder.value;
+    const displayTitle = isFullAnthology
+      ? '个人情报库汇编'
+      : selectedFolder.value
+        ? `${selectedFolder.value}专题简报`
+        : '专题情报简报';
+    const requestPayload =
       ids.length > 0
-        ? { saved_ids: ids, title }
-        : { folder: selectedFolder.value || undefined, title },
-      title,
-    );
+        ? { saved_ids: ids, title: displayTitle }
+        : isFullAnthology
+          ? {}
+          : { folder: selectedFolder.value, title: displayTitle };
+    await exportLibraryMarkdown(requestPayload, displayTitle);
     feedback.value = {
       type: 'success',
-      text: ids.length > 0 ? `已导出所选 ${ids.length} 条情报简报` : `已导出「${title}」`,
+      text: ids.length > 0 ? `已导出所选 ${ids.length} 条情报简报` : `已导出「${displayTitle}」`,
     };
   } catch (err) {
     feedback.value = {
@@ -303,13 +391,7 @@ onMounted(() => {
           class="rounded-xl bg-[var(--ph-accent)] px-4 py-2 text-xs font-semibold text-[var(--ph-on-accent)] transition-colors hover:bg-[var(--ph-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           @click="handleExportBrief"
         >
-          {{
-            exporting
-              ? '导出中…'
-              : selectedCount > 0
-                ? `导出专题简报 (${selectedCount})`
-                : '导出专题简报 (.md)'
-          }}
+          {{ exportButtonLabel }}
         </button>
       </div>
     </header>
@@ -358,24 +440,65 @@ onMounted(() => {
           </button>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          :aria-checked="pinnedOnly"
-          data-testid="pinned-only-toggle"
-          :class="[
-            'rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
-            pinnedOnly
-              ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
-              : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
-          ]"
-          @click="togglePinnedOnly"
-        >
-          仅看置顶
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="视图切换"
+            class="inline-flex rounded-lg border border-[var(--ph-border)] bg-[var(--ph-bg)] p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="library-view-list"
+              :aria-pressed="viewMode === 'list'"
+              :class="[
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                viewMode === 'list'
+                  ? 'bg-[var(--ph-surface)] text-[var(--ph-accent)] shadow-xs'
+                  : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+              ]"
+              @click="viewMode = 'list'"
+            >
+              列表视图
+            </button>
+            <button
+              type="button"
+              data-testid="library-view-groups"
+              :aria-pressed="viewMode === 'groups'"
+              :class="[
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                viewMode === 'groups'
+                  ? 'bg-[var(--ph-surface)] text-[var(--ph-accent)] shadow-xs'
+                  : 'text-[var(--ph-text-secondary)] hover:text-[var(--ph-text)]',
+              ]"
+              @click="viewMode = 'groups'"
+            >
+              关联聚组
+            </button>
+          </div>
+
+          <button
+            v-if="viewMode === 'list'"
+            type="button"
+            role="switch"
+            :aria-checked="pinnedOnly"
+            data-testid="pinned-only-toggle"
+            :class="[
+              'rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+              pinnedOnly
+                ? 'border-[var(--ph-accent)] bg-[var(--ph-accent-soft)] text-[var(--ph-accent)]'
+                : 'border-[var(--ph-border)] bg-[var(--ph-bg)] text-[var(--ph-text-secondary)] hover:border-[var(--ph-border-strong)]',
+            ]"
+            @click="togglePinnedOnly"
+          >
+            仅看置顶
+          </button>
+        </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3">
+      <div
+        v-if="viewMode === 'list'"
+        class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ph-border)] pt-3"
+      >
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             v-for="tag in allTags"
@@ -423,7 +546,7 @@ onMounted(() => {
 
     <!-- Batch Selection Bar -->
     <div
-      v-if="selectedCount > 0"
+      v-if="viewMode === 'list' && selectedCount > 0"
       data-testid="library-batch-bar"
       class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--ph-accent)]/35 bg-[var(--ph-accent-soft)] px-4 py-2.5 text-xs"
     >
@@ -434,6 +557,21 @@ onMounted(() => {
           class="text-[var(--ph-warning)]"
         >
           单份研报最多选择 {{ MAX_REPORT_EVENTS }} 起事件
+        </span>
+        <span
+          v-else-if="selectedCount >= 2"
+          data-testid="library-batch-cohesion-hint"
+          class="text-[var(--ph-text-secondary)]"
+        >
+          不确定所选是否相关？可切至
+          <button
+            type="button"
+            class="font-medium text-[var(--ph-accent)] underline underline-offset-2"
+            @click="viewMode = 'groups'"
+          >
+            「关联聚组」
+          </button>
+          查看
         </span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -456,7 +594,7 @@ onMounted(() => {
           data-testid="open-compare-btn"
           :disabled="!canCompare"
           class="rounded-lg border border-[var(--ph-accent)]/50 bg-[var(--ph-surface)] px-3 py-1 font-semibold text-[var(--ph-accent)] hover:border-[var(--ph-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-          @click="compareModalOpen = true"
+          @click="openBatchCompare"
         >
           AI 横向对比 ({{ selectedEventIds.length }}/5)
         </button>
@@ -485,17 +623,24 @@ onMounted(() => {
       scope-type="library"
       :scope-id="qaScopeId"
       title="情报库 AI 问答"
-      placeholder="针对当前收藏事件提问，例如：这些事件有哪些共性进展？"
-      :starter-questions="[
-        '这些收藏事件有哪些共性进展？',
-        '目前披露了哪些关键数据或时间节点？',
-        '有哪些需要重点跟踪的后续信号？',
-      ]"
+      :placeholder="qaPlaceholder"
+      :starter-questions="qaStarterQuestions"
       compact
     />
 
+    <!-- Groups View -->
+    <LibraryGroupsPanel
+      v-if="viewMode === 'groups'"
+      ref="groupsPanelRef"
+      :folder="selectedFolder"
+      :exporting="exporting"
+      @compare="handleGroupCompare"
+      @export-group="handleExportGroup"
+      @saved="handleRelatedSaved"
+    />
+
     <!-- Loading Skeleton -->
-    <div v-if="loading" class="space-y-3" aria-busy="true">
+    <div v-else-if="loading" class="space-y-3" aria-busy="true">
       <div v-for="idx in 3" :key="idx" class="ph-card h-32 animate-pulse rounded-xl p-5" />
     </div>
 
@@ -666,7 +811,7 @@ onMounted(() => {
     </div>
 
     <PaginationBar
-      v-if="!loading && !loadError && totalPages > 1"
+      v-if="viewMode === 'list' && !loading && !loadError && totalPages > 1"
       :page="page"
       :total-pages="totalPages"
       :total="total"
@@ -675,9 +820,9 @@ onMounted(() => {
 
     <EventCompareModal
       :open="compareModalOpen"
-      :event-ids="selectedEventIds"
-      :event-titles="selectedEventTitles"
-      @close="compareModalOpen = false"
+      :event-ids="activeCompareEventIds"
+      :event-titles="activeCompareEventTitles"
+      @close="closeCompareModal"
     />
 
     <LibraryEditModal

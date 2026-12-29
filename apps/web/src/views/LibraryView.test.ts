@@ -168,6 +168,15 @@ describe('LibraryView', () => {
 
       if (url.includes('/api/v1/channels')) return jsonResponse([]);
 
+      if (url.startsWith('/api/v1/library/suggestions')) {
+        return jsonResponse({
+          event_id: 'evt_1',
+          suggested_folder: '半导体跟踪',
+          suggested_folder_reason: '与你已收藏的半导体事件高度相关',
+          suggested_tags: ['晶圆', '半导体'],
+        });
+      }
+
       if (url.startsWith('/api/v1/library') && !url.includes('/items/') && !url.includes('export.md')) {
         const parsed = new URL(url, 'http://localhost');
         const folder = parsed.searchParams.get('folder');
@@ -214,15 +223,48 @@ describe('LibraryView', () => {
     const el = await mountView();
     await flushPromises();
 
-    // 1. Folder filter
+    // 1. Honest default export label & full-library anthology export omits title/folder
+    expect(el.querySelector('[data-testid="export-library-btn"]')?.textContent?.trim()).toBe(
+      '导出情报汇编 (.md)',
+    );
+    el.querySelector<HTMLButtonElement>('[data-testid="export-library-btn"]')?.click();
+    await flushPromises();
+    expect(captured.exportBody).toBeDefined();
+    expect('title' in (captured.exportBody ?? {})).toBe(false);
+    expect(captured.exportBody?.folder).toBeUndefined();
+    expect(captured.exportBody?.saved_ids).toBeUndefined();
+    expect(el.textContent).toContain('已导出「个人情报库汇编」');
+
+    // 2. Folder filter -> export label becomes 导出专题简报 (.md)
     el.querySelector<HTMLButtonElement>('[data-testid="folder-pill-芯片追踪"]')?.click();
     await flushPromises();
+    expect(el.querySelector('[data-testid="export-library-btn"]')?.textContent?.trim()).toBe(
+      '导出专题简报 (.md)',
+    );
     expect(el.querySelector('[data-testid="library-item-sav_001"]')).not.toBeNull();
     expect(el.querySelector('[data-testid="library-item-sav_002"]')).toBeNull();
 
-    // 2. Edit note via modal
+    // 3. Edit note via modal & verify suggestions banner/chips work
     el.querySelector<HTMLButtonElement>('[data-testid="edit-item-sav_001"]')?.click();
     await flushPromises();
+    const suggestedFolderBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="apply-suggested-folder-btn"]',
+    );
+    expect(suggestedFolderBtn?.textContent).toContain('半导体跟踪');
+    suggestedFolderBtn?.click();
+    await nextTick();
+    expect(document.body.querySelector<HTMLInputElement>('#library-edit-folder')?.value).toBe(
+      '半导体跟踪',
+    );
+    // Already-added tag '半导体' should not be suggested again
+    expect(document.body.querySelector('[data-testid="suggested-tag-半导体"]')).toBeNull();
+    const suggestedTagBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="suggested-tag-晶圆"]',
+    );
+    expect(suggestedTagBtn).not.toBeNull();
+    suggestedTagBtn?.click();
+    await nextTick();
+
     const noteTextarea = document.body.querySelector<HTMLTextAreaElement>('#library-edit-note')!;
     noteTextarea.value = '更新后的研判备注';
     noteTextarea.dispatchEvent(new Event('input'));
@@ -230,11 +272,18 @@ describe('LibraryView', () => {
     await flushPromises();
 
     expect(captured.patchBody?.note).toBe('更新后的研判备注');
+    expect(captured.patchBody?.folder).toBe('半导体跟踪');
+    expect(captured.patchBody?.tags).toEqual(['半导体', '供给', '晶圆']);
+
+    // Item moved out of 芯片追踪 filter; switch back to 全部 to confirm updated note renders
+    expect(el.querySelector('[data-testid="library-item-sav_001"]')).toBeNull();
+    el.querySelector<HTMLButtonElement>('[data-testid="folder-pill-all"]')?.click();
+    await flushPromises();
     expect(el.querySelector('[data-testid="library-item-note"]')?.textContent?.trim()).toBe(
       '更新后的研判备注',
     );
 
-    // 3. Multi-select export
+    // 4. Multi-select export
     const checkbox = el.querySelector<HTMLInputElement>('[data-testid="select-item-sav_001"]')!;
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change'));
@@ -362,6 +411,8 @@ describe('LibraryView', () => {
     const panel = el.querySelector('[data-testid="library-qa-panel"]');
     expect(panel).not.toBeNull();
     expect(panel?.textContent).toContain('范围：全部收藏');
+    expect(panel?.textContent).not.toContain('共性进展');
+    expect(panel?.textContent).toContain('帮我梳理收藏夹里有哪些主要主题？');
     expect(historyUrls.some((u) => u.includes('scope_type=library') && u.includes('scope_id=all'))).toBe(true);
 
     // Switch folder -> scopeId='芯片追踪'
@@ -369,9 +420,159 @@ describe('LibraryView', () => {
     await flushPromises();
 
     expect(panel?.textContent).toContain('范围：文件夹「芯片追踪」');
+    expect(panel?.textContent).toContain('共性进展');
     const lastHistoryUrl = historyUrls[historyUrls.length - 1] ?? '';
     const parsedHistory = new URL(lastHistoryUrl, 'http://localhost');
     expect(parsedHistory.searchParams.get('scope_type')).toBe('library');
     expect(parsedHistory.searchParams.get('scope_id')).toBe('芯片追踪');
+  });
+
+  it('switches to 关联聚组 view, renders groups and outliers, and lazily loads related events for outliers', async () => {
+    const requestedUrls: string[] = [];
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes('/api/v1/channels')) {
+        return jsonResponse([
+          { key: 'ai_tech', label: 'AI 科技', sort_order: 1, enabled: true },
+          { key: 'policy_macro', label: '宏观政策', sort_order: 2, enabled: true },
+        ]);
+      }
+      if (url.startsWith('/api/v1/library/groups')) {
+        return jsonResponse({
+          groups: [
+            {
+              group_id: 'grp_1',
+              suggested_label: '晶圆扩产与封装',
+              shared_keywords: ['半导体', '扩产'],
+              avg_similarity: 0.82,
+              items: [
+                {
+                  saved_id: 'sav_001',
+                  event_id: 'evt_1',
+                  cluster_id: 'cls_1',
+                  title: '晶圆厂披露先进制程扩产计划',
+                  summary_lead: '资本开支向先进封装倾斜。',
+                  channel_key: 'ai_tech',
+                  folder: '芯片追踪',
+                  tags: ['半导体'],
+                  suggested_tags: ['半导体', '先进封装'],
+                  source_count: 5,
+                  heat_score: 91,
+                  updated_at: '2026-12-22T07:00:00Z',
+                },
+                {
+                  saved_id: 'sav_003',
+                  event_id: 'evt_3',
+                  cluster_id: 'cls_3',
+                  title: '封装测试龙头上调产能预期',
+                  summary_lead: '订单能见度延伸至下半年。',
+                  channel_key: 'ai_tech',
+                  folder: '芯片追踪',
+                  tags: [],
+                  suggested_tags: ['封装'],
+                  source_count: 3,
+                  heat_score: 76,
+                  updated_at: '2026-12-22T06:00:00Z',
+                },
+              ],
+            },
+          ],
+          outliers: [
+            {
+              saved_id: 'sav_002',
+              event_id: 'evt_2',
+              cluster_id: 'cls_2',
+              title: '央行发布四季度流动性观察报告',
+              summary_lead: '保持流动性合理充裕。',
+              channel_key: 'policy_macro',
+              folder: '默认收藏',
+              tags: ['宏观'],
+              suggested_tags: ['货币政策'],
+              source_count: 4,
+              heat_score: 79,
+              updated_at: '2026-12-21T08:30:00Z',
+            },
+          ],
+          summary: {
+            total_events: 3,
+            grouped_events: 2,
+            group_count: 1,
+            outlier_count: 1,
+          },
+        });
+      }
+      if (url.startsWith('/api/v1/events/evt_2/related')) {
+        return jsonResponse({
+          items: [
+            {
+              event_id: 'evt_rel_1',
+              cluster_id: 'cls_rel_1',
+              title: '公开市场操作规模创阶段新高',
+              summary_lead: '呵护跨年流动性平稳。',
+              channel_key: 'policy_macro',
+              heat_score: 74,
+              source_count: 4,
+              updated_at: '2026-12-22T05:00:00Z',
+              similarity_score: 0.78,
+              relation_reason: '同属流动性政策议题',
+            },
+          ],
+        });
+      }
+      if (url.startsWith('/api/v1/library')) {
+        return jsonResponse({
+          items: ITEMS_FIXTURE,
+          total: ITEMS_FIXTURE.length,
+          folders: [
+            { name: '芯片追踪', count: 1 },
+            { name: '默认收藏', count: 1 },
+          ],
+          all_tags: ['半导体', '宏观'],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const el = await mountView();
+    await flushPromises();
+
+    // Batch hint appears when >=2 items selected in list view
+    const cb1 = el.querySelector<HTMLInputElement>('[data-testid="select-item-sav_001"]')!;
+    const cb2 = el.querySelector<HTMLInputElement>('[data-testid="select-item-sav_002"]')!;
+    cb1.checked = true;
+    cb1.dispatchEvent(new Event('change'));
+    cb2.checked = true;
+    cb2.dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(el.querySelector('[data-testid="library-batch-cohesion-hint"]')?.textContent).toContain(
+      '关联聚组',
+    );
+
+    // Switch to 关联聚组 view
+    el.querySelector<HTMLButtonElement>('[data-testid="library-view-groups"]')?.click();
+    await flushPromises();
+
+    const groupCard = el.querySelector('[data-testid="library-topic-group-grp_1"]');
+    expect(groupCard).not.toBeNull();
+    expect(groupCard?.textContent).toContain('晶圆扩产与封装');
+    expect(groupCard?.textContent).toContain('半导体');
+    expect(groupCard?.textContent).toContain('扩产');
+    expect(groupCard?.textContent).toContain('82%');
+
+    const outliersSection = el.querySelector('[data-testid="library-outliers-section"]');
+    expect(outliersSection?.textContent).toContain('暂无明显共性');
+    expect(outliersSection?.textContent).toContain('央行发布四季度流动性观察报告');
+
+    // Lazily fetch related events on outlier
+    el.querySelector<HTMLButtonElement>('[data-testid="outlier-related-btn-evt_2"]')?.click();
+    await flushPromises();
+
+    expect(requestedUrls.some((u) => u.includes('/api/v1/events/evt_2/related'))).toBe(true);
+    const relPanel = el.querySelector('[data-testid="outlier-related-panel-evt_2"]');
+    expect(relPanel?.textContent).toContain('公开市场操作规模创阶段新高');
+    expect(relPanel?.textContent).toContain('78%');
+    expect(relPanel?.textContent).toContain('同属流动性政策议题');
   });
 });

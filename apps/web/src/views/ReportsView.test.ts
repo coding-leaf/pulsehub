@@ -396,6 +396,7 @@ describe('ReportsView async lifecycle', () => {
     app.use(pinia);
     app.mount(container);
     await flushMicrotasks();
+    await flushMicrotasks();
 
     const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     checkbox.checked = true;

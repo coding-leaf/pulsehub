@@ -100,6 +100,22 @@ const channelTabs = computed(() => [
   ...channels.value,
 ]);
 
+const qaStarterQuestions = computed<string[]>(() => {
+  if (selectedChannel.value) {
+    const label = channelsStore.resolveLabel(selectedChannel.value);
+    return [
+      `近期「${label}」有哪些值得关注的实质性新进展？`,
+      `「${label}」近期披露了哪些关键数据或时间节点？`,
+      `「${label}」有哪些值得持续跟踪的后续动态？`,
+    ];
+  }
+  return [
+    '近期全站热度较高的重点事件有哪些？',
+    '目前披露了哪些关键数据或时间节点？',
+    '有哪些值得持续跟踪的后续进展？',
+  ];
+});
+
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)));
 
 const hasActiveFilter = computed(
@@ -691,10 +707,7 @@ onUnmounted(() => {
             :scope-id="selectedChannel || null"
             title="AI 问答"
             placeholder="问问近期热点进展，每条回答均附原文出处…"
-            :starter-questions="[
-              '近期有哪些值得关注的重要政策或宏观动态？',
-              '最近 AI 与科技领域有哪些实质性新进展？',
-            ]"
+            :starter-questions="qaStarterQuestions"
             compact
           />
         </div>

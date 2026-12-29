@@ -1,9 +1,12 @@
 import { requestApi, requestText, requestVoid } from '@/services/api';
 import type {
+  CohesionCheckPayload,
   LibraryExportRequest,
+  LibraryGroupsPayload,
   LibraryListPayload,
   LibraryListQuery,
   LibraryStatusPayload,
+  LibrarySuggestionsPayload,
   SavedEventItem,
   SaveLibraryItemRequest,
   UpdateLibraryItemRequest,
@@ -56,6 +59,28 @@ export async function deleteLibraryItem(savedId: string): Promise<void> {
 export async function deleteLibraryItemByEvent(eventId: string): Promise<void> {
   await requestVoid(`/api/v1/library/by-event/${encodeURIComponent(eventId)}`, {
     method: 'DELETE',
+  });
+}
+
+export async function fetchLibraryGroups(folder?: string): Promise<LibraryGroupsPayload> {
+  const params = new URLSearchParams();
+  if (folder?.trim()) params.set('folder', folder.trim());
+  const qs = params.toString();
+  return requestApi<LibraryGroupsPayload>(qs ? `/api/v1/library/groups?${qs}` : '/api/v1/library/groups');
+}
+
+export async function fetchLibrarySuggestions(eventId: string): Promise<LibrarySuggestionsPayload> {
+  const params = new URLSearchParams({ event_id: eventId.trim() });
+  return requestApi<LibrarySuggestionsPayload>(`/api/v1/library/suggestions?${params.toString()}`);
+}
+
+export async function checkEventsCohesion(
+  eventIds: readonly string[],
+): Promise<CohesionCheckPayload> {
+  const unique = Array.from(new Set(eventIds.map((id) => id.trim()).filter(Boolean)));
+  return requestApi<CohesionCheckPayload>('/api/v1/events/cohesion-check', {
+    method: 'POST',
+    body: JSON.stringify({ event_ids: unique }),
   });
 }
 

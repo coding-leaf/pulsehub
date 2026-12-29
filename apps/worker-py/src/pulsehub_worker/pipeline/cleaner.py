@@ -38,6 +38,7 @@ from pulsehub_worker.utils.time import ensure_utc, utc_now
 
 CST = timezone(timedelta(hours=8))
 logger = logging.getLogger(__name__)
+FULL_ARTICLE_HYDRATION_MIN_CHARS = 300
 
 _TRACKING_PARAM_EXACT = {
     "fbclid",
@@ -258,10 +259,10 @@ def needs_full_article_hydration(clean_text: str) -> bool:
     text = (clean_text or "").strip()
     if not text:
         return True
-    if len(text) < 200 and ("点击查看原文" in text or "阅读原文" in text):
+    if len(text) < 400 and ("点击查看原文" in text or "阅读原文" in text):
         return True
     compact_len = len(re.sub(r"\s+", "", text))
-    return compact_len < 100
+    return compact_len < FULL_ARTICLE_HYDRATION_MIN_CHARS
 
 
 def fetch_article_html_safe(

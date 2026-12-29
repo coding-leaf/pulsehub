@@ -23,7 +23,7 @@ export type SourceRegion = 'domestic' | 'overseas';
 
 export type SourceCircuitState = 'closed' | 'open';
 
-export type SourceConnectorType = 'rss' | 'eastmoney_json' | 'qstheory_html';
+export type SourceConnectorType = 'rss' | 'eastmoney_json' | 'qstheory_html' | 'xinhua_html';
 
 export interface AdminSourceItem {
   source_id: string;

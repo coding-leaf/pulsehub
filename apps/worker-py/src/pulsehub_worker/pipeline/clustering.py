@@ -345,7 +345,7 @@ def cluster_new_articles(
                 "summary_status": "pending",
                 "evolution_version": 1,
                 "first_seen_at": pub_dt,
-                "last_active_at": max(pub_dt, ref_now),
+                "last_active_at": pub_dt,
                 "updated_at": ref_now,
                 "schema_version": CURRENT_MONGO_SCHEMA_VERSION,
             }

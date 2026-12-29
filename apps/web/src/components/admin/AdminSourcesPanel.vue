@@ -44,6 +44,7 @@ const CONNECTOR_OPTIONS: Array<{ value: SourceConnectorType; label: string }> = 
   { value: 'rss', label: 'RSS / Atom 订阅 (rss)' },
   { value: 'eastmoney_json', label: '东方财富 JSON (eastmoney_json)' },
   { value: 'qstheory_html', label: '求是网 HTML (qstheory_html)' },
+  { value: 'xinhua_html', label: '新华网 HTML (xinhua_html)' },
 ];
 
 const sources = ref<AdminSourceItem[]>([]);
@@ -145,7 +146,12 @@ function resolveAdminChannelLabel(channelKey: string): string {
 }
 
 function normalizeConnectorType(raw: string): SourceConnectorType {
-  if (raw === 'eastmoney_json' || raw === 'qstheory_html' || raw === 'rss') {
+  if (
+    raw === 'eastmoney_json' ||
+    raw === 'qstheory_html' ||
+    raw === 'xinhua_html' ||
+    raw === 'rss'
+  ) {
     return raw;
   }
   return 'rss';

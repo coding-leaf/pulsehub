@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from html import unescape
 from typing import Any, Literal
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -30,12 +30,36 @@ from pulsehub_worker.utils.http_safe import (
 
 logger = logging.getLogger(__name__)
 
+ConnectorType = Literal["rss", "eastmoney_json", "qstheory_html", "xinhua_html"]
+
 _QSTHEORY_ARTICLE_RE = re.compile(
     r"(?:https?:)?//(?:www\.)?qstheory\.cn/(\d{8})/([0-9a-fA-F]{6,64})/c\.html"
     r"|(?<![\w/])/(\d{8})/([0-9a-fA-F]{6,64})/c\.html"
 )
 _QSTHEORY_TITLE_SUFFIX_RE = re.compile(r"\s*[-_|—–]\s*求是网\s*$")
 QSTHEORY_ARTICLE_TIMEOUT_SECONDS = 10.0
+
+_XINHUA_ARTICLE_RE = re.compile(
+    r"(?:https?:)?//(?:[a-z0-9-]+\.)*(?:news\.cn|xinhuanet\.com)"
+    r"(/(?:[a-z0-9_-]+/)*(\d{8})/([0-9a-fA-F]{6,64})/c\.html)"
+    r"""|(?<=["'\s])(/(?:[a-z0-9_-]+/)*(\d{8})/([0-9a-fA-F]{6,64})/c\.html)""",
+    re.IGNORECASE,
+)
+_XINHUA_HOST_RE = re.compile(r"(?:^|\.)(?:news\.cn|xinhuanet\.com)$", re.IGNORECASE)
+_XINHUA_TITLE_SUFFIX_RE = re.compile(r"\s*[-_|—–]\s*(?:新华网|新华社)\s*$")
+_XINHUA_TAIL_RE = re.compile(
+    r"\s*(?:【\s*纠错\s*】|【\s*责任编辑\s*[:：]|责任编辑\s*[:：]).*$",
+    re.DOTALL,
+)
+_XINHUA_BODY_DATE_RE = re.compile(
+    r"(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+)
+_XINHUA_IGNORED_IMG_RE = re.compile(
+    r"(?:qr[-_]?code|[/_\-]qr(?:[/_\-.]|$)|ewm|erweima|logo|icon|favicon|avatar|badge|wx[-_]?code)",
+    re.IGNORECASE,
+)
+_XINHUA_IGNORED_ALT_RE = re.compile(r"(?:二维码|扫码|logo|图标)", re.IGNORECASE)
+XINHUA_ARTICLE_TIMEOUT_SECONDS = 10.0
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -54,7 +78,7 @@ class SourceConfig(BaseModel):
     source_id: str
     name: str
     region: Literal["domestic", "overseas"] = "domestic"
-    connector_type: Literal["rss", "eastmoney_json", "qstheory_html"] = "rss"
+    connector_type: ConnectorType = "rss"
     base_url: str
     use_proxy: bool = False
     default_channel_key: str = "general_hot"
@@ -430,6 +454,206 @@ def _fetch_qstheory_html(
     return items
 
 
+def _extract_xinhua_links(homepage_html: str, base_url: str) -> list[tuple[str, str]]:
+    """Extract deduplicated (YYYYMMDD, canonical_https_url) pairs sorted newest-first."""
+    seen_keys: set[tuple[str, str]] = set()
+    ordered: list[tuple[str, str]] = []
+
+    def _add_url(raw_url: str, date_str: str, hex_id: str) -> None:
+        key = (date_str, hex_id.lower())
+        if key in seen_keys:
+            return
+        parsed = urlsplit(raw_url)
+        host = (parsed.hostname or "").lower()
+        if not host or not _XINHUA_HOST_RE.search(host):
+            return
+        canonical = f"https://{host}{parsed.path}"
+        seen_keys.add(key)
+        ordered.append((date_str, canonical))
+
+    try:
+        soup = BeautifulSoup(homepage_html, "html.parser")
+        for anchor in soup.find_all("a", href=True):
+            href = urljoin(base_url, str(anchor["href"]).strip())
+            m = _XINHUA_ARTICLE_RE.search(href)
+            if m:
+                path = m.group(1) or m.group(4)
+                date_str = m.group(2) or m.group(5)
+                hex_id = m.group(3) or m.group(6)
+                if path and date_str and hex_id:
+                    resolved = href if m.group(1) else urljoin(base_url, path)
+                    _add_url(resolved, date_str, hex_id)
+    except Exception as exc:
+        logger.debug("BeautifulSoup parse failed for xinhua homepage %s: %s", base_url, exc)
+
+    for m in _XINHUA_ARTICLE_RE.finditer(homepage_html):
+        path = m.group(1) or m.group(4)
+        date_str = m.group(2) or m.group(5)
+        hex_id = m.group(3) or m.group(6)
+        if path and date_str and hex_id:
+            if m.group(1):
+                matched = m.group(0)
+                resolved = f"https:{matched}" if matched.startswith("//") else matched
+            else:
+                resolved = urljoin(base_url, path)
+            _add_url(resolved, date_str, hex_id)
+
+    ordered.sort(key=lambda pair: pair[0], reverse=True)
+    return ordered
+
+
+def _extract_xinhua_published_at(soup: BeautifulSoup, body_text: str, date_str: str) -> str:
+    meta_pub = _extract_meta_content(
+        soup, "publishdate", "pubdate", "article:published_time", "og:article:published_time"
+    )
+    if meta_pub:
+        return meta_pub
+
+    for candidate_node in soup.find_all(
+        attrs={"class": re.compile(r"time|date|info|pub|source", re.I)}
+    ):
+        node_text = candidate_node.get_text(" ", strip=True)
+        m = _XINHUA_BODY_DATE_RE.search(node_text)
+        if m:
+            y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            hh = int(m.group(4) or 8)
+            mm = int(m.group(5) or 0)
+            ss = int(m.group(6) or 0)
+            return f"{y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mm:02d}:{ss:02d}"
+
+    m = _XINHUA_BODY_DATE_RE.search((body_text or "")[:1200])
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        hh = int(m.group(4) or 8)
+        mm = int(m.group(5) or 0)
+        ss = int(m.group(6) or 0)
+        return f"{y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mm:02d}:{ss:02d}"
+
+    return f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]} 08:00:00"
+
+
+def _extract_xinhua_cover_image(soup: BeautifulSoup, article_url: str) -> str | None:
+    cover_raw = _extract_meta_content(soup, "og:image", "twitter:image", "twitter:image:src")
+    cover_url = sanitize_image_url(cover_raw, base_url=article_url)
+    if cover_url and not _XINHUA_IGNORED_IMG_RE.search(cover_url):
+        return cover_url
+
+    content_node = (
+        soup.find(id="detail")
+        or soup.find(attrs={"class": re.compile(r"main-aticle|detail|content|article|body", re.I)})
+        or soup
+    )
+    for img in content_node.find_all("img"):
+        alt_text = str(img.get("alt") or "")
+        if alt_text and _XINHUA_IGNORED_ALT_RE.search(alt_text):
+            continue
+        width_raw = str(img.get("width") or "").strip().rstrip("px")
+        height_raw = str(img.get("height") or "").strip().rstrip("px")
+        if (width_raw.isdigit() and int(width_raw) <= 32) or (
+            height_raw.isdigit() and int(height_raw) <= 32
+        ):
+            continue
+        for attr in ("src", "data-src", "data-original", "data-lazy-src"):
+            raw_src = img.get(attr)
+            if not isinstance(raw_src, str):
+                continue
+            cleaned = sanitize_image_url(raw_src, base_url=article_url)
+            if cleaned and not _XINHUA_IGNORED_IMG_RE.search(cleaned):
+                return cleaned
+    return None
+
+
+def _parse_xinhua_article_html(
+    article_html: str,
+    article_url: str,
+    date_str: str,
+    source: SourceConfig,
+) -> RawCandidate | None:
+    soup = BeautifulSoup(article_html, "html.parser")
+    h1 = soup.find("h1")
+    title = (
+        _extract_meta_content(soup, "title", "og:title")
+        or (h1.get_text(" ", strip=True) if h1 else "")
+        or (soup.title.get_text(" ", strip=True) if soup.title else "")
+    )
+    title = _XINHUA_TITLE_SUFFIX_RE.sub("", re.sub(r"\s+", " ", title).strip()).strip()
+    if not title:
+        return None
+
+    meta_desc = _extract_meta_content(soup, "description", "og:description")
+    cover_url = _extract_xinhua_cover_image(soup, article_url)
+
+    body_text = extract_html_text(article_html)
+    body_text = _XINHUA_TAIL_RE.sub("", body_text).strip()
+    if not body_text:
+        body_text = meta_desc or title
+
+    published_raw = _extract_xinhua_published_at(soup, body_text, date_str)
+
+    return RawCandidate(
+        source_id=source.source_id,
+        source_name=source.name,
+        url=article_url,
+        title=title,
+        summary=meta_desc or body_text[:240],
+        content_html=body_text,
+        cover_image_url=cover_url,
+        published_at_raw=published_raw,
+        channel_key=source.default_channel_key,
+        language="zh",
+    )
+
+
+def _fetch_xinhua_html(
+    homepage_bytes: bytes,
+    source: SourceConfig,
+    *,
+    proxy_url: str | None = None,
+    client: httpx.Client | None = None,
+) -> list[RawCandidate]:
+    """Two-step direct HTML scraper for news.cn/xinhuanet isolating single-article failures."""
+    homepage_html = _decode_html_bytes(homepage_bytes)
+    links = _extract_xinhua_links(homepage_html, source.base_url)[: source.effective_max_items()]
+    if not links:
+        return []
+
+    article_timeout = min(XINHUA_ARTICLE_TIMEOUT_SECONDS, float(source.timeout_seconds))
+    items: list[RawCandidate] = []
+
+    def _fetch_all(active_client: httpx.Client | None) -> None:
+        for date_str, article_url in links:
+            try:
+                resp = _http_get_with_retry(
+                    article_url,
+                    proxy_url=proxy_url,
+                    timeout_seconds=article_timeout,
+                    max_attempts=min(2, source.retry_attempts),
+                    retry_wait_seconds=source.retry_wait_seconds,
+                    client=active_client,
+                )
+                article_html = _decode_html_bytes(resp.content)
+                candidate = _parse_xinhua_article_html(
+                    article_html, article_url, date_str, source
+                )
+                if candidate is not None:
+                    items.append(candidate)
+            except Exception as exc:
+                logger.warning("xinhua article fetch failed url=%s err=%s", article_url, exc)
+                continue
+
+    if client is not None:
+        _fetch_all(client)
+    else:
+        with httpx.Client(
+            proxy=proxy_url,
+            timeout=article_timeout,
+            follow_redirects=True,
+            trust_env=False,
+        ) as owned_client:
+            _fetch_all(owned_client)
+    return items
+
+
 class _TransientHttpError(Exception):
     """Retryable upstream 5xx response."""
 
@@ -524,6 +748,13 @@ def fetch_source(
             items = _parse_eastmoney_json(response.content, cfg)
         elif cfg.connector_type == "qstheory_html":
             items = _fetch_qstheory_html(
+                response.content,
+                cfg,
+                proxy_url=effective_proxy,
+                client=client,
+            )
+        elif cfg.connector_type == "xinhua_html":
+            items = _fetch_xinhua_html(
                 response.content,
                 cfg,
                 proxy_url=effective_proxy,

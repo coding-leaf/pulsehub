@@ -66,7 +66,9 @@ public class AdminSourceChannelService {
     public static final String SCHEMA_VERSION = "1.0";
     private static final Logger log = LoggerFactory.getLogger(AdminSourceChannelService.class);
     private static final Set<String> VALID_REGIONS = Set.of("domestic", "overseas");
-    private static final Set<String> VALID_CONNECTOR_TYPES = Set.of("rss", "eastmoney_json", "qstheory_html");
+    private static final Set<String> VALID_CONNECTOR_TYPES = Set.of(
+            "rss", "eastmoney_json", "qstheory_html", "xinhua_html"
+    );
     private static final String LOCKED_COMPLIANCE_CHANNEL = "business_industry";
     private static final Duration CACHE_VERSION_TTL = Duration.ofHours(24);
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(8);
@@ -74,6 +76,10 @@ public class AdminSourceChannelService {
 
     private static final Pattern RSS_ITEM_PATTERN = Pattern.compile("<(?:item|entry)(?:\\s|>)", Pattern.CASE_INSENSITIVE);
     private static final Pattern QS_LINK_PATTERN = Pattern.compile("/c\\.html", Pattern.CASE_INSENSITIVE);
+    private static final Pattern XINHUA_LINK_PATTERN = Pattern.compile(
+            "news\\.cn/politics/20\\d{6}/|/20\\d{6}/[a-zA-Z0-9_-]+/c\\.html",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final MongoTemplate mongoTemplate;
     private final ChannelRepository channelRepository;
@@ -614,6 +620,9 @@ public class AdminSourceChannelService {
         }
         if ("qstheory_html".equals(type)) {
             return countMatches(QS_LINK_PATTERN, body);
+        }
+        if ("xinhua_html".equals(type)) {
+            return countMatches(XINHUA_LINK_PATTERN, body);
         }
         return countMatches(RSS_ITEM_PATTERN, body);
     }

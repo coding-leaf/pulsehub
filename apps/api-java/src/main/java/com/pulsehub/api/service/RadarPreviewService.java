@@ -115,7 +115,7 @@ public class RadarPreviewService {
                     "追踪国际贸易关税、出口管制措施、航运通道安全与能源供应链扰动",
                     List.of("关税", "出口管制", "供应链", "大宗商品"),
                     List.of("欧盟", "WTO"),
-                    List.of("world_affairs", "policy_macro"),
+                    List.of("global_pulse", "policy_macro"),
                     0.62,
                     true,
                     "08:00"

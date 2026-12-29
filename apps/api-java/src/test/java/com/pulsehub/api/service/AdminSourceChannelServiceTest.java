@@ -385,6 +385,56 @@ class AdminSourceChannelServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void createAndTestXinhuaHtmlSourceValidatesTypeAndCountsArticleLinks() throws Exception {
+        ChannelDocument policy = new ChannelDocument(
+                "ch_pol", "policy_macro", "政策与宏观", "desc", 3, true,
+                new ChannelDocument.CompliancePolicy(true, true), "1.0", Instant.now()
+        );
+        when(channelRepository.findByChannelKey("policy_macro")).thenReturn(Optional.of(policy));
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("sources"))).thenReturn(null);
+
+        AdminSourceCreateRequest createReq = new AdminSourceCreateRequest(
+                "xinhua_politics", "新华网时政", "domestic", "xinhua_html",
+                "https://www.news.cn/politics/", false, "policy_macro", 10, true
+        );
+        AdminSourceItem created = service.createSource(createReq, admin, "127.0.0.1");
+        assertThat(created.sourceId()).isEqualTo("xinhua_politics");
+        assertThat(created.connectorType()).isEqualTo("xinhua_html");
+        assertThat(created.defaultChannelKey()).isEqualTo("policy_macro");
+
+        Document xinhuaDoc = new Document()
+                .append("source_id", "xinhua_politics")
+                .append("use_proxy", false)
+                .append("connector_type", "xinhua_html")
+                .append("base_url", "https://www.news.cn/politics/");
+        when(mongoTemplate.findOne(any(Query.class), eq(Document.class), eq("sources"))).thenReturn(xinhuaDoc);
+
+        String html = """
+                <html><body>
+                  <a href="https://www.news.cn/politics/20261229/abcdef123/c.html">稿件一</a>
+                  <a href="/politics/20261229/xyz_99-01/c.html">稿件二</a>
+                  <a href="https://www.news.cn/politics/20261229/index.htm">稿件三</a>
+                  <a href="https://www.news.cn/politics/leaders/index.html">栏目页</a>
+                </body></html>
+                """;
+        HttpResponse<InputStream> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.headers()).thenReturn(HttpHeaders.of(
+                Map.of("Content-Type", List.of("text/html; charset=utf-8")),
+                (a, b) -> true
+        ));
+        when(response.body()).thenReturn(new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
+
+        AdminSourceTestPayload tested = service.testSource("xinhua_politics", admin, "127.0.0.1");
+        assertThat(tested.ok()).isTrue();
+        assertThat(tested.proxySkipped()).isFalse();
+        assertThat(tested.statusCode()).isEqualTo(200);
+        assertThat(tested.previewCount()).isEqualTo(3);
+    }
+
+    @Test
     void channelCrudEnforcesBusinessIndustryComplianceLockAndBumpsCacheVersions() {
         ChannelDocument biz = new ChannelDocument(
                 "ch_biz", "business_industry", "商业与产业", "desc", 2, true,

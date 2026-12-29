@@ -56,6 +56,7 @@ import java.time.ZonedDateTime;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -89,9 +90,14 @@ class Slice2RadarOverhaulTest {
                 "重点科技公司财报与并购",
                 "全球地缘与供应链风险"
         );
+        Set<String> canonicalChannels = Set.of(
+                "ai_tech", "business_industry", "policy_macro", "global_pulse", "general_hot"
+        );
         assertThat(list.items()).allSatisfy(t -> {
             assertThat(t.templateId()).isNotBlank();
             assertThat(t.semanticQuery()).isNotBlank();
+            assertThat(t.channelKeys()).isNotEmpty();
+            assertThat(t.channelKeys()).allMatch(canonicalChannels::contains);
             assertThat(t.minMatchScore()).isBetween(0.40, 0.95);
             assertThat(t.digestScheduleTime()).matches("^([01]\\d|2[0-3]):[0-5]\\d$");
         });

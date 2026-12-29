@@ -24,6 +24,7 @@ def hydrate_short_articles(
 ) -> dict[str, Any]:
     """Scan short-body raw_articles and backfill longer text via fetch_article_html_safe."""
     from pulsehub_worker.pipeline.cleaner import (
+        FULL_ARTICLE_HYDRATION_MIN_CHARS,
         _denoise_text,
         fetch_article_html_safe,
         needs_full_article_hydration,
@@ -48,7 +49,7 @@ def hydrate_short_articles(
         content_clean = doc.get("content_clean") or ""
         content_len = int(doc.get("content_len") or 0)
         if (
-            content_len < 100
+            content_len < FULL_ARTICLE_HYDRATION_MIN_CHARS
             or "点击查看原文" in content_clean
             or "阅读原文" in content_clean
             or needs_full_article_hydration(content_clean)

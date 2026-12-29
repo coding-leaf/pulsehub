@@ -16,6 +16,7 @@ from pulsehub_worker.connectors.fetcher import FetchResult, RawCandidate
 from pulsehub_worker.pipeline import cleaner as cleaner_mod
 from pulsehub_worker.pipeline import runner as runner_mod
 from pulsehub_worker.pipeline.cleaner import (
+    FULL_ARTICLE_HYDRATION_MIN_CHARS,
     clean_article,
     fetch_article_html_safe,
     needs_full_article_hydration,
@@ -25,21 +26,30 @@ from pulsehub_worker.pipeline.cover_image import _validate_public_fetch_url
 
 
 def test_needs_full_article_hydration_cases() -> None:
+    assert FULL_ARTICLE_HYDRATION_MIN_CHARS == 300
     assert needs_full_article_hydration("") is True
     assert needs_full_article_hydration("   \n\t ") is True
     assert needs_full_article_hydration("点击查看原文>") is True
     assert needs_full_article_hydration("本文为摘要，请阅读原文了解更多。") is True
-    assert needs_full_article_hydration("短正文" * 20) is True  # 60 chars < 100
-    assert needs_full_article_hydration("a " * 60) is True  # 60 non-space chars < 100
+    assert needs_full_article_hydration("短正文" * 20) is True  # 60 chars < 300
+    assert needs_full_article_hydration("短" * 188) is True  # 188 chars < 300
+    assert needs_full_article_hydration("a " * 299) is True  # 299 non-space chars < 300
+    assert needs_full_article_hydration("正文" * 160 + " 点击查看原文") is True  # < 400 with teaser
 
     long_body = (
         "谷歌今日正式发布新一代多智能体协作框架，支持跨工具链状态编排与企业级审计追踪，"
         "并在开源社区提供完整的 Python 与 TypeScript SDK 以及本地沙箱运行时环境。"
         "该方案已在多个生产级研发团队完成灰度验证，显著降低了复杂任务编排的延迟与出错率。"
+        "同时该框架提供统一的观测指标导出能力，支持接入主流链路追踪与告警平台，便于工程团队"
+        "在多租户场景下实施细粒度权限控制、成本核算与回归评估。项目文档与示例工程已同步开源，"
+        "包含完整的离线回放套件与安全边界检测用例，帮助开发者在受控环境下快速完成方案验证、"
+        "灰度上线与持续迭代优化。未来版本还将补充更多跨语言运行时适配器、企业级审计报表与自动回归基准，"
+        "确保在生产环境中长期稳定运行。"
     )
-    assert len(long_body) >= 100
+    assert len(re_body_compact := "".join(long_body.split())) >= FULL_ARTICLE_HYDRATION_MIN_CHARS
+    assert len(long_body) >= FULL_ARTICLE_HYDRATION_MIN_CHARS
     assert needs_full_article_hydration(long_body) is False
-    assert needs_full_article_hydration(long_body + " 点击查看原文" + "扩展说明" * 30) is False
+    assert needs_full_article_hydration(long_body + " 点击查看原文" + "扩展说明" * 40) is False
 
 
 def test_validate_public_fetch_url_respects_check_dns_flag(monkeypatch: pytest.MonkeyPatch) -> None:

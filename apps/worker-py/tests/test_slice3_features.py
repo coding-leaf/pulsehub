@@ -60,19 +60,38 @@ class _StaticEmbedder:
 
 
 def test_starter_sources_26_plus_coverage_and_non_destructive_upsert() -> None:
-    assert len(STARTER_SOURCES) >= 28
+    assert len(STARTER_SOURCES) == 29
+    expected_disabled = {
+        "people_politics",
+        "people_tech",
+        "people_finance",
+        "people_world",
+        "36kr",
+    }
+    enabled_sources = [s for s in STARTER_SOURCES if s["enabled"]]
+    disabled_sources = [s for s in STARTER_SOURCES if not s["enabled"]]
+    assert len(enabled_sources) == 24
+    assert len(disabled_sources) == 5
+    assert {s["source_id"] for s in disabled_sources} == expected_disabled
+
     channels = {}
+    by_id = {}
     for src in STARTER_SOURCES:
+        by_id[src["source_id"]] = src
         ch = src["default_channel_key"]
         channels[ch] = channels.get(ch, 0) + 1
-        expected_cap = 10 if src["source_id"] == "qstheory" else 15
+        expected_cap = 10 if src["source_id"] in {"qstheory", "xinhua_politics"} else 15
         assert src["max_items_per_run"] == expected_cap
         assert src["circuit_open_until"] is None
 
+    assert by_id["xinhua_politics"]["enabled"] is True
+    assert by_id["xinhua_politics"]["connector_type"] == "xinhua_html"
+    assert by_id["xinhua_politics"]["default_channel_key"] == "policy_macro"
+
     assert channels["ai_tech"] == 8
     assert channels["business_industry"] == 5
-    assert channels["policy_macro"] == 4
-    assert channels["global_pulse"] >= 7
+    assert channels["policy_macro"] == 5
+    assert channels["global_pulse"] == 8
     assert channels["general_hot"] == 3
 
     stores = make_fake_stores()

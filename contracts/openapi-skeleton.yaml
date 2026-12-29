@@ -3975,7 +3975,7 @@ components:
         source_id: { type: string, pattern: "^[a-z][a-z0-9_-]{1,47}$" }
         name: { type: string, minLength: 1, maxLength: 80 }
         region: { type: string, enum: [domestic, overseas] }
-        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html] }
+        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html, xinhua_html] }
         base_url: { type: string, minLength: 1, maxLength: 512 }
         use_proxy: { type: boolean }
         default_channel_key: { type: string, minLength: 1, maxLength: 64 }
@@ -3988,7 +3988,7 @@ components:
         enabled: { type: boolean, nullable: true }
         name: { type: string, minLength: 1, maxLength: 80, nullable: true }
         region: { type: string, enum: [domestic, overseas], nullable: true }
-        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html], nullable: true }
+        connector_type: { type: string, enum: [rss, eastmoney_json, qstheory_html, xinhua_html], nullable: true }
         base_url: { type: string, minLength: 1, maxLength: 512, nullable: true }
         use_proxy: { type: boolean, nullable: true }
         default_channel_key: { type: string, minLength: 1, maxLength: 64, nullable: true }

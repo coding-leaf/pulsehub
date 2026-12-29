@@ -1,0 +1,17 @@
+{
+  "slug": "source-hygiene-and-pipeline-fixes",
+  "dirName": "2026-12-29-source-hygiene-and-pipeline-fixes",
+  "title": "source-hygiene-and-pipeline-fixes",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-29T15:24:10.297Z",
+  "instanceId": "tsk_2318294737ea93fe",
+  "baseCommit": "5331c106820f61970bdd5b1bcdb573c69803a85a",
+  "approvedGovernancePaths": [
+    "contracts/mongodb-schema.md",
+    "contracts/openapi-skeleton.yaml"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-29T15:27:09.419Z",
+  "archivedAt": "2026-12-29T15:37:52.802Z"
+}

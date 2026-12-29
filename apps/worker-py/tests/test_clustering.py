@@ -161,3 +161,36 @@ def test_blocked_cluster_is_never_resurrected_by_reclustering() -> None:
     art = stores.raw_articles.find_one({"article_id": follow_up.article_id})
     assert art is not None
     assert art["safety_status"] == "blocked"
+
+
+def test_new_cluster_from_old_article_uses_published_at_for_last_active_at() -> None:
+    stores = make_fake_stores()
+    ref_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+    old_pub = datetime(2025, 6, 5, 8, 30, 0, tzinfo=timezone.utc)
+
+    old_art = clean_article(
+        RawCandidate(
+            source_id="chinanews_gn",
+            source_name="中新网时政",
+            url="https://www.chinanews.com.cn/gn/2025/06-05/123456.shtml",
+            title="去年旧稿回归测试标题",
+            summary="验证新建簇活跃时间不被抓取时间覆盖",
+            published_at_raw=old_pub,
+            channel_key="policy_macro",
+        ),
+        now=ref_now,
+    )
+    upsert_article_mongo_first(stores, old_art, now=ref_now)
+
+    stats = cluster_new_articles(
+        stores,
+        _MapEmbedder({"去年旧稿回归测试标题": [0.0, 0.0, 1.0]}),
+        now=ref_now,
+    )
+    assert stats.clusters_created == 1
+
+    clusters = stores.event_clusters.find({})
+    assert len(clusters) == 1
+    assert clusters[0]["first_seen_at"] == old_pub
+    assert clusters[0]["last_active_at"] == old_pub
+    assert clusters[0]["updated_at"] == ref_now

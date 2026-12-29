@@ -26,11 +26,33 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
     assert biz["compliance_policy"]["forbid_stock_recommendation"] is True
 
     sources = stores.sources.find({})
-    assert len(sources) >= 28
+    assert len(sources) == 29
+    enabled_sources = [s for s in sources if s["enabled"]]
+    disabled_sources = [s for s in sources if not s["enabled"]]
+    assert len(enabled_sources) == 24
+    assert len(disabled_sources) == 5
+    assert {s["source_id"] for s in disabled_sources} == {
+        "people_politics",
+        "people_tech",
+        "people_finance",
+        "people_world",
+        "36kr",
+    }
     source_ids = {s["source_id"] for s in sources}
-    assert {"ithome", "qbitai", "eastmoney", "hackernews", "techcrunch", "qstheory"}.issubset(
-        source_ids
-    )
+    assert {
+        "ithome",
+        "qbitai",
+        "eastmoney",
+        "hackernews",
+        "techcrunch",
+        "qstheory",
+        "xinhua_politics",
+    }.issubset(source_ids)
+    xinhua = stores.sources.find_one({"source_id": "xinhua_politics"})
+    assert xinhua is not None
+    assert xinhua["enabled"] is True
+    assert xinhua["connector_type"] == "xinhua_html"
+    assert xinhua["default_channel_key"] == "policy_macro"
     assert {s["default_channel_key"] for s in sources} == {
         "ai_tech",
         "business_industry",
@@ -44,7 +66,8 @@ def test_ensure_indexes_and_seeds_is_idempotent() -> None:
     )
     assert all(s["use_proxy"] is True for s in overseas)
     assert all(
-        s["max_items_per_run"] == (10 if s["source_id"] == "qstheory" else 15) for s in sources
+        s["max_items_per_run"] == (10 if s["source_id"] in {"qstheory", "xinhua_politics"} else 15)
+        for s in sources
     )
     assert all("circuit_open_until" in s for s in sources)
 

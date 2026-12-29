@@ -86,6 +86,7 @@ def _source(
     *,
     use_proxy: bool = False,
     max_items_per_run: int = 15,
+    enabled: bool = True,
 ) -> dict[str, Any]:
     return {
         "source_id": source_id,
@@ -96,7 +97,7 @@ def _source(
         "use_proxy": use_proxy,
         "default_channel_key": default_channel_key,
         "max_items_per_run": max_items_per_run,
-        "enabled": True,
+        "enabled": enabled,
         "circuit_state": "closed",
         "failure_count": 0,
         "circuit_open_until": None,
@@ -110,7 +111,15 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
     # ai_tech (8)
     _source("ithome", "IT之家", "domestic", "rss", "https://www.ithome.com/rss/", "ai_tech"),
     _source("qbitai", "量子位", "domestic", "rss", "https://www.qbitai.com/feed", "ai_tech"),
-    _source("36kr", "36氪", "domestic", "rss", "https://36kr.com/feed", "ai_tech"),
+    _source(
+        "36kr",
+        "36氪",
+        "domestic",
+        "rss",
+        "https://36kr.com/feed",
+        "ai_tech",
+        enabled=False,
+    ),
     _source("infoq_cn", "InfoQ 中国", "domestic", "rss", "https://www.infoq.cn/feed", "ai_tech"),
     _source(
         "solidot", "Solidot", "domestic", "rss", "https://www.solidot.org/index.rss", "ai_tech"
@@ -122,6 +131,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "rss",
         "http://www.people.com.cn/rss/it.xml",
         "ai_tech",
+        enabled=False,
     ),
     _source(
         "mit_tech_review",
@@ -177,6 +187,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "rss",
         "http://www.people.com.cn/rss/finance.xml",
         "business_industry",
+        enabled=False,
     ),
     _source(
         "bbc_business",
@@ -187,7 +198,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "business_industry",
         use_proxy=True,
     ),
-    # policy_macro (4)
+    # policy_macro (5)
     _source(
         "eastmoney_policy",
         "东方财富政策",
@@ -213,6 +224,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "rss",
         "http://www.people.com.cn/rss/politics.xml",
         "policy_macro",
+        enabled=False,
     ),
     _source(
         "qstheory",
@@ -223,6 +235,17 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "policy_macro",
         use_proxy=False,
         max_items_per_run=10,
+    ),
+    _source(
+        "xinhua_politics",
+        "新华网时政",
+        "domestic",
+        "xinhua_html",
+        "https://www.news.cn/politics/",
+        "policy_macro",
+        use_proxy=False,
+        max_items_per_run=10,
+        enabled=True,
     ),
     # global_pulse (8)
     _source(
@@ -240,6 +263,7 @@ STARTER_SOURCES: tuple[dict[str, Any], ...] = (
         "rss",
         "http://www.people.com.cn/rss/world.xml",
         "global_pulse",
+        enabled=False,
     ),
     _source(
         "hackernews",

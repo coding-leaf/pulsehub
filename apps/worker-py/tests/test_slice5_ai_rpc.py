@@ -1224,3 +1224,129 @@ def test_qa_engine_library_scope_never_backfills_unrelated_articles() -> None:
     )
     assert loaded_radar[0]["article_id"] == "art_semi"
     assert len(loaded_radar) == 4
+
+
+def test_qa_engine_library_overview_covers_all_saved_clusters_and_adds_scope_note() -> None:
+    from pulsehub_worker.ai.qa_engine import _is_library_overview_question
+
+    # Positive: pure collection-wide overview / starter questions.
+    assert _is_library_overview_question("帮我梳理收藏夹里有哪些主要主题？") is True
+    assert _is_library_overview_question("目前披露了哪些关键数据或时间节点？") is True
+    assert _is_library_overview_question("有哪些值得持续跟踪的后续进展？") is True
+    assert _is_library_overview_question("这些收藏事件有哪些共性进展？") is True
+    # Negative: specific entity or topic questions must NOT bypass semantic/lexical filtering.
+    assert _is_library_overview_question("英伟达披露了哪些关键数据？") is False
+    assert _is_library_overview_question("金属镓处罚金额是多少？") is False
+    assert _is_library_overview_question("关于火星殖民的最新进展") is False
+
+    stores = make_fake_stores()
+    stores.ensure_indexes_and_seeds()
+    now = datetime(2026, 12, 30, 1, 0, 0, tzinfo=timezone.utc)
+    items = [
+        ("evt_1", "art_1", "消费品以旧换新销售超2.2万亿元", "以旧换新带动销售。", "商务部披露1-11月消费品以旧换新带动销售超2.2万亿元。", [1.0, 0.0, 0.0], 4001),
+        ("evt_2", "art_2", "外交部回应美芯片管制", "回应半导体管制。", "外交部就美国半导体出口管制法案作出回应。", [0.0, 1.0, 0.0], 4002),
+        ("evt_3", "art_3", "两部门部署数据赋能服务业", "数据要素行动。", "发改委与国家数据局印发数据赋能服务业扩能提质行动。", [0.0, 0.0, 1.0], 4003),
+        ("evt_4", "art_4", "商务部处罚违规出口金属镓企业", "行政处罚通报。", "商务部对两家擅自出口金属镓企业作出罚款。", [-1.0, 0.0, 0.0], 4004),
+        ("evt_5", "art_5", "英伟达披露CEO接班人规划", "书面接班文件。", "黄仁勋表示已将英伟达接班人规划写成书面文件。", [0.0, -1.0, 0.0], 4005),
+    ]
+    for idx, (eid, aid, title, summary, content, vec, pid) in enumerate(items):
+        ts = now - timedelta(minutes=idx)
+        stores.event_clusters.insert_one(
+            {
+                "cluster_id": eid,
+                "channel_key": "policy_macro",
+                "representative_title": title,
+                "article_ids": [aid],
+                "safety_status": "passed",
+                "summary_status": "ready",
+                "last_active_at": ts,
+                "updated_at": ts,
+            }
+        )
+        stores.events.insert_one(
+            {
+                "event_id": eid,
+                "cluster_id": eid,
+                "channel_key": "policy_macro",
+                "title": title,
+                "safety_status": "passed",
+                "published_at": ts,
+            }
+        )
+        stores.raw_articles.insert_one(
+            {
+                "article_id": aid,
+                "source_id": "src_test",
+                "source_name": "测试媒体",
+                "url": f"https://example.com/{aid}.html",
+                "title": title,
+                "summary": summary,
+                "content_clean": content,
+                "content_len": len(content),
+                "cluster_id": eid,
+                "safety_status": "passed",
+                "published_at": ts,
+                "fetched_at": ts,
+            }
+        )
+        stores.qdrant.upsert(
+            stores.qdrant_collection,
+            [
+                {
+                    "id": pid,
+                    "vector": vec,
+                    "payload": {
+                        "article_id": aid,
+                        "cluster_id": eid,
+                        "channel_key": "policy_macro",
+                        "safety_status": "passed",
+                    },
+                }
+            ],
+        )
+
+    class _CaptureLlm(_SpyLlm):
+        def __init__(self, response: Any) -> None:
+            super().__init__(response=response)
+            self.last_user_prompt = ""
+
+        def complete_json(self, system_prompt, user_prompt, *, model, temperature=0.1, max_tokens=None):
+            self.last_user_prompt = user_prompt
+            return super().complete_json(
+                system_prompt, user_prompt, model=model, temperature=temperature, max_tokens=max_tokens
+            )
+
+    # Even when the query vector aligns with only evt_1, overview Q&A sees all 5 saved clusters.
+    spy_llm = _CaptureLlm(
+        response=json.dumps(
+            {
+                "insufficient_evidence": False,
+                "safety_status": "passed",
+                "contains_investment_advice": False,
+                "answer": "当前收藏涵盖消费品以旧换新[A1-S1]、芯片管制[A2-S1]与英伟达接班人规划[A5-S1]等独立议题。",
+                "key_points": [
+                    {"text": "消费品以旧换新带动销售超2.2万亿元", "cite_id": "A1-S1"},
+                    {"text": "英伟达已形成书面CEO接班人规划", "cite_id": "A5-S1"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+    res = answer_question(
+        stores,
+        QaRequest(
+            user_id="usr_1",
+            scope_type="library",
+            scope_id="all",
+            question="帮我梳理收藏夹里有哪些主要主题？",
+            radar_event_ids=[x[0] for x in items],
+        ),
+        llm=spy_llm,
+        embedder=_StaticEmbedder([1.0, 0.0, 0.0]),
+    )
+    assert res["ok"] is True
+    assert res["data"]["insufficient_evidence"] is False
+    assert "作用域说明：以下【参考报道素材】即为当前用户情报库" in spy_llm.last_user_prompt
+    for expected_snippet in ("以旧换新", "芯片管制", "数据赋能服务业", "金属镓", "英伟达"):
+        assert expected_snippet in spy_llm.last_user_prompt
+

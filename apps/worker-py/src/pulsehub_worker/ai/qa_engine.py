@@ -55,6 +55,88 @@ _STOP_CHARS = set("的是在了和与及有为对把被让给向从到这那哪�
 _ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9_-]{2,}")
 _CJK_SPAN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 
+# Generic intent/overview terms stripped when checking whether a library question
+# asks for a collection-wide summary (vs. targeting a specific topic/entity).
+_LIBRARY_OVERVIEW_TERMS = (
+    "帮我梳理", "梳理一下", "总结一下", "概括一下", "归纳一下", "介绍一下", "汇总一下",
+    "持续跟踪", "重点跟踪", "值得关注", "主要主题", "主题构成", "核心进展", "共性进展",
+    "关键数据", "时间节点", "后续进展", "后续动态", "后续信号", "主要内容", "关键信息",
+    "收藏夹", "收藏事件", "情报库", "这些事件", "这些收藏", "当前收藏", "全部收藏",
+    "有哪些", "有什么", "是什么", "怎么样", "分别", "目前", "近期", "最近", "整体",
+    "总体", "全部", "当前", "这些", "其中", "帮我", "请问", "一下", "梳理", "总结",
+    "概括", "归纳", "汇总", "盘点", "分类", "归类", "披露", "值得", "跟踪", "关注",
+    "主题", "议题", "话题", "进展", "动态", "数据", "节点", "时间", "信息", "内容",
+    "事件", "报道", "新闻", "情况", "方面", "领域", "里面", "里的", "中", "里", "内",
+    "了", "吗", "呢", "啊", "吧", "的", "和", "与", "或", "及", "有", "在", "对", "将",
+    "把", "被", "都", "各", "个", "些", "起", "条", "篇", "类", "关键", "主要", "核心",
+    "重要", "最新", "后续", "共性", "相关", "一下", "我们", "我", "收藏",
+)
+_LIBRARY_OVERVIEW_CLEAN_RE = re.compile(r"[\s,，。、;；:：!！?？()（）\[\]【】\"'“”‘’]+")
+_LIBRARY_OVERVIEW_STRIP_RE = re.compile(
+    "|".join(re.escape(t) for t in sorted(set(_LIBRARY_OVERVIEW_TERMS), key=len, reverse=True))
+)
+_LIBRARY_OVERVIEW_TRIGGER_RE = re.compile(
+    r"主题|梳理|总结|概括|归纳|汇总|盘点|归类|分类|共性|关键数据|时间节点|后续进展|后续动态|后续信号|哪些.*(?:事件|报道|动态|进展|变化|内容|信息)"
+)
+
+
+def _is_library_overview_question(question: str) -> bool:
+    """Return True only for pure collection-wide overview/summary library questions."""
+    text = str(question or "").strip()
+    if not text or not _LIBRARY_OVERVIEW_TRIGGER_RE.search(text):
+        return False
+    cleaned = _LIBRARY_OVERVIEW_CLEAN_RE.sub("", text)
+    residual = _LIBRARY_OVERVIEW_STRIP_RE.sub("", cleaned)
+    return len(residual) <= 1
+
+
+def _select_one_article_per_cluster(
+    articles: list[dict[str, Any]],
+    cluster_order: list[str],
+    limit: int = MAX_QA_ARTICLES,
+) -> list[dict[str, Any]]:
+    """Round-robin pick up to 1 article per saved cluster so overview Q&A covers every event."""
+    by_cluster: dict[str, list[dict[str, Any]]] = {}
+    for art in articles:
+        cid = str(art.get("cluster_id") or "")
+        if cid:
+            by_cluster.setdefault(cid, []).append(art)
+
+    ordered_cids = [cid for cid in cluster_order if cid in by_cluster]
+    for cid in by_cluster:
+        if cid not in ordered_cids:
+            ordered_cids.append(cid)
+
+    selected: list[dict[str, Any]] = []
+    seen_aids: set[str] = set()
+    # First pass: 1 representative article per cluster
+    for cid in ordered_cids:
+        bucket = by_cluster[cid]
+        for art in bucket:
+            aid = str(art.get("article_id") or "")
+            if aid and aid in seen_aids:
+                continue
+            if aid:
+                seen_aids.add(aid)
+            selected.append(art)
+            break
+        if len(selected) >= limit:
+            return selected
+
+    # Second pass: fill remaining slots only with extra articles from already-passed saved clusters
+    if len(selected) < limit:
+        for cid in ordered_cids:
+            for art in by_cluster[cid]:
+                aid = str(art.get("article_id") or "")
+                if aid and aid in seen_aids:
+                    continue
+                if aid:
+                    seen_aids.add(aid)
+                selected.append(art)
+                if len(selected) >= limit:
+                    return selected
+    return selected
+
 _QA_SYSTEM_PROMPT = (
     f"{SHARED_OBSERVER_STANCE}\n"
     "请基于【参考报道素材】直接、客观地回答读者提问，遵循以下原则：\n"
@@ -275,6 +357,12 @@ def _load_radar_scope_articles(
         return []
 
     is_library = request.scope_type == "library"
+    # Collection-wide overview questions (e.g., "帮我梳理收藏夹里有哪些主要主题？")
+    # must see representative coverage from every saved cluster rather than letting
+    # Qdrant similarity drop most items.
+    if is_library and _is_library_overview_question(request.question):
+        return _select_one_article_per_cluster(passed_articles, cluster_ids, limit=MAX_QA_ARTICLES)
+
     eff_embedder = embedder or build_embedder(settings)
     if eff_embedder is not None and getattr(stores, "qdrant", None) is not None:
         try:
@@ -558,8 +646,16 @@ def answer_question(
     eff_llm = llm or _safety_mod.DeepSeekLlmClient(settings)
     history_block = _format_safe_history(request.history, db=db)
     safe_question = sanitize_leader_names(sanitize_untrusted_text(request.question, 500))
+    scope_note = (
+        "作用域说明：以下【参考报道素材】即为当前用户情报库（收藏夹）内的已审核合规报道，"
+        "请直接基于这些素材回答；若问题询问主题梳理或总览，请按实际涉及的独立议题分条归纳，"
+        "不要强行编造跨议题共性，也不要声称「未提供收藏夹内容」。\n"
+        if request.scope_type == "library"
+        else ""
+    )
     user_prompt = (
         f"scope_type={request.scope_type} | scope_id={request.scope_id or ''}\n"
+        f"{scope_note}"
         f"{history_block}"
         f"读者提问：\n<user_question>\n{safe_question}\n</user_question>\n\n"
         f"参考报道素材：\n{corpus}"

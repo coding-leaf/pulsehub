@@ -38,6 +38,8 @@ watch:
    - Never call `mongoTemplate.find(projectedQuery, SomeRecord.class)` when the Java `record` has primitive fields omitted by `.fields().include(...)` (throws `IllegalArgumentException` at runtime). Map partial projections to `org.bson.Document.class` with an explicit collection name.
 5. **Offline Unit Test Isolation**:
    - Never require live MongoDB/Redis/Qdrant containers for `mvn test` or `pytest` unit suites.
+6. **Cross-Language `sources.connector_type` Parity**:
+   - Whenever adding a new `sources.connector_type` value in `contracts/mongodb-schema.md` (e.g., `xinhua_html`), sync all 6 allowlists together: `contracts/openapi-skeleton.yaml`, Python `connectors/fetcher.py`, Java `AdminSourceChannelService`, and Web `src/types/admin.ts` + `AdminSourcesPanel.vue`; keep disabled seed sources in `seeds.py` (`enabled=False`) rather than deleting them so `$setOnInsert` and ops tests stay intact.
 
 ---
 
